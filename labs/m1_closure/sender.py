@@ -10,7 +10,7 @@ if __name__ != "__main__":
     import re
     import httpx
     from time import monotonic
-    from test.rp_analyzer_quality.evals.experiments.m14.provider import propose, synthetic_reply, unique_fields
+    from test.rp_analyzer_quality.evals.experiments.m14.provider import inspect_reply, propose, synthetic_reply, unique_fields
     from test.rp_analyzer_quality.evals.experiments.m14.canary_policy import (
         ENDPOINT, CONFIG_DIGEST, checksum, require_release,
     )
@@ -30,6 +30,56 @@ def read_key(source: Path) -> str:
     return value[2].decode("ascii")
 
 
+def inspect_envelope(response: httpx.Response) -> tuple[httpx.Response, dict]:
+    """Keep the original verdict. Ignore only documented passive metadata on this probe."""
+    import base64
+    body = json.loads(response.read(), object_pairs_hook=unique_fields)
+    require_release(isinstance(body, dict))
+    receipt = {"model": "gemini-3.8-flash"}
+    strict = inspect_reply(response, receipt)
+    usage = body.get("usageMetadata")
+    counts = {}
+    for label, field in (("input", "promptTokenCount"), ("candidate", "candidatesTokenCount"),
+                         ("thought", "thoughtsTokenCount"), ("total", "totalTokenCount")):
+        value = usage.get(field) if isinstance(usage, dict) else None
+        counts[label] = value if type(value) is int and 0 <= value <= 2**31 else None
+    audit = dict(strict=strict, projected=None, signature=False, model_status=False,
+                 token_fields=counts, applied=False)
+    if strict != "INVALID" or not receipt.get("schema_checked"):
+        return response, audit
+    candidate, = body["candidates"]
+    content = candidate.get("content", {})
+    parts = content.get("parts") if isinstance(content, dict) else None
+    if not isinstance(parts, list) or len(parts) != 1 or not isinstance(parts[0], dict):
+        return response, audit
+    part = parts[0]
+    if "thoughtSignature" in part:
+        blob = part["thoughtSignature"]
+        if type(blob) is not str or not 0 < len(blob) <= 131072:
+            return response, audit
+        try:
+            if base64.b64encode(base64.b64decode(blob, validate=True)).decode() != blob:
+                return response, audit
+        except ValueError:
+            return response, audit
+        del part["thoughtSignature"]
+        audit["signature"] = True
+    if "modelStatus" in body:
+        lifecycle = body["modelStatus"]
+        if lifecycle != {"modelStage": "STABLE"}:
+            return response, audit
+        del body["modelStatus"]
+        audit["model_status"] = True
+    if not (audit["signature"] or audit["model_status"]):
+        return response, audit
+    projected = httpx.Response(200, json=body)
+    audit["projected"] = inspect_reply(projected, {"model": "gemini-3.8-flash"})
+    if audit["projected"] == "OK":
+        audit["applied"] = True
+        return projected, audit
+    return response, audit
+
+
 def run_sender() -> None:
     request = json.loads(input())
     view, stop = request["view"], request["cutoff"]
@@ -38,9 +88,10 @@ def run_sender() -> None:
     finish = None
     stage = "sdk"
     http_status = None
+    audit = None
 
     def dispatch(wire: httpx.Request) -> httpx.Response:
-        nonlocal sends, finish, stage, http_status
+        nonlocal sends, finish, stage, http_status, audit
         body = json.loads(wire.content, object_pairs_hook=unique_fields)
         proof = dict(request_sha256=checksum(body), config_sha256=checksum(body["generationConfig"]),
                      wire_bytes=len(wire.content), view_sha256=checksum(view))
@@ -78,6 +129,7 @@ def run_sender() -> None:
         if http_status == 200:
             stage = "response"
             try:
+                response, audit = inspect_envelope(response)
                 candidate, = json.loads(response.read(), object_pairs_hook=unique_fields)["candidates"]
                 reason = candidate.get("finishReason")
                 finish = reason if reason in {"STOP", "MAX_TOKENS", "SAFETY", "RECITATION",
@@ -88,4 +140,4 @@ def run_sender() -> None:
 
     proposal = propose("B1", view, stop, wire=httpx.MockTransport(dispatch))
     proposal.update(finish_reason=finish, mock_sends=0 if live else sends, live_sends=sends if live else 0)
-    print(json.dumps(dict(proposal=proposal, stage=stage, http_status=http_status)), flush=True)
+    print(json.dumps(dict(proposal=proposal, stage=stage, http_status=http_status, audit=audit)), flush=True)

@@ -23,6 +23,8 @@ SERIES = "M1-CLOSE-01-C.2"
 ORIGINAL = "a27a5858e7240eb71095fbf1611ecbc12cd0b581fd3e8d0af293d69bdc1eacf3"
 FIRST_MANIFEST = "426563d5ceeb7dae6e7d27a286e6b8881b54caa62cdc7e36a124bca5b35a563a"
 FIRST_RESULT = "8764797584a272a1901d1d8536860a478e8d639b33eba60176912f2f18c8c78b"
+SECOND_MANIFEST = "055e2bfde0fc877478c634472d0b39d18c3117cc334d1533451db9a2940ea5fc"
+SECOND_RESULT = "e638066369af56b8ca6f712a10cb8d8702e67cff3f0375644cc071f103fc455e"
 RETRY_CAUSES = {"connection", "timeout", "transport", "http", "sdk", "credential", "tls",
                 "response", "unknown_delivery"}
 require = policy.require_release
@@ -38,8 +40,8 @@ def execution_plan() -> dict:
     restricted = {k: previous["limits"][k] for k in
                   ("actions", "reads", "seconds", "reserve_seconds", "output_including_thinking")}
     components = {name: digest(HERE / name) for name in ("run.py", "sender.py")}
-    return previous | dict(study=SERIES, supersedes=FIRST_MANIFEST, original=ORIGINAL, limits=restricted,
-                           sender="closure-canary-sender-v2.1", sender_sha256=policy.checksum(components),
+    return previous | dict(study=SERIES, supersedes=SECOND_MANIFEST, envelope="passive-metadata-v1", original=ORIGINAL, limits=restricted,
+                           sender="closure-canary-sender-v2.2", sender_sha256=policy.checksum(components),
                            retries=0, retry_policy="manual_after_technical_diagnosis_only",
                            automatic_retries=0, aggregate_request_limit=None, cost_limit=None,
                            pricing="estimate_only", credential="owner_designated_development_file",
@@ -72,7 +74,7 @@ def authorization(folder: Path, plan: dict) -> dict:
     require(folder.resolve() == folder and stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
             and stat.S_IMODE(info.st_mode) == 0o700 and not (folder / "owner-release.json").exists()
             and not (folder / "consumed.json").exists())
-    release = load(folder / "c2-r1-release.json")
+    release = load(folder / "c2-r2-release.json")
     require(release["manifest"] == policy.checksum(plan) and release["scope"] == SERIES
             and release["decision"] == "Owner" and release["matrix"] == 0
             and release["public_research_exception"] is True
@@ -93,6 +95,9 @@ def next_attempt(folder: Path, plan: dict, diagnosis: str | None) -> dict:
         if index == 1 and record["manifest"] == FIRST_MANIFEST:
             require(digest(path / "result.json") == FIRST_RESULT)
             expected = FIRST_MANIFEST
+        if index == 2 and record["manifest"] == SECOND_MANIFEST:
+            require(digest(path / "result.json") == SECOND_RESULT)
+            expected = SECOND_MANIFEST
         require(record["receipt"] == digest(path / "receipt.json")
                 and record["attempt"] == index and record["previous"] == previous
                 and record["manifest"] == receipt["manifest_sha256"] == expected
@@ -129,7 +134,7 @@ class Sender:
     def __init__(self, python: Path, plan: dict, path: Path, release: dict | None):
         self.python, self.plan, self.path, self.release = python, plan, path, release
         self.mode = "live" if release else "mock"
-        self.stage, self.http_status = "sdk", None
+        self.stage, self.http_status, self.audit = "sdk", None, None
 
     def command(self) -> list[str]:
         files = [canary.HERE / "provider.py", canary.HERE / "canary_policy.py", HERE / "sender.py"]
@@ -171,6 +176,7 @@ class Sender:
                 reply = json.loads(child.stdout.readline(8192))
                 require(child.wait(timeout=max(0, deadline-time.monotonic())) == 0)
                 self.stage, self.http_status = reply["stage"], reply["http_status"]
+                self.audit = reply["audit"]
                 return reply["proposal"]
             except (ValueError, OSError, subprocess.TimeoutExpired):
                 if dispatched and self.release:
@@ -206,6 +212,9 @@ def investigate(python: Path, plan: dict, path: Path, assignment: dict, release:
                                status=proposal.get("status"), finish=proposal.get("finish_reason"),
                                mock_sends=proposal.get("mock_sends"), live_sends=proposal.get("live_sends"),
                                usage=usage, estimated_nano_usd=estimate, origin=nav.get("origin"))
+    if sender.audit is not None:
+        write_once(path / "envelope.json", sender.audit)
+        result["envelope"] = digest(path / "envelope.json")
     write_once(path / "result.json", result)
     print(json.dumps(result))
     return technical == "OK"
@@ -218,7 +227,7 @@ def main() -> int:
     args = parser.parse_args()
     os.umask(0o077)
     plan = execution_plan()
-    public = canary.OUTPUT / "c2-r1"
+    public = canary.OUTPUT / "c2-r2"
     if args.mode == "live":
         require(load(public / "manifest.json") == plan)
         require(load(public / "result.json")["technical"] == "OK")
