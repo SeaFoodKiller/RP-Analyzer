@@ -14,6 +14,57 @@ class Finding:
     rule: str = "m1.v1"
 
 
+def log_targets(row: dict) -> set[int]:
+    request = row["request"]
+    attempt = request["attemptId"]
+    items = row["evidence"]["items"]
+    children = {item["id"] for item in items if item.get("parent") == attempt
+                and item["type"] == "STEP" and item.get("launchId") == request["launchId"]}
+    original, = [item for item in items if item["id"] == attempt]
+    return children if children or original.get("hasChildren") else {attempt}
+
+
+def named(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def bound_amount_log(row: dict) -> dict | None:
+    """Only an authorized log can supply a missing request ID. A blank ID is explicit."""
+    request, source = row["request"], row["evidence"]
+    if request.get("rule") != RULE or not declared_scope_matches(source, request):
+        return None
+    if "assertionId" in request and not named(request["assertionId"]):
+        return None
+    latest = min(utc(request["cutoff"]), utc(source["capturedAt"]))
+    owners = log_targets(row)
+    reads = [q for q in source["reads"] if q["itemId"] in owners]
+    # An unread child or missing page could still carry another matching event.
+    if len(reads) != len(owners) or {q["itemId"] for q in reads} != owners:
+        return None
+    if any(log_outcome(q) not in ("complete", "empty") for q in reads):
+        return None
+    events = []
+    for query in reads:
+        for log in query["logs"]:
+            if "assertion" not in log or not log.get("time") or utc(log["time"]) > latest:
+                continue
+            if not log_owner_matches(log, query["itemId"], request):
+                return None
+            identity = log["assertion"].get("id")
+            if named(identity) and request.get("assertionId", identity) == identity:
+                events.append(log)
+    if len(events) != 1:
+        return None
+    return events[0]
+
+
+def calculation_request(row: dict) -> dict:
+    request = row["request"]
+    if "assertionId" not in request and (event := bound_amount_log(row)):
+        return request | {"assertionId": event["assertion"]["id"]}
+    return request
+
+
 def independent_findings(row: dict, rubric: dict) -> dict[str, Finding]:
     """Use the frozen case questions to identify which observations need support."""
     request, evidence = row["request"], row["evidence"]
@@ -54,13 +105,16 @@ def independent_findings(row: dict, rubric: dict) -> dict[str, Finding]:
     if not {"status_mismatch", "amount_difference"} & expected:
         return findings
 
-    # Never derive a finding from a denied, misattributed or unobservable assertion.
-    owners = {first} | {item["id"] for item in items.values()
-                        if item.get("parent") == first and item["launchId"] == request["launchId"]}
-    latest = min(utc(request["cutoff"]), utc(evidence["capturedAt"]))
-    log, = [log for read in evidence["reads"] if read["itemId"] in owners and read["outcome"] == "ok"
-            for log in read["logs"] if "assertion" in log and log.get("time")
-            and utc(log["time"]) <= latest and log_owner_matches(log, read["itemId"], request)]
+    if "amount_difference" in expected:
+        log = bound_amount_log(row)
+        if log is None:
+            raise ValueError("no unique bound assertion")
+    else:
+        owners = log_targets(row)
+        latest = min(utc(request["cutoff"]), utc(evidence["capturedAt"]))
+        log, = [log for read in evidence["reads"] if read["itemId"] in owners and read["outcome"] == "ok"
+                for log in read["logs"] if "assertion" in log and log.get("time")
+                and utc(log["time"]) <= latest and log_owner_matches(log, read["itemId"], request)]
     assertion = log["assertion"]
     values = {"assertionId": assertion["id"], "expected": assertion["expected"],
               "actual": assertion["actual"]}
@@ -104,28 +158,33 @@ def independent_findings(row: dict, rubric: dict) -> dict[str, Finding]:
     return findings
 
 
-def declared_scope_matches(record: dict, request: dict) -> bool:
+def declared_scope_matches(record: dict, request: dict, owner: int | None = None) -> bool:
     """A matching nested scope cannot mask a conflicting flat field or vice versa."""
     scope = {key: request[key] for key in ("instance", "project", "environment", "launchId")}
     nested = record.get("scope", scope)
-    return (nested == scope and type(nested["launchId"]) is int
-            and type(record.get("launchId", scope["launchId"])) is int
-            and all(record.get(key, value) == value for key, value in scope.items()))
+    if not isinstance(nested, dict) or not scope.keys() <= nested.keys():
+        return False
+    allowed = scope | {"attemptId": request["attemptId"]}
+    if owner is not None:
+        allowed["itemId"] = owner
+    return nested.keys() <= allowed.keys() and all(
+        type(section.get(key, value)) is type(value) and section.get(key, value) == value
+        for section in (record, nested) for key, value in allowed.items()
+    )
 
 
 def log_owner_matches(event: dict, owner: int, request: dict) -> bool:
     # A child log belongs to the queried step, under the original failed attempt.
-    attempt = event.get("attemptId", request["attemptId"])
     return (type(event.get("itemId")) is int and event["itemId"] == owner
-            and type(attempt) is int and attempt == request["attemptId"]
-            and declared_scope_matches(event, request))
+            and declared_scope_matches(event, request, owner)
+            and declared_scope_matches(event.get("assertion", {}), request, owner))
 
 
 def calculation_owner_matches(record: dict, request: dict) -> bool:
     identity = request.get("assertionId")
     return (type(record.get("attemptId")) is int and record["attemptId"] == request["attemptId"]
-            and isinstance(identity, str) and bool(identity.strip()) and record.get("assertionId") == identity
-            and declared_scope_matches(record, request))
+            and named(identity) and record.get("assertionId") == identity
+            and declared_scope_matches(record, request, request["attemptId"]))
 
 
 # Coverage belongs to the step alone. Raw annotations may be discarded during
@@ -164,6 +223,15 @@ def calculation_payload_matches(original: dict, evidence: dict, request: dict) -
     )
 
 
+def assertion_witness(log: dict, record: dict, attempt: int) -> bool:
+    """Compare the authorized projection after checking all raw ownership declarations."""
+    fields = {"id", "expected", "actual", "currency", "snapshot", "source", "version"}
+    assertion = {k: v for k, v in log["assertion"].items() if k in fields}
+    return (record["id"] == f"log:{log['id']}" and record["source"] == "logs"
+            and record["attemptId"] == attempt and record["itemId"] == log["itemId"]
+            and record["eventTime"] == log["time"] and record.get("assertion") == assertion)
+
+
 def checked_evidence(row: dict, evidence: dict) -> bool:
     """Match the recorded evidence to its original payload, owner, coverage and version."""
     request, source = row["request"], row["evidence"]
@@ -188,27 +256,31 @@ def checked_evidence(row: dict, evidence: dict) -> bool:
     if family in ("logs", "log"):
         query, = [read for read in source["reads"] if read["itemId"] == item_id]
         if (evidence["source"] != "logs" or query["outcome"] not in ("ok", "partial")
-                or evidence["complete"] != (query["outcome"] == "ok")):
+                or evidence["complete"] is not (log_outcome(query) in ("complete", "empty"))):
             return False
         if family == "logs":
             return (key == f"logs:{item_id}" and coverage_matches(evidence["coverage"], query)
                     and evidence["outcome"] == log_outcome(query))
         event, = [entry for entry in query["logs"] if key == f"log:{entry['id']}"]
-        return (log_owner_matches(event, item_id, request) and declared_scope_matches(evidence, request)
-                and event.get("time") == evidence["eventTime"]
+        return (log_owner_matches(event, item_id, request) and declared_scope_matches(evidence, request, item_id)
                 and utc(event["time"]) <= min(utc(request["cutoff"]), utc(source["capturedAt"]))
-                and event.get("assertion") == evidence.get("assertion"))
+                and assertion_witness(event, evidence, request["attemptId"]))
     if family in ("reference", "trace"):
         return (type(item_id) is int and item_id == request["attemptId"]
                 and key == f"{family}:{item_id}" and evidence["source"] == family
-                and calculation_payload_matches(source[family], evidence, request))
+                and calculation_payload_matches(source[family], evidence, calculation_request(row)))
     return False
 
 
 def log_outcome(read: dict) -> str:
     if read["outcome"] != "ok":
         return read["outcome"]
-    return "empty" if read["total"] == 0 else "complete"
+    total, size, pages = read["total"], read["pageSize"], read["pages"]
+    if (type(total) is not int or total != len(read["logs"]) or type(size) is not int or size < 1
+            or not all(type(page) is int for page in pages)
+            or pages != list(range(1, max(1, (total + size - 1) // size) + 1))):
+        return "partial"
+    return "empty" if total == 0 else "complete"
 
 
 def coverage_matches(coverage: dict, query: dict) -> bool:

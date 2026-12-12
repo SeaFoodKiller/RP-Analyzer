@@ -46,6 +46,7 @@ def evaluation_inputs(args: argparse.Namespace) -> tuple:
 
     private = [args.plan, args.inputs, args.references, args.canary, args.output]
     require(args.split == "dev" and not any(private), "Public uses the fixed inventory")
+    require(not getattr(args, "protocol", None), "Protocol option is protected only")
     plan, raw = PLAN.read_bytes(), PUBLIC.read_bytes()
     rows = admit(json.loads(plan), raw)
     rubrics = expectations
@@ -64,7 +65,7 @@ def evaluate_protected(args: argparse.Namespace) -> dict:
     if not all(paths):
         return {"status": "DATA_BLOCKED", **blocked}
     try:
-        return protected.evaluate(protected.Files(*paths))
+        return protected.evaluate(protected.Files(*paths), getattr(args, "protocol", None) or "P.1")
     except protected.PendingAuthorization:
         return {"status": "PENDING_AUTHORIZATION", **blocked}
     except protected.IsolationBlocked:
@@ -110,6 +111,7 @@ def main() -> int:
     demo.add_argument("--case", nargs="+", default=["C02", "C03"])
     evaluate = commands.add_parser("evaluate")
     evaluate.add_argument("--split", choices=("dev", "protected"), required=True)
+    evaluate.add_argument("--protocol", choices=("P.1", "P.2"))
     for flag in ("plan", "inputs", "references", "canary", "output"):
         evaluate.add_argument("--" + flag, type=Path)
     result = run(parser.parse_args())

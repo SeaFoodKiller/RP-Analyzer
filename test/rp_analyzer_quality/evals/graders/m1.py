@@ -2,7 +2,7 @@
 
 from ..rubrics.public import PUBLIC
 from .history import audit_history, bound_amount_log
-from .support import Finding, independent_findings
+from .support import Finding, assertion_witness, independent_findings, named
 
 
 def proposal_error(claim: dict, required: dict[str, Finding], refs: set[str], attempt: int) -> str | None:
@@ -64,7 +64,8 @@ ADVICE = {
 GAP_ADVICE = "Resolve the recorded evidence gap before retrying."
 
 
-def limitations_supported(row: dict, evidence: list[dict], required: list[str], reported: list[str]) -> bool:
+def limitations_supported(row: dict, evidence: list[dict], required: list[str], reported: list[str],
+                          expected_source: str | None = None) -> bool:
     """Consume exact matches first. Each refinement can cover just one obligation."""
     if not isinstance(reported, list) or not all(isinstance(gap, str) for gap in reported):
         return False
@@ -73,10 +74,14 @@ def limitations_supported(row: dict, evidence: list[dict], required: list[str], 
         return False
     if given & {"missing_actual", "null_actual"}:
         log = bound_amount_log(row)
-        if not log or not any(record["id"] == f"log:{log['id']}" and record["itemId"] == log["itemId"]
-                              and record["assertion"] == log["assertion"] for record in evidence):
+        if not log or not any(assertion_witness(log, record, row["request"]["attemptId"])
+                              for record in evidence):
             return False
         assertion = log["assertion"]
+        if not named(assertion.get("source")) or not named(assertion.get("version")):
+            return False
+        if expected_source is not None and assertion["source"] != expected_source:
+            return False
         if "missing_actual" in given and "actual" in assertion:
             return False
         if "null_actual" in given and ("actual" not in assertion or assertion["actual"] is not None):
@@ -117,7 +122,7 @@ def report_error(report: dict, row: dict, rubric: dict, claims: dict, decisions:
     if report["stopReason"] != rubric["stop"]:
         return "wrong_stop"
     gaps = rubric["gaps"]
-    if not limitations_supported(row, evidence, gaps, report["limitations"]):
+    if not limitations_supported(row, evidence, gaps, report["limitations"], rubric.get("assertion_source")):
         return "wrong_limitation"
     expected_action = None
     if gaps:

@@ -1,16 +1,16 @@
-"""Independent P.1 admission. No v1 public plan or historical grade grants execution."""
+"""Independent protected admission. A historical assignment cannot authorize a reassessment."""
 
 from hashlib import sha256
 import json
 from pathlib import Path
 
 from .admission import DEV_SHA, RULE, admit_protected, utc
-from .graders.history import bound_amount_log
+from .graders.history import independent_sources
 from .graders.m1 import grade
-from .graders.support import independent_findings
+from .graders.support import assertion_witness, bound_amount_log, independent_findings, log_targets
 from .ledger import planned_keys
 from .offline import LOCK, ROOT, digest
-from .readiness import require
+from .readiness import DataError, require
 
 PLAN_ID = "M1-CLOSE-01-P"
 VERSION = "P.1"
@@ -22,6 +22,12 @@ SCOPE = {
     "cases": 4, "executions": 1, "models": 0, "external_calls": 0,
     "limits": {"actions": 8, "reads": 16, "seconds": 30},
 }
+P2 = SCOPE | {"suite": "M1-CLOSE-02-P.2", "version": "P.2"}
+PROTOCOLS = {VERSION: SCOPE, "P.2": P2}
+P2_FREEZE = ROOT / "docs/evaluation/M1_CLOSE_02_INDEPENDENT.md"
+# Only the committed T0 prefix is normative. Later results are appended below it.
+P2_T0_BYTES = 5154
+P2_T0 = "1dd2eab2fa6b7f5c7933b9d8e603eeb6c82225e4e8bfd3764f9128b7f29ee438"
 
 
 def evaluator_digest() -> str:
@@ -33,10 +39,15 @@ def evaluator_digest() -> str:
     return sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
 
 
-def contract_pins(candidate: str, wheel: str) -> dict:
+def contract_pins(candidate: str, wheel: str, protocol: str = VERSION) -> dict:
     require(digest(FREEZE) == T0, "changed closure contract")
+    require(protocol in PROTOCOLS, "unknown protected protocol")
+    contract = T0
+    if protocol == "P.2":
+        contract = sha256(P2_FREEZE.read_bytes()[:P2_T0_BYTES]).hexdigest()
+        require(contract == P2_T0, "changed adjudication")
     return dict(candidate=candidate, wheel=wheel, lock=digest(LOCK),
-                grader=evaluator_digest(), contract=T0, public_inputs=DEV_SHA)
+                grader=evaluator_digest(), contract=contract, public_inputs=DEV_SHA)
 
 
 def strict_json(raw: bytes) -> dict | list:
@@ -92,10 +103,10 @@ def evidence_pattern(row: dict) -> str:
 
 
 def qualify_material(plan: dict, raw: bytes, references: bytes, pins: dict,
-                     public_rows: list[dict]) -> tuple[list[dict], dict]:
+                     public_rows: list[dict], protocol: str = VERSION) -> tuple[list[dict], dict]:
     ids = plan["case_ids"]
     require(len(ids) == 4 and len(set(ids)) == 4, "invalid population")
-    expected = SCOPE | {
+    expected = PROTOCOLS[protocol] | {
         "pins": pins, "case_ids": ids, "keys": planned_keys(ids),
         "inputs_sha256": sha256(raw).hexdigest(),
         "references_sha256": sha256(references).hexdigest(),
@@ -111,8 +122,19 @@ def qualify_material(plan: dict, raw: bytes, references: bytes, pins: dict,
         pattern = evidence_pattern(row)
         require(pattern not in patterns, "duplicate evidence pattern")
         patterns.add(pattern)
-        require(set(answer["required"]) == independent_findings(row, answer).keys(),
-                "incomplete obligations")
+        if "amount_difference" in answer["required"]:
+            operations = ["items"] + ["logs"] * len(log_targets(row))
+            if "reference_agreement" in answer["required"]:
+                operations.append("reference")
+            if "input_error" in answer["required"]:
+                operations.append("trace")
+            require(answer["operations"][:len(operations)] == operations, "missing required read")
+        try:
+            require(independent_sources(row, answer), "unqualified comparison or mechanism")
+            findings = independent_findings(row, answer)
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
+            raise DataError("unsupported positive expectations") from error
+        require(set(answer["required"]) == findings.keys(), "incomplete obligations")
         require(len(answer["gaps"]) == len(set(answer["gaps"])), "duplicate obligations")
         request = row["request"]
         require(request.get("rule", RULE) == RULE, "unknown rule")
@@ -136,11 +158,8 @@ def justified_limitations(row: dict, result: dict, rubric: dict) -> bool:
     event = bound_amount_log(row)
     if not event or "actual" in event["assertion"]:
         return False
-    key = f"log:{event['id']}"
-    return any(entry["source"] == "logs" and entry["id"] == key
-               and entry["itemId"] == event["itemId"] and entry["eventTime"] == event["time"]
-               and entry["attemptId"] == row["request"]["attemptId"]
-               and entry.get("assertion") == event["assertion"] for entry in result["evidence"])
+    return any(assertion_witness(event, entry, row["request"]["attemptId"])
+               for entry in result["evidence"])
 
 
 def grade_protected(row: dict, result: dict, *, rubric: dict) -> dict:
