@@ -108,8 +108,6 @@ def bind_failed_attempt(request: Request, evidence: list[Evidence]) -> Binding:
             gaps += ("invalid_binding",)
         else:
             targets.append(child["itemId"])
-    if not children:
-        gaps += ("invalid_binding",)
     return Binding(support, retry, tuple(sorted(targets)), gaps)
 
 

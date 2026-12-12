@@ -60,16 +60,23 @@ def read_items(payload: dict, provenance: dict) -> Read:
     if not isinstance(items, list):
         return Read("invalid")
     evidence = []
+    visible = []
+    gaps = ()
     seen = set()
     for item in items:
         if not isinstance(item, dict) or not item_id(item.get("id")) or item["id"] in seen:
             return Read("invalid", gaps=("invalid_binding",))
         seen.add(item["id"])
+        if "launchId" in item and not item_id(item["launchId"]):
+            return Read("invalid", gaps=("invalid_binding",))
+        # A crossed launch is a limitation, never evidence in the authorized scope.
+        if "launchId" in item and item["launchId"] != provenance["scope"]["launchId"]:
+            gaps = ("crossed_launch",)
+            continue
+        visible.append(item)
         details = selected_fields(
             item, ("uuid", "launchId", "testCaseId", "type", "parent", "status", "hasChildren"),
         )
-        if "launchId" in item and not item_id(item["launchId"]):
-            return Read("invalid", gaps=("invalid_binding",))
         if "retries" in item:
             links = item["retries"]
             if not isinstance(links, list) or not all(isinstance(link, dict) for link in links):
@@ -78,13 +85,19 @@ def read_items(payload: dict, provenance: dict) -> Read:
         evidence.append(Evidence(
             **provenance, id=f"item:{item['id']}", itemId=item["id"], complete=True, **details,
         ))
-    name = next((item.get("name") for item in items if item["id"] == provenance["attemptId"]), None)
-    for item, raw in zip(evidence, items):
+    original = next((item for item in visible if item["id"] == provenance["attemptId"]), {})
+    # A declared but missing step differs from one rejected above for its launch.
+    if original.get("hasChildren") and not any(
+        item.get("type") == "STEP" and item.get("parent") == original["id"] for item in items
+    ):
+        gaps += ("invalid_binding",)
+    name = original.get("name")
+    for item, raw in zip(evidence, visible):
         if item["itemId"] != provenance["attemptId"] and identifier(name) and name == raw.get("name"):
             item["sameName"] = True
     count = len(items)
     return Read("complete" if count else "empty",
-                Coverage(total=count, pages=[], pageSize=None, returned=count), evidence)
+                Coverage(total=count, pages=[], pageSize=None, returned=count), evidence, gaps)
 
 
 def event_gap(time: object, captured: str, cutoff: str) -> str | None:

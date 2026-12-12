@@ -92,10 +92,21 @@ class TestOriginalQuery(unittest.TestCase):
     def test_cross_launch_child_cannot_supply_log_evidence(self):
         source = OfflineSource()
         source.items[0].update(launchId=4, hasChildren=True)
-        source.items.append(dict(id=9, uuid="step", type="STEP", launchId=5, parent=7))
+        source.items.insert(0, dict(id=9, uuid="excluded-child", type="STEP", launchId=5, parent=7))
         result = source.run()
         self.assertEqual([("items", 7)], source.calls)
-        self.assertIn("crossed_launch", result["report"]["limitations"])
+        self.assertEqual(["crossed_launch"], result["report"]["limitations"])
+        self.assertEqual(["attempt_failed", "retry_status"], result["report"]["facts"])
+        self.assertEqual(["item:7", "item:8"], result["steps"][0]["refs"])
+        self.assertNotIn("excluded-child", json.dumps(result))
+        self.assertNotIn("item:9", json.dumps(result))
+
+    def test_declared_child_missing_entirely_is_an_unresolved_binding(self):
+        source = OfflineSource()
+        source.items[0].update(launchId=4, hasChildren=True)
+        result = source.run()
+        self.assertEqual([("items", 7)], source.calls)
+        self.assertEqual(["invalid_binding"], result["report"]["limitations"])
         self.assertIn("attempt_failed", result["report"]["facts"])
 
     def test_cutoff_includes_exact_event_and_discards_later_one_and_free_text(self):
