@@ -7,10 +7,11 @@ from rp_analyzer_agent.contracts import (
     VERSION, Coverage, Evidence, EvidenceSource, Investigation, Outcome, Request, Route,
 )
 from rp_analyzer_agent.shared.skills.attempts import (
-    identifier, item_id, matches_scope, utc_time, valid_request,
+    bind_failed_attempt, identifier, item_id, matches_scope, utc_time, valid_request,
 )
 
 from .routing import applicable_checks
+from .verification import assertion_context
 
 
 def unknown_coverage() -> Coverage:
@@ -145,18 +146,36 @@ def read_logs(payload: dict, provenance: dict, target: int, cutoff: str) -> Read
     return read
 
 
-def read_calculation_inputs(payload: dict, provenance: dict, request: Request) -> Read:
+def calculation_matches_request(row: object, request: Request, assertion_id: str | None) -> bool:
+    """A row may repeat the source scope, but cannot override any part of it."""
+    return (
+        isinstance(row, dict) and item_id(row.get("attemptId"))
+        and row["attemptId"] == request["attemptId"]
+        and identifier(assertion_id) and row.get("assertionId") == assertion_id
+        and ("scope" not in row or matches_scope(request, row["scope"]))
+        and ("launchId" not in row or item_id(row["launchId"]))
+        and all(row.get(key, request[key]) == request[key]
+                for key in ("instance", "project", "environment", "launchId"))
+    )
+
+
+def read_calculation_inputs(
+    payload: dict, provenance: dict, request: Request, *, bound_assertion_id: str | None = None,
+) -> Read:
     if payload["outcome"] != "ok":
         return Read("partial")
     rows = payload.get("rows")
     if not isinstance(rows, list):
         return Read("invalid")
+    coverage = Coverage(total=len(rows), pages=[], pageSize=None, returned=len(rows))
+    assertion_id = request.get("assertionId", bound_assertion_id)
+    # Filtering one row could make the remaining trace appear unique. Reject the batch.
+    if not all(calculation_matches_request(row, request, assertion_id) for row in rows):
+        return Read("invalid", coverage, gaps=("invalid_" + provenance["source"],))
     fields = ("id", "attemptId", "assertionId", "time", "currency", "snapshot", "source",
               "version", "rule", "quantity", "unit", "validFrom", "validUntil", "side")
     selected = []
     for row in rows:
-        if not isinstance(row, dict):
-            return Read("invalid")
         gap = event_gap(row.get("time"), provenance["capturedAt"], request["cutoff"])
         if gap:
             return Read("invalid", gaps=(gap,))
@@ -167,7 +186,7 @@ def read_calculation_inputs(payload: dict, provenance: dict, request: Request) -
         **provenance, id=f"{provenance['source']}:{target}", itemId=target, complete=True,
         outcome=outcome, rows=selected,
     )
-    return Read(outcome, Coverage(total=len(rows), pages=[], pageSize=None, returned=len(rows)), [record])
+    return Read(outcome, coverage, [record])
 
 
 def execute_read(
@@ -219,5 +238,11 @@ def execute_read(
     if operation == "logs":
         return read_logs(payload, provenance, target, request["cutoff"])
     if operation in ("reference", "trace"):
-        return read_calculation_inputs(payload, provenance, request)
+        assertion_id = request.get("assertionId")
+        if "assertionId" not in request:
+            binding = bind_failed_attempt(request, state["evidence"])
+            logs = assertion_context(request, binding, state["evidence"], [])
+            if len(logs) == 1:
+                assertion_id = logs[0]["assertion"]["id"]
+        return read_calculation_inputs(payload, provenance, request, bound_assertion_id=assertion_id)
     return Read("invalid")

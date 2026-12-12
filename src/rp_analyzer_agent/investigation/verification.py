@@ -1,6 +1,6 @@
 """The report addresses only the selected subject and independently checked claims."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from rp_analyzer_agent.contracts import (
@@ -59,6 +59,21 @@ def propose_amount_findings(
                refs, AMOUNT_RULE)
 
 
+def excluded_cases(
+    request: Request, original: Evidence, evidence: Iterable[Evidence],
+) -> tuple[dict, list[str]]:
+    """One finding cites every same-name item with a distinct test identity."""
+    others = sorted(
+        (row["itemId"], row["id"]) for row in evidence
+        if row["source"] == "items" and row.get("sameName") is True
+        and row.get("launchId") == request["launchId"]
+        and identifier(row.get("testCaseId")) and row["testCaseId"] != original["testCaseId"]
+    )
+    ids = [item for item, _ in others]
+    values = {"itemId": ids[0]} if len(ids) == 1 else {"itemIds": ids}
+    return values, [ref for _, ref in others]
+
+
 def propose_findings(state: Investigation) -> Review:
     request, evidence = state["request"], state["evidence"]
     review = Review()
@@ -83,13 +98,10 @@ def propose_findings(state: Investigation) -> Review:
     if retry := binding.retry:
         record("retry_status", {"itemId": retry["itemId"], "status": retry["status"]},
                [support[0], retry["id"]])
+    excluded, citations = excluded_cases(request, original, evidence)
+    if citations:
+        record("other_case", excluded, [*support, *citations])
     for row in evidence:
-        if (
-            row.get("sameName") and identifier(row.get("testCaseId"))
-            and row.get("launchId") == request["launchId"]
-            and row["testCaseId"] != original["testCaseId"]
-        ):
-            record("other_case", {"itemId": row["itemId"]}, [*support, row["id"]])
         if row.get("outcome") == "empty" and row["source"] == "logs":
             target = row["itemId"]
             if target == request["attemptId"] and target in binding.targets:
@@ -137,13 +149,8 @@ def check_proposition(
             if values == {"itemId": retry["itemId"], "status": retry["status"]}:
                 return "unique_retry"
     elif kind == "other_case":
-        other = records[refs[-1]]
-        if (
-            refs == [*support, other["id"]] and other.get("sameName")
-            and other.get("launchId") == request["launchId"]
-            and identifier(other.get("testCaseId")) and other["testCaseId"] != original["testCaseId"]
-            and values == {"itemId": other["itemId"]}
-        ):
+        excluded, citations = excluded_cases(request, original, records.values())
+        if citations and refs == [*support, *citations] and values == excluded:
             return "distinct_test_case"
     elif kind == "logs_empty":
         query = records[refs[-1]]
@@ -252,7 +259,12 @@ def publish_report(state: Investigation, gaps: list[str], stop: str) -> Report:
         "invalid_scope": "Confirm the source project, environment and launch.",
         "crossed_launch": "Confirm the step belongs to the original launch.",
     }
-    next_check = actions.get(gaps[0], "Resolve the recorded evidence gap before retrying.") if gaps else None
+    next_check = None
+    if gaps:
+        reason = stop if stop in gaps else gaps[0]
+        if stop == "repeated_check" and "partial" in gaps:
+            reason = "partial"
+        next_check = actions.get(reason, "Resolve the recorded evidence gap before retrying.")
     decisions = state["decisions"]
     return Report(
         attemptId=state["request"]["attemptId"], cutoff=state["request"]["cutoff"],

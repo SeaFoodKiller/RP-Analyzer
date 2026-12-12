@@ -104,7 +104,7 @@ class Claim(TypedDict):
     id: str
     kind: str
     attemptId: int
-    values: dict[str, str | int]
+    values: dict[str, str | int | list[int]]
     support: list[str]
     oppose: list[str]
     rule: str
