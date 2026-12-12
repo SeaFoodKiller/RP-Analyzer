@@ -21,6 +21,8 @@ from test.rp_analyzer_quality.evals.runner import candidate_revision
 HERE = Path(__file__).resolve().parent
 SERIES = "M1-CLOSE-01-C.2"
 ORIGINAL = "a27a5858e7240eb71095fbf1611ecbc12cd0b581fd3e8d0af293d69bdc1eacf3"
+FIRST_MANIFEST = "426563d5ceeb7dae6e7d27a286e6b8881b54caa62cdc7e36a124bca5b35a563a"
+FIRST_RESULT = "8764797584a272a1901d1d8536860a478e8d639b33eba60176912f2f18c8c78b"
 RETRY_CAUSES = {"connection", "timeout", "transport", "http", "sdk", "credential", "tls",
                 "response", "unknown_delivery"}
 require = policy.require_release
@@ -36,8 +38,8 @@ def execution_plan() -> dict:
     restricted = {k: previous["limits"][k] for k in
                   ("actions", "reads", "seconds", "reserve_seconds", "output_including_thinking")}
     components = {name: digest(HERE / name) for name in ("run.py", "sender.py")}
-    return previous | dict(study=SERIES, supersedes=ORIGINAL, limits=restricted,
-                           sender="closure-canary-sender-v2", sender_sha256=policy.checksum(components),
+    return previous | dict(study=SERIES, supersedes=FIRST_MANIFEST, original=ORIGINAL, limits=restricted,
+                           sender="closure-canary-sender-v2.1", sender_sha256=policy.checksum(components),
                            retries=0, retry_policy="manual_after_technical_diagnosis_only",
                            automatic_retries=0, aggregate_request_limit=None, cost_limit=None,
                            pricing="estimate_only", credential="owner_designated_development_file",
@@ -70,7 +72,7 @@ def authorization(folder: Path, plan: dict) -> dict:
     require(folder.resolve() == folder and stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
             and stat.S_IMODE(info.st_mode) == 0o700 and not (folder / "owner-release.json").exists()
             and not (folder / "consumed.json").exists())
-    release = load(folder / "c2-release.json")
+    release = load(folder / "c2-r1-release.json")
     require(release["manifest"] == policy.checksum(plan) and release["scope"] == SERIES
             and release["decision"] == "Owner" and release["matrix"] == 0
             and release["public_research_exception"] is True
@@ -86,9 +88,14 @@ def next_attempt(folder: Path, plan: dict, diagnosis: str | None) -> dict:
         require(path.name == f"attempt-{index:08d}")
         record = load(path / "result.json")
         receipt = load(path / "receipt.json")
+        expected = policy.checksum(plan)
+        # Preserve the failed pre-DNS dispatch under its actual reviewed manifest.
+        if index == 1 and record["manifest"] == FIRST_MANIFEST:
+            require(digest(path / "result.json") == FIRST_RESULT)
+            expected = FIRST_MANIFEST
         require(record["receipt"] == digest(path / "receipt.json")
                 and record["attempt"] == index and record["previous"] == previous
-                and record["manifest"] == receipt["manifest_sha256"] == policy.checksum(plan)
+                and record["manifest"] == receipt["manifest_sha256"] == expected
                 and record["technical"] == receipt["technical"] == "FAILED"
                 and record["stage"] in RETRY_CAUSES and record["mode"] == receipt["mode"] == "live")
         previous = digest(path / "result.json")
@@ -132,6 +139,8 @@ class Sender:
             source = json.dumps(self.release["source"])
             require(cmd[2].count("(deny network*)") == 1)
             rule = f'(allow file-read* (literal {source})) (allow network-outbound (remote tcp "*:443"))'
+            # macOS resolves the pinned hostname through this local Unix socket.
+            rule += ' (allow network-outbound (literal "/private/var/run/mDNSResponder"))'
             cmd[2] = cmd[2].replace("(deny network*)", rule)
         return cmd
 
@@ -209,7 +218,7 @@ def main() -> int:
     args = parser.parse_args()
     os.umask(0o077)
     plan = execution_plan()
-    public = canary.OUTPUT / "c2"
+    public = canary.OUTPUT / "c2-r1"
     if args.mode == "live":
         require(load(public / "manifest.json") == plan)
         require(load(public / "result.json")["technical"] == "OK")

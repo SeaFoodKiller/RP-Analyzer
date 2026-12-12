@@ -20,7 +20,7 @@ def rehearsal():
             plan = {"sender": "fictional"}
             decision = dict(scope=run.SERIES, manifest=run.policy.checksum(plan), matrix=0, decision="Owner",
                             public_research_exception=True, sender=plan["sender"], expires=time.time()+60)
-            run.write_once(folder / "c2-release.json", decision)
+            run.write_once(folder / "c2-r1-release.json", decision)
             yield folder, plan
     finally:
         os.umask(original)
@@ -66,6 +66,14 @@ class RetainFirstAttempt(unittest.TestCase):
             with self.assertRaises(OSError), run.allocate(root, plan, None):
                 self.fail()
 
+    def test_previous_manifest_alone_cannot_qualify_a_different_first_result(self):
+        with rehearsal() as (root, plan):
+            first = record(root, plan, "FAILED")
+            path = first / "result.json"
+            path.write_bytes(run.policy.canonical_bytes(run.load(path) | dict(manifest=run.FIRST_MANIFEST)))
+            with self.assertRaises(PermissionError):
+                run.next_attempt(root, plan, "connection")
+
     def test_receipt_change_or_manifest_change_blocks_dispatch(self):
         with rehearsal() as (root, plan):
             with self.assertRaises(PermissionError):
@@ -79,7 +87,7 @@ class RetainFirstAttempt(unittest.TestCase):
         for edit in (dict(expires=1), dict(scope="other"), dict(matrix=192),
                      dict(public_research_exception=False)):
             with rehearsal() as (root, plan):
-                path = root / "c2-release.json"
+                path = root / "c2-r1-release.json"
                 path.write_bytes(run.policy.canonical_bytes(run.load(path) | edit))
                 with self.assertRaises(PermissionError):
                     run.authorization(root, plan)
