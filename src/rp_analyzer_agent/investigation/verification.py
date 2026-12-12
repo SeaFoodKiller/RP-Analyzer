@@ -2,13 +2,14 @@
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from typing import Literal
 
 from rp_analyzer_agent.contracts import (
     AMOUNT_RULE, VERSION, Claim, Decision, Evidence, Investigation, Report, Request,
 )
 from rp_analyzer_agent.domains.clearing.synthetic import AmountReview, review_amount
 from rp_analyzer_agent.shared.skills.attempts import (
-    Binding, assertion_matches_request, bind_failed_attempt, identifier, matches_scope,
+    Binding, assertion_matches_request, bind_failed_attempt, identifier, item_id, matches_scope,
     utc_time, valid_request, verify_log_absence,
 )
 
@@ -39,6 +40,40 @@ def assertion_context(
         gaps.append("conflict")
         return []
     return assertions
+
+
+def calculation_rows(
+    state: Investigation, source: Literal["reference", "trace"],
+) -> list[dict] | None:
+    """Return None for absent evidence or [] to flag an unusable batch in review_amount."""
+    request = state["request"]
+    attempt = request["attemptId"]
+    ref = f"{source}:{attempt}"
+    batches = [e for e in state["evidence"] if e["source"] == source or e["id"] == ref]
+    if not batches:
+        return None
+    reads = [s for s in state["steps"] if s.get("operation") == source]
+    if len(batches) != 1 or len(reads) != 1:
+        return []
+    batch, read = batches[0], reads[0]
+    rows = batch.get("rows")
+    if not (
+        batch["id"] == ref and batch["source"] == source and batch["version"] == VERSION
+        and item_id(batch["attemptId"]) and batch["attemptId"] == attempt
+        and item_id(batch["itemId"]) and batch["itemId"] == attempt
+        and matches_scope(request, batch["scope"]) and batch.get("complete") is True
+        and batch.get("outcome") == "complete"
+        and isinstance(rows, list) and rows and all(isinstance(row, dict) for row in rows)
+    ):
+        return []
+    coverage = read.get("coverage")
+    if not (
+        read.get("action") == "run" and read.get("outcome") == "complete"
+        and item_id(read.get("itemId")) and read["itemId"] == attempt and read.get("refs") == [ref]
+        and isinstance(coverage, dict) and coverage.get("total") == coverage.get("returned") == len(rows)
+    ):
+        return []
+    return rows
 
 
 def propose_amount_findings(
@@ -114,8 +149,9 @@ def propose_findings(state: Investigation) -> Review:
             refs.append(f"item:{item}")
         refs.extend([f"logs:{item}", log["id"]])
         if request.get("rule") == AMOUNT_RULE:
-            rows = {e["source"]: e["rows"] for e in evidence if "rows" in e and e["complete"]}
-            comparison = review_amount(request, log, rows.get("reference"), rows.get("trace"))
+            comparison = review_amount(
+                request, log, calculation_rows(state, "reference"), calculation_rows(state, "trace"),
+            )
             review.gaps.extend(comparison.gaps)
             propose_amount_findings(comparison, refs, request["attemptId"], record)
         else:
@@ -130,9 +166,10 @@ def propose_findings(state: Investigation) -> Review:
 
 
 def check_proposition(
-    request: Request, binding: Binding, claim: Claim, records: dict[str, Evidence],
+    state: Investigation, binding: Binding, claim: Claim, records: dict[str, Evidence],
 ) -> str | None:
     """Reconstruct the required joins for this particular claim, independent of proposal order."""
+    request = state["request"]
     kind, refs, values = claim["kind"], claim["support"], claim["values"]
     support = list(binding.support)
     if not support or claim["id"] != kind or claim["oppose"] or not isinstance(values, dict):
@@ -162,13 +199,14 @@ def check_proposition(
         ):
             return "complete_empty"
     else:
-        return check_assertion_claim(request, binding, claim, records)
+        return check_assertion_claim(state, binding, claim, records)
     return None
 
 
 def check_assertion_claim(
-    request: Request, binding: Binding, claim: Claim, records: dict[str, Evidence],
+    state: Investigation, binding: Binding, claim: Claim, records: dict[str, Evidence],
 ) -> str | None:
+    request = state["request"]
     logs = assertion_context(request, binding, list(records.values()), [])
     if len(logs) != 1:
         return None
@@ -197,11 +235,9 @@ def check_assertion_claim(
         return None
     if claim["rule"] != AMOUNT_RULE or request.get("rule") != AMOUNT_RULE:
         return None
-    inputs = {
-        row["source"]: row["rows"] for row in records.values()
-        if "rows" in row and row["complete"] and row["itemId"] == attempt
-    }
-    review = review_amount(request, log, inputs.get("reference"), inputs.get("trace"))
+    review = review_amount(
+        request, log, calculation_rows(state, "reference"), calculation_rows(state, "trace"),
+    )
     if kind == "amount_difference" and refs == required and values == review.observation:
         return "comparable_amounts"
     required.append(f"reference:{attempt}")
@@ -237,7 +273,7 @@ def verify_claims(state: Investigation) -> list[Decision]:
                     and records[ref]["attemptId"] == request["attemptId"]
                     and records[ref]["version"] == VERSION for ref in checked)
         )
-        reason = check_proposition(request, binding, claim, records) if eligible else None
+        reason = check_proposition(state, binding, claim, records) if eligible else None
         status = "open" if claim["kind"] == "possible_input_error" else "verified"
         decisions.append(Decision(
             claimId=claim["id"], disposition=status if reason else "rejected",

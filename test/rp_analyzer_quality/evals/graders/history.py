@@ -3,7 +3,7 @@
 import json
 
 from ..admission import RULE, STALE_MARKER, utc
-from .support import checked_evidence, coverage_matches, log_outcome
+from .support import calculation_owner_matches, checked_evidence, coverage_matches, log_outcome
 
 # The evaluator checks the selected route against the assigned operation.
 ROUTES = {
@@ -46,17 +46,6 @@ def bound_amount_log(row: dict) -> dict | None:
     return events[0]
 
 
-def calculation_owner_matches(record: dict, request: dict) -> bool:
-    scope = {key: request[key] for key in ("instance", "project", "environment", "launchId")}
-    supplied = record.get("scope", scope)
-    identity = request.get("assertionId")
-    return (type(record.get("attemptId")) is int and record["attemptId"] == request["attemptId"]
-            and isinstance(identity, str) and bool(identity.strip()) and record.get("assertionId") == identity
-            and supplied == scope and type(supplied["launchId"]) is int
-            and type(record.get("launchId", scope["launchId"])) is int
-            and all(record.get(key, value) == value for key, value in scope.items()))
-
-
 def counts_match(coverage: dict, count: int) -> bool:
     return (type(coverage["returned"]) is int and type(coverage["total"]) is int
             and coverage == {"total": count, "returned": count, "pages": [], "pageSize": None})
@@ -86,15 +75,19 @@ def submitted_operation(step: dict, row: dict, rubric: dict) -> bool:
         if status in ("complete", "empty", "partial") and not coverage_matches(step["coverage"], query):
             return False
     else:
-        outcome = evidence[operation]["outcome"]
-        status = "complete" if outcome == "ok" else outcome
-        if outcome == "ok":
+        if request.get("rule") != RULE:
+            return False
+        status = evidence[operation]["outcome"]
+        if status == "ok":
             rows = evidence[operation]["rows"]
+            status = "complete" if rows else "empty"
             if not counts_match(step["coverage"], len(rows)):
                 return False
             if not all(calculation_owner_matches(record, request) for record in rows):
                 return (step["outcome"] == "invalid" and not step["refs"]
                         and f"invalid_{operation}" in rubric["gaps"])
+        elif status not in ("denied", "timeout", "unavailable", "invalid", "partial") or step["refs"]:
+            return False
     if status in ("invalid", "denied", "timeout", "unavailable"):
         coverage = step["coverage"]
         if coverage["returned"] or coverage["pages"] or coverage["total"] is not None or step["refs"]:
@@ -168,6 +161,12 @@ def audit_history(row: dict, result: dict, rubric: dict) -> str | None:
                 if not record or record["source"] != step["operation"] or ref in recorded:
                     return "wrong_read_provenance"
                 if step["operation"] == "logs" and record["itemId"] != step["itemId"]:
+                    return "wrong_read_provenance"
+            # After status and ownership checks, even a stale or disputed
+            # calculation needs a traceable record for the assigned attempt.
+            operation = step["operation"]
+            if operation in ("reference", "trace") and step["outcome"] in ("complete", "empty"):
+                if step["refs"] != [f"{operation}:{expected['attemptId']}"]:
                     return "wrong_read_provenance"
             requests.add(step["requestId"])
             recorded.update(step["refs"])

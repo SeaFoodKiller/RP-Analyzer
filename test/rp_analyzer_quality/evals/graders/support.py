@@ -103,12 +103,49 @@ def independent_findings(row: dict, rubric: dict) -> dict[str, Finding]:
     return findings
 
 
+def calculation_owner_matches(record: dict, request: dict) -> bool:
+    """Every declaration must match before projection can discard scope fields."""
+    scope = {key: request[key] for key in ("instance", "project", "environment", "launchId")}
+    supplied = record.get("scope", scope)
+    identity = request.get("assertionId")
+    return (type(record.get("attemptId")) is int and record["attemptId"] == request["attemptId"]
+            and isinstance(identity, str) and bool(identity.strip()) and record.get("assertionId") == identity
+            and supplied == scope and type(supplied["launchId"]) is int
+            and type(record.get("launchId", scope["launchId"])) is int
+            and all(record.get(key, value) == value for key, value in scope.items()))
+
+
+# Public business fields, independent of the application's reader.
+CALCULATION_FIELDS = {
+    "id", "assertionId", "attemptId", "currency", "snapshot", "rule", "quantity", "unit",
+    "source", "time", "version", "validFrom", "validUntil", "side",
+}
+
+
+def calculation_payload_matches(original: dict, evidence: dict, request: dict) -> bool:
+    """First establish ownership and status, then match every retained field in row order."""
+    if original["outcome"] != "ok" or evidence["complete"] is not True:
+        return False
+    rows = original["rows"]
+    if evidence["outcome"] != ("complete" if rows else "empty"):
+        return False
+    if not all(calculation_owner_matches(record, request) for record in rows):
+        return False
+    expected = [{key: value for key, value in record.items() if key in CALCULATION_FIELDS}
+                for record in rows]
+    return evidence["rows"] == expected and all(
+        type(record["attemptId"]) is int for record in evidence["rows"]
+    )
+
+
 def checked_evidence(row: dict, evidence: dict) -> bool:
     """Match the recorded evidence to its original payload, owner, coverage and version."""
     request, source = row["request"], row["evidence"]
     scope = {key: request[key] for key in ("instance", "project", "environment", "launchId")}
-    if (source.get("scope", scope) != scope or evidence["scope"] != scope
-            or evidence["attemptId"] != request["attemptId"]
+    original_scope = source.get("scope", scope)
+    if (original_scope != scope or evidence["scope"] != scope
+            or type(original_scope["launchId"]) is not int or type(evidence["scope"]["launchId"]) is not int
+            or type(evidence["attemptId"]) is not int or evidence["attemptId"] != request["attemptId"]
             or evidence["capturedAt"] != source["capturedAt"] or evidence["version"] != "m1.v1"
             or evidence["redacted"] is not True):
         return False
@@ -135,10 +172,9 @@ def checked_evidence(row: dict, evidence: dict) -> bool:
                 and utc(event["time"]) <= utc(request["cutoff"])
                 and event.get("assertion") == evidence.get("assertion"))
     if family in ("reference", "trace"):
-        original = source[family]
-        return (item_id == request["attemptId"] and key == f"{family}:{item_id}"
-                and evidence["source"] == family and original["outcome"] == "ok"
-                and evidence["rows"] == original["rows"] and evidence["complete"] is True)
+        return (type(item_id) is int and item_id == request["attemptId"]
+                and key == f"{family}:{item_id}" and evidence["source"] == family
+                and calculation_payload_matches(source[family], evidence, request))
     return False
 
 
