@@ -7,13 +7,14 @@ from pathlib import Path
 import subprocess
 import uuid
 
-from .admission import admit, admit_protected
+from .admission import admit
 from .datasets.dev.make_m1 import PLAN, PUBLIC, prepare
-from .offline import ROOT, OUTPUT
+from .offline import OUTPUT
 from .readiness import DataError, require
 from .source import OfflineSource
 
-EXIT = {"OK": 0, "FAILED": 1, "DATA_BLOCKED": 2, "INVALID_EVALUATION": 3}
+EXIT = {"OK": 0, "FAILED": 1, "DATA_BLOCKED": 2, "INVALID_EVALUATION": 3,
+        "PENDING_AUTHORIZATION": 4, "ISOLATION_BLOCKED": 5}
 
 
 def public_inputs() -> list[dict]:
@@ -44,28 +45,41 @@ def evaluation_inputs(args: argparse.Namespace) -> tuple:
     from .rubrics.public import PUBLIC as expectations
 
     private = [args.plan, args.inputs, args.references, args.canary, args.output]
-    if args.split == "protected":
-        require(all(p and not p.resolve().is_relative_to(ROOT) for p in private),
-                "Evaluator custody required")
-        require(args.canary.is_file() and not args.output.exists(), "Missing evaluation boundary")
-        plan, raw, answers = (path.read_bytes() for path in private[:3])
-        rows = admit_protected(json.loads(plan), raw, answers)
-        rubrics = {r["case_id"]: r["rubric"] for r in json.loads(answers)}
-        canary, output = args.canary, args.output
-        receipt = {"references": hashlib.sha256(answers).hexdigest()}
-    else:
-        require(not any(private), "Public uses the fixed inventory")
-        plan, raw = PLAN.read_bytes(), PUBLIC.read_bytes()
-        rows = admit(json.loads(plan), raw)
-        rubrics = expectations
-        canary, output = PLAN, OUTPUT / uuid.uuid4().hex
-        receipt = {}
+    require(args.split == "dev" and not any(private), "Public uses the fixed inventory")
+    plan, raw = PLAN.read_bytes(), PUBLIC.read_bytes()
+    rows = admit(json.loads(plan), raw)
+    rubrics = expectations
+    canary, output = PLAN, OUTPUT / uuid.uuid4().hex
+    receipt = {}
     receipt.update(split=args.split, inputs=hashlib.sha256(raw).hexdigest(),
                    plan=hashlib.sha256(plan).hexdigest())
     return rows, rubrics, receipt, canary, output
 
 
+def evaluate_protected(args: argparse.Namespace) -> dict:
+    from . import protected
+
+    blocked = {"blocked": 8, "scored": 0}
+    paths = [args.plan, args.inputs, args.references, args.canary, args.output]
+    if not all(paths):
+        return {"status": "DATA_BLOCKED", **blocked}
+    try:
+        return protected.evaluate(protected.Files(*paths))
+    except protected.PendingAuthorization:
+        return {"status": "PENDING_AUTHORIZATION", **blocked}
+    except protected.IsolationBlocked:
+        return {"status": "ISOLATION_BLOCKED", **blocked}
+    except (DataError, FileNotFoundError, json.JSONDecodeError, UnicodeError):
+        return {"status": "DATA_BLOCKED", **blocked}
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AssertionError,
+            KeyError, IndexError, AttributeError, ImportError):
+        # Both exception details and filenames belong to the evaluator.
+        return {"status": "INVALID_EVALUATION", **blocked}
+
+
 def run(args: argparse.Namespace) -> dict:
+    if args.action == "evaluate" and args.split == "protected":
+        return evaluate_protected(args)
     try:
         if args.action == "prepare":
             target = prepare()
@@ -75,22 +89,17 @@ def run(args: argparse.Namespace) -> dict:
             return demonstrate(public_inputs(), args.case)
         inputs = evaluation_inputs(args)
     except (OSError, DataError, json.JSONDecodeError, UnicodeError):
-        count = 8 if getattr(args, "split", None) == "protected" else 52
         return dict(status="DATA_BLOCKED", scored=0,
-                    blocked=count if args.action == "evaluate" else 0)
+                    blocked=52 if args.action == "evaluate" else 0)
     from .runner import evaluate
 
     try:
-        summary = evaluate(*inputs)
-        if args.split == "protected":
-            for field in ("plan", "inputs", "references"):
-                summary.pop(field, None)
-        return summary
+        return evaluate(*inputs)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, AssertionError,
             KeyError, IndexError, AttributeError, ImportError) as error:
         # Exceptions may contain evaluator-local filenames or private reference values.
         return dict(status="INVALID_EVALUATION", scored=0, reason=type(error).__name__,
-                    blocked=8 if args.split == "protected" else 52)
+                    blocked=52)
 
 
 def main() -> int:
