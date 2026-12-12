@@ -161,3 +161,43 @@ def admit(plan: dict, raw: bytes) -> list[dict]:
         raise
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
         raise DataError("invalid public evidence") from error
+
+
+def admit_protected(plan: dict, raw: bytes, references: bytes) -> list[dict]:
+    """Use only an independently approved evaluator-side plan and pair each answer once."""
+    try:
+        validate(plan, raw, references, split="protected")
+        rows = json.loads(raw)
+        require(len(rows) == 4 and not set(plan["case_ids"]).intersection(DEV_IDS),
+                "invalid protected inventory")
+        answers = {record["case_id"]: record["rubric"] for record in json.loads(references)}
+        strata = set()
+        fingerprints = set()
+        for row in rows:
+            case, request, evidence = row["case_id"], row["request"], row["evidence"]
+            answer = answers[case]
+            require(sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
+                    == answer["input_sha256"], "unpaired or altered evidence")
+            require(type(answer["solvable"]) is bool and answer["operations"]
+                    and answer["required"] and answer["stop"] and isinstance(answer["gaps"], list),
+                    "missing rubric obligations")
+            domain = request.get("rule") == RULE
+            strata.add((domain, answer["solvable"]))
+            payload = json.dumps([request, evidence], sort_keys=True)
+            require(case not in payload, "exposed private identifier")
+            fingerprints.add(sha256(payload.encode()).digest())
+            require(all(evidence["scope"][field] == request[field]
+                        for field in ("instance", "project", "environment", "launchId")),
+                    "source outside approved scope")
+            require(utc(evidence["capturedAt"]) >= utc(request["cutoff"]), "incomplete snapshot")
+            if domain:
+                require(evidence["reference"]["rows"] and answer["independent_total"]
+                        and answer["delta"], "missing arithmetic evidence")
+                if answer["cause"]:
+                    require(answer["proof"]["side"] == answer["cause"], "missing mechanism")
+        require(len(fingerprints) == len(strata) == 4, "protected capability gap")
+        return rows
+    except DataError:
+        raise
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+        raise DataError("invalid protected evidence") from error

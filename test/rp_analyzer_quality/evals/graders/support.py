@@ -1,0 +1,150 @@
+"""Derive claim obligations from admitted, scoped evidence using evaluator arithmetic."""
+
+from dataclasses import dataclass
+
+from ..admission import RULE, utc
+from ..rubrics.arithmetic import demonstrate, difference, recompute
+
+
+@dataclass(frozen=True)
+class Finding:
+    values: dict
+    support: set[str]
+    reason: str
+    rule: str = "m1.v1"
+
+
+def independent_findings(row: dict, rubric: dict) -> dict[str, Finding]:
+    """Use the frozen case questions to identify which observations need support."""
+    request, evidence = row["request"], row["evidence"]
+    expected = set(rubric["required"])
+    if not expected:
+        return {}
+    first = request["attemptId"]
+    subject = f"item:{first}"
+    items = {item["id"]: item for item in evidence["items"]}
+    original = items[first]
+    binding = {subject}
+    findings = {}
+    if "retry_status" in expected:
+        owner, = [item for item in items.values() for prior in item.get("retries", [])
+                  if (prior["id"], prior["uuid"]) == (first, original["uuid"])
+                  and item["launchId"] == request["launchId"]]
+        retry = f"item:{owner['id']}"
+        if "launchId" not in original:
+            binding.add(retry)
+        findings["retry_status"] = Finding(
+            {"itemId": owner["id"], "status": owner["status"]}, {subject, retry}, "unique_retry",
+        )
+    findings["attempt_failed"] = Finding({"status": "FAILED"}, binding, "bound_attempt")
+    if "other_case" in expected:
+        decoy, = [entry["id"] for entry in items.values() if entry["name"] == original["name"]
+                  and entry["testCaseId"] != original["testCaseId"]]
+        findings["other_case"] = Finding(
+            {"itemId": decoy}, {subject, f"item:{decoy}"}, "distinct_test_case",
+        )
+    if "logs_empty" in expected:
+        findings["logs_empty"] = Finding(
+            {"itemId": first}, binding | {f"logs:{first}"}, "complete_empty",
+        )
+    if not {"status_mismatch", "amount_difference"} & expected:
+        return findings
+
+    # Admission checked membership and the deliberately missing or late rows.
+    owners = {first} | {item["id"] for item in items.values()
+                        if item.get("parent") == first and item["launchId"] == request["launchId"]}
+    log, = [log for read in evidence["reads"] if read["itemId"] in owners
+            for log in read["logs"] if "assertion" in log and log.get("time")
+            and utc(log["time"]) <= utc(request["cutoff"])]
+    assertion = log["assertion"]
+    values = {"assertionId": assertion["id"], "expected": assertion["expected"],
+              "actual": assertion["actual"]}
+    refs = binding | {f"item:{log['itemId']}", f"logs:{log['itemId']}", f"log:{log['id']}"}
+    if "status_mismatch" in expected:
+        findings["status_mismatch"] = Finding(values, refs, "bound_assertion")
+        return findings
+
+    currency = assertion["currency"]
+    delta = difference(assertion)
+    if "delta" in rubric and rubric["delta"] != delta:
+        raise ValueError("unreconciled arithmetic")
+    findings["amount_difference"] = Finding(
+        values | {"currency": currency, "difference": delta}, refs, "comparable_amounts", RULE,
+    )
+    if "reference_agreement" not in expected:
+        return findings
+
+    reference, = evidence["reference"]["rows"]
+    total = recompute(reference)
+    if "independent_total" in rubric and rubric["independent_total"] != total:
+        raise ValueError("unreconciled reference")
+    match, = [side for side in ("actual", "expected") if assertion[side] == total]
+    compared = refs | {f"reference:{first}"}
+    findings["reference_agreement"] = Finding(
+        {"side": match, "currency": currency, "amount": total}, compared, "independent_calculation", RULE,
+    )
+    if "possible_input_error" in expected:
+        suspect = "test" if match == "actual" else "system"
+        findings["possible_input_error"] = Finding(
+            {"side": suspect, "alternative": "other_input_or_rule"}, compared, "mechanism_unverified", RULE,
+        )
+    if "input_error" in expected:
+        execution, = evidence["trace"]["rows"]
+        proof = demonstrate(assertion, reference, execution)
+        if proof["side"] != rubric["cause"] or proof != rubric.get("proof", proof):
+            raise ValueError("unreconciled mechanism")
+        findings["input_error"] = Finding(
+            proof, compared | {f"trace:{first}"}, "reproduced_input", RULE,
+        )
+    return findings
+
+
+def checked_evidence(row: dict, evidence: dict) -> bool:
+    """Match the recorded evidence to its original payload, owner, coverage and version."""
+    request, source = row["request"], row["evidence"]
+    scope = {key: request[key] for key in ("instance", "project", "environment", "launchId")}
+    if (source.get("scope", scope) != scope or evidence["scope"] != scope
+            or evidence["attemptId"] != request["attemptId"]
+            or evidence["capturedAt"] != source["capturedAt"] or evidence["version"] != "m1.v1"
+            or evidence["redacted"] is not True):
+        return False
+
+    key, item_id = evidence["id"], evidence["itemId"]
+    family = key.split(":", 1)[0]
+    if family == "item":
+        item, = [entry for entry in source["items"] if entry["id"] == item_id]
+        fields = {"uuid", "type", "testCaseId", "launchId", "status", "parent"}
+        return (key == f"item:{item_id}" and evidence["source"] == "items"
+                and all(evidence.get(k) == item.get(k) for k in fields)
+                and evidence.get("retries", []) == item.get("retries", [])
+                and item.get("launchId", request["launchId"]) == request["launchId"])
+    if family in ("logs", "log"):
+        query, = [read for read in source["reads"] if read["itemId"] == item_id]
+        if (evidence["source"] != "logs" or query["outcome"] not in ("ok", "partial")
+                or evidence["complete"] != (query["outcome"] == "ok")):
+            return False
+        if family == "logs":
+            return (key == f"logs:{item_id}" and coverage_matches(evidence["coverage"], query)
+                    and evidence["outcome"] == log_outcome(query))
+        event, = [entry for entry in query["logs"] if key == f"log:{entry['id']}"]
+        return (event["itemId"] == item_id and event.get("time") == evidence["eventTime"]
+                and utc(event["time"]) <= utc(request["cutoff"])
+                and event.get("assertion") == evidence.get("assertion"))
+    if family in ("reference", "trace"):
+        original = source[family]
+        return (item_id == request["attemptId"] and key == f"{family}:{item_id}"
+                and evidence["source"] == family and original["outcome"] == "ok"
+                and evidence["rows"] == original["rows"] and evidence["complete"] is True)
+    return False
+
+
+def log_outcome(read: dict) -> str:
+    if read["outcome"] != "ok":
+        return read["outcome"]
+    return "empty" if read["total"] == 0 else "complete"
+
+
+def coverage_matches(coverage: dict, query: dict) -> bool:
+    return all(coverage[key] == query[key] for key in ("pages", "total", "pageSize")) and (
+        coverage["returned"] == len(query["logs"])
+    )
