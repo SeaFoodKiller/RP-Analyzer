@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from rp_analyzer_agent.contracts import AMOUNT_RULE, VERSION, Evidence, Request, Scope
+from rp_analyzer_agent.contracts import AMOUNT_RULE, VERSION, Coverage, Evidence, Request
 
 
 def utc_time(value: object) -> datetime | None:
@@ -37,22 +37,40 @@ def valid_request(request: Request) -> bool:
     )
 
 
-def matches_scope(request: Scope, scope: dict) -> bool:
+def declared_id_matches(row: dict, key: str, expected: int) -> bool:
+    return key not in row or item_id(row[key]) and row[key] == expected
+
+
+def matches_scope(request: Request, scope: dict, *, owner: int | None = None) -> bool:
     return (
         isinstance(scope, dict)
         and item_id(scope.get("launchId"))
+        and declared_id_matches(scope, "attemptId", request["attemptId"])
+        and (owner is None or declared_id_matches(scope, "itemId", owner))
         and all(scope.get(key) == request[key] for key in ("instance", "project", "environment", "launchId"))
     )
 
 
-def consistent_ownership(row: dict, scope: Scope, attempt: int) -> bool:
-    """Optional flat and nested declarations must agree with the authorized source."""
+def consistent_ownership(row: dict, request: Request, owner: int) -> bool:
+    """A child log's item can differ from the failed attempt. Both IDs must agree when repeated."""
     return (
-        ("scope" not in row or matches_scope(scope, row["scope"]))
-        and ("launchId" not in row or item_id(row["launchId"]))
-        and ("attemptId" not in row or item_id(row["attemptId"]) and row["attemptId"] == attempt)
-        and all(row.get(key, scope[key]) == scope[key]
-                for key in ("instance", "project", "environment", "launchId"))
+        ("scope" not in row or matches_scope(request, row["scope"], owner=owner))
+        and declared_id_matches(row, "launchId", request["launchId"])
+        and declared_id_matches(row, "attemptId", request["attemptId"])
+        and declared_id_matches(row, "itemId", owner)
+        and all(row.get(key, request[key]) == request[key] for key in ("instance", "project", "environment"))
+    )
+
+
+def complete_log_coverage(coverage: Coverage) -> bool:
+    """Require every reported row and each page exactly once, including page one for zero rows."""
+    total, pages, size = coverage.get("total"), coverage.get("pages"), coverage.get("pageSize")
+    if not (type(total) is int and total >= 0 and item_id(size) and isinstance(pages, list)):
+        return False
+    count = max(1, (total + size - 1) // size)
+    return (
+        type(coverage.get("returned")) is int and coverage["returned"] == total
+        and len(pages) == count and all(item_id(page) and page == i for i, page in enumerate(pages, 1))
     )
 
 

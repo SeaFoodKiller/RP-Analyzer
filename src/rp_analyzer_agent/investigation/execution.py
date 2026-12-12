@@ -7,7 +7,7 @@ from rp_analyzer_agent.contracts import (
     CALCULATION_ROW_FIELDS, VERSION, Coverage, Evidence, EvidenceSource, Investigation, Outcome, Request, Route,
 )
 from rp_analyzer_agent.shared.skills.attempts import (
-    bind_failed_attempt, consistent_ownership, event_gap, identifier, item_id, matches_scope,
+    bind_failed_attempt, complete_log_coverage, consistent_ownership, event_gap, identifier, item_id, matches_scope,
     utc_time, valid_request,
 )
 
@@ -37,12 +37,7 @@ def assess_coverage(payload: dict) -> Read:
     ):
         return Read("invalid")
     coverage = Coverage(total=total, pages=pages, pageSize=size, returned=len(logs))
-    page_count = max(1, (total + size - 1) // size)
-    complete = (
-        payload["outcome"] == "ok" and len(logs) == total
-        and len(pages) == page_count and pages == list(range(1, page_count + 1))
-    )
-    if not complete:
+    if payload["outcome"] != "ok" or not complete_log_coverage(coverage):
         return Read("partial", coverage, retry=payload.get("repeat") is True)
     return Read("complete" if logs else "empty", coverage)
 
@@ -102,7 +97,7 @@ def read_items(payload: dict, provenance: dict) -> Read:
                 Coverage(total=count, pages=[], pageSize=None, returned=count), evidence, gaps)
 
 
-def read_logs(payload: dict, provenance: dict, target: int, cutoff: str) -> Read:
+def read_logs(payload: dict, provenance: dict, target: int, request: Request) -> Read:
     if not item_id(payload.get("itemId")) or payload["itemId"] != target:
         return Read("invalid")
     read = assess_coverage(payload)
@@ -121,7 +116,7 @@ def read_logs(payload: dict, provenance: dict, target: int, cutoff: str) -> Read
         ):
             return Read("invalid", gaps=("invalid_binding",))
         seen.add(log["id"])
-        gap = event_gap(log.get("time"), provenance["capturedAt"], cutoff)
+        gap = event_gap(log.get("time"), provenance["capturedAt"], request["cutoff"])
         if gap:
             read.gaps += (gap,)
             continue
@@ -131,7 +126,7 @@ def read_logs(payload: dict, provenance: dict, target: int, cutoff: str) -> Read
             read.gaps += ("invalid_assertion",)
             continue
         # Never apply the envelope's scope over a conflicting assertion.
-        if not all(consistent_ownership(row, provenance["scope"], provenance["attemptId"])
+        if not all(consistent_ownership(row, request, target)
                    for row in (log, log["assertion"])):
             return Read("invalid", read.coverage, gaps=("invalid_scope",))
         fields = ("id", "expected", "actual", "currency", "snapshot", "source", "version")
@@ -214,7 +209,7 @@ def execute_read(
         return Read(outcome)
     if outcome not in ("ok", "partial") or payload.get("version") != VERSION:
         return Read("invalid")
-    if not matches_scope(request, payload.get("scope")):
+    if not matches_scope(request, payload.get("scope"), owner=target):
         return Read("invalid", gaps=("invalid_scope",))
     if not utc_time(payload.get("capturedAt")):
         return Read("invalid", gaps=("invalid_time",))
@@ -227,12 +222,12 @@ def execute_read(
     if operation == "items":
         return read_items(payload, provenance)
     if operation == "logs":
-        return read_logs(payload, provenance, target, request["cutoff"])
+        return read_logs(payload, provenance, target, request)
     if operation in ("reference", "trace"):
         assertion_id = request.get("assertionId")
         if "assertionId" not in request:
             binding = bind_failed_attempt(request, state["evidence"])
-            logs = assertion_context(request, binding, state["evidence"], [])
+            logs = assertion_context(state, binding, [])
             if len(logs) == 1:
                 assertion_id = logs[0]["assertion"]["id"]
         return read_calculation_inputs(payload, provenance, request, bound_assertion_id=assertion_id)

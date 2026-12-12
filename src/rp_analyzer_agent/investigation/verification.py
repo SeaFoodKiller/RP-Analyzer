@@ -10,7 +10,7 @@ from rp_analyzer_agent.contracts import (
 )
 from rp_analyzer_agent.domains.clearing.synthetic import AmountReview, review_amount
 from rp_analyzer_agent.shared.skills.attempts import (
-    Binding, assertion_matches_request, bind_failed_attempt, consistent_ownership, event_gap,
+    Binding, assertion_matches_request, bind_failed_attempt, complete_log_coverage, consistent_ownership, event_gap,
     identifier, item_id, matches_scope, valid_request, verify_log_absence,
 )
 
@@ -21,13 +21,37 @@ class Review:
     gaps: list[str] = field(default_factory=list)
 
 
-def assertion_context(
-    request: Request, binding: Binding, evidence: list[Evidence], gaps: list[str],
-) -> list[Evidence]:
+def complete_amount_search(state: Investigation, owner: int) -> bool:
+    """An unread child or a missing page could still contain a second matching assertion."""
+    ref = f"logs:{owner}"
+    queries = [row for row in state["evidence"] if row["id"] == ref]
+    reads = [step for step in state["steps"] if step.get("operation") == "logs" and step.get("itemId") == owner]
+    if len(queries) != 1 or len(reads) != 1:
+        return False
+    query, read = queries[0], reads[0]
+    coverage = query.get("coverage")
+    return (
+        query["source"] == "logs" and query["itemId"] == owner and query.get("complete") is True
+        and matches_scope(state["request"], query.get("scope"), owner=owner)
+        and isinstance(coverage, dict) and complete_log_coverage(coverage)
+        and query.get("outcome") == ("complete" if coverage["total"] else "empty")
+        and read.get("outcome") == query["outcome"] and read.get("coverage") == coverage
+        and ref in read.get("refs", [])
+    )
+
+
+def assertion_context(state: Investigation, binding: Binding, gaps: list[str]) -> list[Evidence]:
     """Keep contrary assertions in view. Never join a retry's log to the first run."""
+    request, evidence = state["request"], state["evidence"]
+    if request.get("rule") == AMOUNT_RULE:
+        if not all(complete_amount_search(state, owner) for owner in binding.targets):
+            return []
     assertions = []
     for row in evidence:
         if "assertion" not in row or row["source"] != "logs":
+            continue
+        if request.get("rule") == AMOUNT_RULE and row.get("complete") is not True:
+            gaps.append("partial")
             continue
         if not (
             row.get("itemId") in binding.targets and isinstance(row["assertion"], dict)
@@ -37,8 +61,8 @@ def assertion_context(
             continue
         if not (
             matches_scope(request, row.get("scope")) and row.get("attemptId") == request["attemptId"]
-            and consistent_ownership(row, request, request["attemptId"])
-            and consistent_ownership(row["assertion"], request, request["attemptId"])
+            and consistent_ownership(row, request, row["itemId"])
+            and consistent_ownership(row["assertion"], request, row["itemId"])
         ):
             gaps.append("invalid_scope")
             continue
@@ -78,7 +102,7 @@ def calculation_rows(
         and batch["eventTime"] is None and batch["redacted"] is True
         and item_id(batch["attemptId"]) and batch["attemptId"] == attempt
         and item_id(batch["itemId"]) and batch["itemId"] == attempt
-        and matches_scope(request, batch["scope"]) and batch.get("complete") is True
+        and matches_scope(request, batch["scope"], owner=attempt) and batch.get("complete") is True
         and batch.get("outcome") == "complete"
         and isinstance(rows, list) and rows
         and all(isinstance(row, dict) and row.keys() <= set(CALCULATION_ROW_FIELDS)
@@ -163,7 +187,7 @@ def propose_findings(state: Investigation) -> Review:
             if target == request["attemptId"] and target in binding.targets:
                 record("logs_empty", {"itemId": target}, [*support, row["id"]])
 
-    for log in assertion_context(request, binding, evidence, review.gaps):
+    for log in assertion_context(state, binding, review.gaps):
         item = log["itemId"]
         refs = list(support)
         if item != request["attemptId"]:
@@ -228,7 +252,7 @@ def check_assertion_claim(
     state: Investigation, binding: Binding, claim: Claim, records: dict[str, Evidence],
 ) -> str | None:
     request = state["request"]
-    logs = assertion_context(request, binding, list(records.values()), [])
+    logs = assertion_context(state, binding, [])
     if len(logs) != 1:
         return None
     log = logs[0]
