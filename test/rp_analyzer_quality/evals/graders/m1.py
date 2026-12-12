@@ -27,11 +27,16 @@ def proposal_error(claim: dict, required: dict[str, Finding], refs: set[str], at
 
 
 def valid_decision(claim: dict, decision: dict, obligation: Finding | None, error: str | None) -> bool:
-    if not decision["reason"] or set(decision["checked"]) != set(claim["support"] + claim["oppose"]):
+    checked, missing = set(decision["checked"]), decision["missing"]
+    if not decision["reason"] or checked != set(claim["support"] + claim["oppose"]):
+        return False
+    if not isinstance(missing, list) or checked.intersection(missing):
+        return False
+    if decision["disposition"] == "verified" and missing:
         return False
     if error:
         return (decision["disposition"] == "rejected" and decision["published"] is False
-                and bool(decision["missing"]))
+                and bool(missing))
     disposition = "open" if claim["kind"] == "possible_input_error" else "verified"
     return (decision["disposition"] == disposition and decision["published"] is True
             and obligation is not None and decision["reason"] == obligation.reason)
@@ -202,12 +207,16 @@ def verify_controls() -> None:
     import unittest
 
     folder = Path(__file__).resolve().parent
-    text = (folder.parent / "rubrics/m1-v1.1.md").read_text(encoding="utf-8")
-    _, start, block = text.partition("```text\n")
-    inventory, end, _ = block.partition("\n```")
-    required = [f"{__package__}.{name}" for name in inventory.splitlines()]
-    if not start or not end or not required or len(set(required)) != len(required):
-        raise AssertionError("Invalid control inventory")
+    required = []
+    for plan in ("m1-v1.1.md", "m1-v1.2.md"):
+        text = (folder.parent / "rubrics" / plan).read_text(encoding="utf-8")
+        _, start, block = text.partition("```text\n")
+        inventory, end, _ = block.partition("\n```")
+        if not start or not end or not inventory:
+            raise AssertionError("Invalid control inventory")
+        required.extend(f"{__package__}.{name}" for name in inventory.splitlines())
+    if len(set(required)) != len(required):
+        raise AssertionError("Duplicate control inventory")
 
     def discovered_ids(suite: unittest.TestSuite):
         for test in suite:
