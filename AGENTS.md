@@ -4,7 +4,7 @@ Production first, learning enabled. Keep changes small enough to review against 
 
 ## Shared architecture reference
 
-Start each task with the [v0.4 architecture map](docs/architecture/README.md) and the applicable [phase brief](docs/phases/README.md). Use the role index to find the relevant diagrams. Distinguish the target design from behavior already verified in code. Flag changes to a boundary, evidence rule or decision path in the handoff.
+Start with the [v0.4 review guide](docs/README.md), [architecture map](docs/architecture/README.md), [principles](docs/architecture/principles.md) and the applicable design from the [roadmap](docs/phases/README.md). Use the assigned task brief for execution scope. A draft design grants no approval for implementation or rollout. Use the role index to find the relevant diagrams. Distinguish the target design from behavior already verified in code. Flag changes to a boundary, evidence rule or decision path in the handoff.
 
 ## Three lines of responsibility
 
@@ -16,7 +16,7 @@ Start each task with the [v0.4 architecture map](docs/architecture/README.md) an
 
 The architect sets scope and validation criteria before implementation. The test role derives cases from the contract and reports independently of implementation. The lead reviewer checks the candidate revision, records unresolved risks and distinguishes confirmed results from untested assumptions. Passing CI and a favorable review leave the phase awaiting the owner's decision.
 
-Use the [phase brief](docs/phases/README.md) for scope, evidence and handoff. State which revision was reviewed. Recheck affected evidence after changes. Do not infer permission to merge, release or mark a phase accepted from a review recommendation.
+Use the [phase brief and handoff requirements](docs/phases/README.md#phase-brief) for scope, evidence and handoff. Derive independent checks from the [evaluation guide](docs/evaluation/README.md). State which revision was reviewed. Recheck affected evidence after changes. Do not infer permission to merge, release or mark a phase accepted from a review recommendation.
 
 ## Boundaries
 

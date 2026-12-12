@@ -1,6 +1,10 @@
 # Architecture map · v0.4
 
-**Draft target design · implementation pending.** This page is the shared architecture reference for RP Analyzer. The repository currently contains the package layout and experimental Gemini labs. See the [phase plan](../phases/README.md) for delivery status and [M0 brief](../phases/M0.md) for the first proposed checks.
+**Status · Draft** · [Review guide](../README.md) · [Principles](principles.md) · [Decision records](../adr/README.md)
+
+This page is the shared architecture reference for RP Analyzer. The repository currently contains the package layout and experimental Gemini labs. See the [phase plan](../phases/README.md) for delivery status and [M0 brief](../phases/M0.md) for the first proposed checks.
+
+The [M1 design](../phases/M1.md) defines the offline baseline. [M2](../phases/M2.md) adds authorized sources and recovery. [M3](../phases/M3.md) tests whether to enable bounded exploration. [M4](../phases/M4.md) tests portability. The [research track](../research/README.md) runs independently.
 
 | Role | Start here | Review question |
 | --- | --- | --- |
@@ -96,16 +100,17 @@ flowchart TD
     Review --> Owner{"Owner decision"}
     Owner -->|Accept| Accepted["Record accepted revision"]
     Owner -->|Revise| Changes["Revise and retest"]
+    Owner -->|Reject| Decline["Document rejection"]
 ```
 
-The [quality package](../../test/rp_analyzer_quality/) scores the proposed cause, verification decision and final report separately. An unsupported guess still fails when it happens to match the hidden cause. The [evaluation guide](../evaluation/README.md) covers the software tests and grading assets. Optional reporting to `rp_analyzer_quality` uses a separate identity. Its launches are excluded from business metrics and investigation triggers.
+The proposed [quality package](../../test/rp_analyzer_quality/) will score the proposed cause, verification decision and final report separately. An unsupported guess still fails when it happens to match the hidden cause. The [evaluation guide](../evaluation/README.md) covers the software tests and grading assets. Optional reporting to `rp_analyzer_quality` uses a separate identity. Its launches are excluded from business metrics and investigation triggers.
 
 ## Change control
 
 1. **Delivery agents** implement the scoped task and provide test evidence. Independent testers derive checks from the task contract.
 2. **The lead architect** writes phase briefs, reviews the actual revision and evidence, and records risks and a recommendation.
-3. **The project owner** accepts, requests changes to or rejects the phase. Acceptance alone does not deploy a release.
+3. **The project owner** accepts the phase, requests changes or rejects it. Acceptance alone does not deploy a release.
 
-Keep thread checkpoints, evidence snapshots and reviewed experience separate. Capture minimal evidence references and change history from the first baseline. Cross-investigation recall and automated improvement are research candidates. A proposed change to a skill or rule requires independent replay, documented scope and owner approval before a later investigation can use it. Historical hints cannot replace current evidence.
+Keep thread checkpoints, evidence snapshots and reviewed experience separate. See the [experience contract](../phases/M1.md#experience-capture) and [research admission process](../research/README.md#production-admission). Capture minimal evidence references and change history from the first baseline. Cross-investigation recall and automated improvement are research candidates. A proposed change to a skill or rule requires independent replay, documented scope and owner approval before a later investigation can use it. Historical hints cannot replace current evidence.
 
 Maintain these diagrams in this file alongside the [working agreement](../../AGENTS.md). When a change affects an architecture boundary, update the relevant diagram and link the [decision record](../adr/README.md) from the phase handoff.
