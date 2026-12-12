@@ -1,0 +1,262 @@
+"""The report addresses only the selected subject and independently checked claims."""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from rp_analyzer_agent.contracts import (
+    AMOUNT_RULE, VERSION, Claim, Decision, Evidence, Investigation, Report, Request,
+)
+from rp_analyzer_agent.domains.clearing.synthetic import AmountReview, review_amount
+from rp_analyzer_agent.shared.skills.attempts import (
+    Binding, assertion_matches_request, bind_failed_attempt, identifier, matches_scope,
+    utc_time, valid_request, verify_log_absence,
+)
+
+
+@dataclass
+class Review:
+    claims: list[Claim] = field(default_factory=list)
+    gaps: list[str] = field(default_factory=list)
+
+
+def assertion_context(
+    request: Request, binding: Binding, evidence: list[Evidence], gaps: list[str],
+) -> list[Evidence]:
+    """Keep contrary assertions in view. Never join a retry's log to the first run."""
+    assertions = []
+    for row in evidence:
+        if "assertion" not in row or row["source"] != "logs":
+            continue
+        if row["itemId"] not in binding.targets or not assertion_matches_request(request, row["assertion"]):
+            gaps.append("invalid_assertion")
+            continue
+        event = utc_time(row["eventTime"])
+        if not event or event > utc_time(request["cutoff"]) or event > utc_time(row["capturedAt"]):
+            gaps.append("invalid_time")
+            continue
+        assertions.append(row)
+    if len(assertions) > 1:
+        gaps.append("conflict")
+        return []
+    return assertions
+
+
+def propose_amount_findings(
+    review: AmountReview, refs: list[str], attempt: int, record: Callable[[str, dict, list[str], str], None],
+) -> None:
+    if not review.observation:
+        return
+    record("amount_difference", review.observation, refs, AMOUNT_RULE)
+    if not review.agreement:
+        return
+    refs = [*refs, f"reference:{attempt}"]
+    record("reference_agreement", review.agreement, refs, AMOUNT_RULE)
+    if review.mechanism:
+        record("input_error", review.mechanism, [*refs, f"trace:{attempt}"], AMOUNT_RULE)
+    else:
+        side = "test" if review.agreement["side"] == "actual" else "system"
+        record("possible_input_error", {"side": side, "alternative": "other_input_or_rule"},
+               refs, AMOUNT_RULE)
+
+
+def propose_findings(state: Investigation) -> Review:
+    request, evidence = state["request"], state["evidence"]
+    review = Review()
+    if not evidence:
+        return review
+    binding = bind_failed_attempt(request, evidence)
+    review.gaps.extend(binding.gaps)
+    if not binding.support:
+        return review
+    records = {row["id"]: row for row in evidence}
+
+    def record(kind: str, values: dict, refs: list[str], rule: str = VERSION) -> None:
+        review.claims.append(Claim(
+            id=kind, kind=kind, attemptId=request["attemptId"], values=values,
+            support=refs, oppose=[], rule=rule,
+            versions={ref: records[ref]["version"] for ref in refs if ref in records},
+        ))
+
+    support = list(binding.support)
+    original = records[support[0]]
+    record("attempt_failed", {"status": original["status"]}, support)
+    if retry := binding.retry:
+        record("retry_status", {"itemId": retry["itemId"], "status": retry["status"]},
+               [support[0], retry["id"]])
+    for row in evidence:
+        if (
+            row.get("sameName") and identifier(row.get("testCaseId"))
+            and row.get("launchId") == request["launchId"]
+            and row["testCaseId"] != original["testCaseId"]
+        ):
+            record("other_case", {"itemId": row["itemId"]}, [*support, row["id"]])
+        if row.get("outcome") == "empty" and row["source"] == "logs":
+            target = row["itemId"]
+            if target == request["attemptId"] and target in binding.targets:
+                record("logs_empty", {"itemId": target}, [*support, row["id"]])
+
+    for log in assertion_context(request, binding, evidence, review.gaps):
+        item = log["itemId"]
+        refs = list(support)
+        if item != request["attemptId"]:
+            refs.append(f"item:{item}")
+        refs.extend([f"logs:{item}", log["id"]])
+        if request.get("rule") == AMOUNT_RULE:
+            rows = {e["source"]: e["rows"] for e in evidence if "rows" in e and e["complete"]}
+            comparison = review_amount(request, log, rows.get("reference"), rows.get("trace"))
+            review.gaps.extend(comparison.gaps)
+            propose_amount_findings(comparison, refs, request["attemptId"], record)
+        else:
+            assertion = log["assertion"]
+            expected, actual = assertion.get("expected"), assertion.get("actual")
+            if "currency" in assertion or not identifier(expected) or not identifier(actual):
+                review.gaps.append("invalid_assertion")
+            elif expected != actual:
+                record("status_mismatch", {"assertionId": assertion["id"],
+                                           "expected": expected, "actual": actual}, refs)
+    return review
+
+
+def check_proposition(
+    request: Request, binding: Binding, claim: Claim, records: dict[str, Evidence],
+) -> str | None:
+    """Reconstruct the required joins for this particular claim, independent of proposal order."""
+    kind, refs, values = claim["kind"], claim["support"], claim["values"]
+    support = list(binding.support)
+    if not support or claim["id"] != kind or claim["oppose"] or not isinstance(values, dict):
+        return None
+    if kind in ("attempt_failed", "retry_status", "other_case", "logs_empty") and claim["rule"] != VERSION:
+        return None
+    original = records[support[0]]
+    if kind == "attempt_failed":
+        if refs == support and values == {"status": "FAILED"}:
+            return "bound_attempt"
+    elif kind == "retry_status":
+        retry = binding.retry
+        if retry and refs == [support[0], retry["id"]]:
+            if values == {"itemId": retry["itemId"], "status": retry["status"]}:
+                return "unique_retry"
+    elif kind == "other_case":
+        other = records[refs[-1]]
+        if (
+            refs == [*support, other["id"]] and other.get("sameName")
+            and other.get("launchId") == request["launchId"]
+            and identifier(other.get("testCaseId")) and other["testCaseId"] != original["testCaseId"]
+            and values == {"itemId": other["itemId"]}
+        ):
+            return "distinct_test_case"
+    elif kind == "logs_empty":
+        query = records[refs[-1]]
+        if (
+            refs == [*support, f"logs:{request['attemptId']}"]
+            and query["source"] == "logs" and query["itemId"] == request["attemptId"]
+            and query["itemId"] in binding.targets and values == {"itemId": query["itemId"]}
+            and verify_log_absence(query)
+        ):
+            return "complete_empty"
+    else:
+        return check_assertion_claim(request, binding, claim, records)
+    return None
+
+
+def check_assertion_claim(
+    request: Request, binding: Binding, claim: Claim, records: dict[str, Evidence],
+) -> str | None:
+    logs = assertion_context(request, binding, list(records.values()), [])
+    if len(logs) != 1:
+        return None
+    log = logs[0]
+    item, attempt = log["itemId"], request["attemptId"]
+    query = records.get(f"logs:{item}")
+    if not (
+        query and query["itemId"] == item and query["source"] == "logs"
+        and query.get("outcome") in ("complete", "partial") and query["coverage"]["returned"] > 0
+    ):
+        return None
+    required = list(binding.support)
+    if item != attempt:
+        required.append(f"item:{item}")
+    required.extend([query["id"], log["id"]])
+    kind, refs, values = claim["kind"], claim["support"], claim["values"]
+    assertion = log["assertion"]
+    if kind == "status_mismatch":
+        expected, actual = assertion.get("expected"), assertion.get("actual")
+        if (
+            "rule" not in request and "currency" not in assertion and refs == required and expected != actual
+            and identifier(expected) and identifier(actual)
+            and values == {"assertionId": assertion["id"], "expected": expected, "actual": actual}
+        ):
+            return "bound_assertion"
+        return None
+    if claim["rule"] != AMOUNT_RULE or request.get("rule") != AMOUNT_RULE:
+        return None
+    inputs = {
+        row["source"]: row["rows"] for row in records.values()
+        if "rows" in row and row["complete"] and row["itemId"] == attempt
+    }
+    review = review_amount(request, log, inputs.get("reference"), inputs.get("trace"))
+    if kind == "amount_difference" and refs == required and values == review.observation:
+        return "comparable_amounts"
+    required.append(f"reference:{attempt}")
+    if not review.agreement:
+        return None
+    if kind == "reference_agreement" and refs == required and values == review.agreement:
+        return "independent_calculation"
+    if kind == "possible_input_error" and refs == required and not review.mechanism:
+        side = "test" if review.agreement["side"] == "actual" else "system"
+        if values == {"side": side, "alternative": "other_input_or_rule"}:
+            return "mechanism_unverified"
+    if kind == "input_error" and refs == [*required, f"trace:{attempt}"] and values == review.mechanism:
+        return "reproduced_input"
+    return None
+
+
+def verify_claims(state: Investigation) -> list[Decision]:
+    """Check subject, provenance and support again after every material change."""
+    request = state["request"]
+    binding = bind_failed_attempt(request, state["evidence"])
+    records = {row["id"]: row for row in state["evidence"]}
+    decisions = []
+    for claim in state["claims"]:
+        refs = claim["support"] + claim["oppose"]
+        checked = [ref for ref in refs if ref in records]
+        missing = [ref for ref in refs if ref not in records]
+        eligible = (
+            valid_request(request) and not missing and bool(checked)
+            and claim["attemptId"] == request["attemptId"]
+            and claim["rule"] in (VERSION, request.get("rule", VERSION))
+            and claim["versions"] == {ref: VERSION for ref in checked}
+            and all(matches_scope(request, records[ref]["scope"])
+                    and records[ref]["attemptId"] == request["attemptId"]
+                    and records[ref]["version"] == VERSION for ref in checked)
+        )
+        reason = check_proposition(request, binding, claim, records) if eligible else None
+        status = "open" if claim["kind"] == "possible_input_error" else "verified"
+        decisions.append(Decision(
+            claimId=claim["id"], disposition=status if reason else "rejected",
+            reason=reason or "unsupported_claim", checked=checked,
+            missing=missing or ([] if reason else ["valid_support"]), published=bool(reason),
+        ))
+    return decisions
+
+
+def publish_report(state: Investigation, gaps: list[str], stop: str) -> Report:
+    """Use references to approved claims for the whole report, including its summary."""
+    actions = {
+        "denied": "Recheck read permission before retrying this scope.",
+        "partial": "Obtain the missing pages for the same query.",
+        "ambiguous_retry": "Obtain a unique final item with the original attempt ID and UUID.",
+        "unavailable": "Restore the authorized source and repeat the interrupted check.",
+        "budget_exhausted": "Reassess the remaining check with a sufficient budget.",
+        "conflict": "Obtain evidence that resolves the contradictory observations.",
+        "invalid_scope": "Confirm the source project, environment and launch.",
+        "crossed_launch": "Confirm the step belongs to the original launch.",
+    }
+    next_check = actions.get(gaps[0], "Resolve the recorded evidence gap before retrying.") if gaps else None
+    decisions = state["decisions"]
+    return Report(
+        attemptId=state["request"]["attemptId"], cutoff=state["request"]["cutoff"],
+        facts=[d["claimId"] for d in decisions if d["disposition"] == "verified" and d["published"]],
+        hypotheses=[d["claimId"] for d in decisions if d["disposition"] == "open" and d["published"]],
+        limitations=gaps, nextCheck=next_check, stopReason=stop,
+    )
