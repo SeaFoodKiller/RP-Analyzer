@@ -2,6 +2,10 @@
 
 Production first, learning enabled. Keep changes small enough to review against an explicit outcome. Reuse mature libraries for orchestration and provider integration. Keep domain decisions, evidence requirements and publication authority under application control.
 
+## Shared architecture reference
+
+Start each task with the [v0.4 architecture map](docs/architecture/README.md) and the applicable [phase brief](docs/phases/README.md). Use the role index to find the relevant diagrams. Distinguish the target design from behavior already verified in code. Flag changes to a boundary, evidence rule or decision path in the handoff.
+
 ## Three lines of responsibility
 
 | Line | Owner | Deliverable |

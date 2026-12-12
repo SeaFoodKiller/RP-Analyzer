@@ -1,6 +1,6 @@
 # Delivery plan and acceptance
 
-The [three lines of responsibility](../../AGENTS.md) apply to each phase. The repository scaffold does not establish completion of M0.
+Use the [v0.4 architecture map](../architecture/README.md) to identify affected components and decisions. The [three lines of responsibility](../../AGENTS.md) apply to each phase. The repository scaffold does not establish completion of M0.
 
 | Phase | Intended outcome | Status |
 | --- | --- | --- |

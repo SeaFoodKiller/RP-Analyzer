@@ -1,25 +1,111 @@
 # Architecture map · v0.4
 
-This map describes target responsibilities. Directory markers reserve locations and carry no runtime behavior.
+**Draft target design · implementation pending.** This page is the shared architecture reference for RP Analyzer. The repository currently contains the package layout and experimental Gemini labs. See the [phase plan](../phases/README.md) for delivery status and [M0 brief](../phases/M0.md) for the first proposed checks.
+
+| Role | Start here | Review question |
+| --- | --- | --- |
+| Integration and domain engineers | [System context](#system-context) | Which component owns the data, permissions and domain rule? |
+| Application engineers | [Investigation flow](#investigation-flow) | Who selects the next action, and what can reach the report? |
+| Test and evaluation engineers | [Independent evaluation](#independent-evaluation) | What evidence could the candidate obtain, and how is it scored? |
+| Architect and project owner | [Change control](#change-control) | Which revision was reviewed, which risks remain and who accepts it? |
+
+## System context
+
+One Python application owns an investigation. The boxes below describe responsibilities inside and around it. Solid arrows show the proposed read-only pilot. The dashed arrow shows the optional model path. Integration and storage choices still need validation.
+
+```mermaid
+flowchart TD
+    Trigger["Manual request or GitLab job"] --> Intake["Authorize and deduplicate"]
+    Profile["Project profile and policy"] --> Intake
+    Intake --> Graph["LangGraph investigation"]
+    Cap["Shared skills and domain pack"] --> Graph
+    Graph --> Tools["Authorized read-only tools"]
+    Tools --> RP["ReportPortal or approved BFF"]
+    Tools --> Sources["Versioned specs and snapshots"]
+    Graph -.-> Model["LangChain model adapter"]
+    Graph --> Save["PostgreSQL checkpoints"]
+    Graph --> Result["Verified findings and open questions"]
+    Result --> Record["Investigation record and report"]
+```
+
+Each request identifies the goal, subject, evidence cutoff and permitted scope. Pin the capability versions at admission. Recheck current permissions when reading evidence, resuming a run or displaying a report. Keep the acceptance of a request and the published result in application records so a retry can recover even if the first checkpoint was never saved.
+
+The offline baseline uses synthetic evidence. Local Gemini is opt-in for synthetic or explicitly approved inputs. The internal profile must never fall back to an external provider. Model failure leaves the deterministic checks available.
 
 | Application area | Responsibility |
 | --- | --- |
-| `contracts/` | Investigation scope, typed evidence, claims and result schemas |
-| `investigation/` | A single LangGraph workflow, candidate selection, context building, verification and reporting |
-| `shared/skills/regression/` | Reusable investigation methods and reviewed instructions |
-| `domains/clearing/skills/settlement/` | Domain-specific checks and applicable rule bindings |
-| `adapters/models/` | Local Gemini and approved internal provider integrations |
-| `adapters/reportportal/` | Read-only evidence retrieval and normalization |
-| `adapters/persistence/` | Graph checkpoints, investigation records and result storage |
+| [Contracts](../../src/rp_analyzer_agent/contracts/) | Investigation scope, typed tool outcomes, evidence, claims and reports |
+| [Investigation](../../src/rp_analyzer_agent/investigation/) | Graph state, routing, context assembly, verification and reporting |
+| [Shared skills](../../src/rp_analyzer_agent/shared/skills/) | Reusable procedures such as [regression comparison](../../src/rp_analyzer_agent/shared/skills/regression/) |
+| [Clearing pack](../../src/rp_analyzer_agent/domains/clearing/) | Domain-specific checks, applicable rules and [settlement validation](../../src/rp_analyzer_agent/domains/clearing/skills/settlement/) |
+| [Model adapters](../../src/rp_analyzer_agent/adapters/models/) | Local Gemini and approved internal providers |
+| [ReportPortal adapter](../../src/rp_analyzer_agent/adapters/reportportal/) | Read-only evidence retrieval and normalization |
+| [Persistence](../../src/rp_analyzer_agent/adapters/persistence/) | Graph checkpoints, investigation records and published results |
 
-## Investigation policy
+## Investigation flow
 
-Build the simplest workflow that can answer the requested question. Select a plan with a deterministic decision function. Use a bounded agent only where evaluation shows additional value. Decide separately whether to maintain explicit hypotheses across steps.
+The deterministic workflow is the M1 baseline. A single bounded agent using multiple skills is an M3 candidate. Enable that path only if independent evaluation shows added value. Both paths share investigation state, tool permissions, evidence contracts and one total budget. A separate experiment determines whether maintaining explicit hypotheses across steps improves results.
 
-The capability resolver filters methods by applicability and permission. The context builder assembles the evidence needed for the current step, including contradictory evidence. Each tool call is subject to current resource permissions and remaining budget.
+```mermaid
+flowchart TD
+    Pre["Scope the attempt and inspect evidence"] --> Resolve["Capability Resolver"]
+    Resolve --> Route{"Strategy Router"}
+    Route -->|Known check| Flow["Conditional workflow"]
+    Route -->|Eligible exploration| Context["Context Builder"]
+    Context --> Agent["Bounded agent"]
+    Flow --> Check["Check permissions and budget"]
+    Agent --> Check
+    Check --> Evidence["Record tool results and gaps"]
+    Evidence --> Verify["Claim-level verification"]
+    Verify --> Next{"Continue?"}
+    Next -->|Yes| Resolve
+    Next -->|No| Report["Report verified facts and limits"]
+    Route -->|No feasible plan| Report
+```
 
-## Example of a decision boundary
+- **Resolver and router.** The resolver filters skills by applicability and permission using the project profile, domain pack and available evidence. The router is a deterministic function. Given the eligible plans, evidence gaps and remaining budget, it selects the simplest sufficient plan or stops with a reason. A stop preserves previously verified claims and cannot publish new unverified claims as facts.
+- **Context and tools.** The builder supplies relevant observations, contrary evidence and gaps. Tool routing maps an allowed operation to its adapter. Each external call passes through the same authorization and budget checks. A denied, timed-out or partial read cannot establish absence.
+- **Verification and stopping.** The core checks identity, scope and provenance. Domain validators check rule applicability and calculations. Continue only while a permitted, untried check could change a judgment. Record the stop reason separately from the root cause.
 
-If a valid, independently computed amount agrees with the observed output, report the agreement for that attempt. An error in the expected value remains a hypothesis until its origin is verified. Continue only when an authorized check can distinguish explanations within budget. Retain verified facts when the investigation stops.
+### Worked example · settlement mismatch
 
-Separate recovery checkpoints, published results and review history. Capture minimal evidence references and change history from the start. Cross-investigation recall and automated improvement remain separate evaluation questions.
+Assume a synthetic assertion with expected 125450.00 and actual 125400.00. The independent calculation also returns 125400.00. The attempt, input bindings and independence of the calculation have been verified.
+
+| Item | Permitted conclusion or action |
+| --- | --- |
+| A · Observation | Expected minus actual is +50.00. |
+| B · Verified comparison | The observed amount matches this independent calculation. |
+| C · Open hypothesis | The test may have used an incorrect expected value. Other explanations remain possible. |
+| D · Unverified cause | Do not confirm an automation defect without evidence of the mechanism. |
+| E · Conditional action | Check the expected value's source if permitted and within budget. If access is denied and no equivalent source exists, stop with B retained and C open. |
+
+## Independent evaluation
+
+Use the same application entry point for the baseline and candidate. Give each trial a fresh state and the same permitted evidence. Keep the reference answers outside the candidate environment.
+
+```mermaid
+flowchart TD
+    Task["Anonymous task and evidence"] --> Base["Baseline run"]
+    Task --> Candidate["Candidate run"]
+    Base --> Score["Independent graders"]
+    Candidate --> Score
+    Truth["Protected reference answers"] --> Score
+    Score --> Compare["Paired results and regressions"]
+    Compare --> Review["Architect review"]
+    Compare -.-> Quality["Optional quality reporting"]
+    Review --> Owner{"Owner decision"}
+    Owner -->|Accept| Accepted["Record accepted revision"]
+    Owner -->|Revise| Changes["Revise and retest"]
+```
+
+The [quality package](../../test/rp_analyzer_quality/) scores the proposed cause, verification decision and final report separately. An unsupported guess still fails when it happens to match the hidden cause. The [evaluation guide](../evaluation/README.md) covers the software tests and grading assets. Optional reporting to `rp_analyzer_quality` uses a separate identity. Its launches are excluded from business metrics and investigation triggers.
+
+## Change control
+
+1. **Delivery agents** implement the scoped task and provide test evidence. Independent testers derive checks from the task contract.
+2. **The lead architect** writes phase briefs, reviews the actual revision and evidence, and records risks and a recommendation.
+3. **The project owner** accepts, requests changes to or rejects the phase. Acceptance alone does not deploy a release.
+
+Keep thread checkpoints, evidence snapshots and reviewed experience separate. Capture minimal evidence references and change history from the first baseline. Cross-investigation recall and automated improvement are research candidates. A proposed change to a skill or rule requires independent replay, documented scope and owner approval before a later investigation can use it. Historical hints cannot replace current evidence.
+
+Maintain these diagrams in this file alongside the [working agreement](../../AGENTS.md). When a change affects an architecture boundary, update the relevant diagram and link the [decision record](../adr/README.md) from the phase handoff.

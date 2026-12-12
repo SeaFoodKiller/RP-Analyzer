@@ -4,6 +4,8 @@ RP Analyzer is a Python application in development for investigating ReportPorta
 
 **Repository status** — The v0.4 layout is in place. The existing command still prints a greeting. The investigation runtime, integrations and evaluation suites are planned work.
 
+[**Architecture map · v0.4**](docs/architecture/README.md) · [Investigation flow](docs/architecture/README.md#investigation-flow) · [Independent evaluation](docs/architecture/README.md#independent-evaluation)
+
 ## Repository map
 
 | Path | Purpose |
@@ -28,7 +30,6 @@ Local Gemini experiments use `GEMINI_MODEL` and `GEMINI_API_KEY`. Keep credentia
 
 ## Project decisions
 
-- [Architecture and ownership](docs/architecture/README.md)
 - [Software tests and evaluation](docs/evaluation/README.md)
 - [Decision records](docs/adr/README.md)
 - [Phase plan and acceptance](docs/phases/README.md)

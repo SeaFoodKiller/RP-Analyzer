@@ -1,5 +1,7 @@
 # Software tests and independent evaluation
 
+See the [independent evaluation diagram](../architecture/README.md#independent-evaluation) for the boundary between candidate runs and grading.
+
 All paths below are relative to [test/rp_analyzer_quality](../../test/rp_analyzer_quality/). This is a layout for future work. No automated investigation suite has been implemented yet.
 
 | Location | Question |
