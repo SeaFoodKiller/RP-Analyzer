@@ -5,12 +5,13 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from rp_analyzer_agent.contracts import (
-    AMOUNT_RULE, VERSION, Claim, Decision, Evidence, Investigation, Report, Request,
+    AMOUNT_RULE, CALCULATION_BATCH_FIELDS, CALCULATION_ROW_FIELDS, VERSION, Claim, Decision,
+    Evidence, Investigation, Report, Request,
 )
 from rp_analyzer_agent.domains.clearing.synthetic import AmountReview, review_amount
 from rp_analyzer_agent.shared.skills.attempts import (
-    Binding, assertion_matches_request, bind_failed_attempt, identifier, item_id, matches_scope,
-    utc_time, valid_request, verify_log_absence,
+    Binding, assertion_matches_request, bind_failed_attempt, consistent_ownership, event_gap,
+    identifier, item_id, matches_scope, valid_request, verify_log_absence,
 )
 
 
@@ -28,12 +29,21 @@ def assertion_context(
     for row in evidence:
         if "assertion" not in row or row["source"] != "logs":
             continue
-        if row["itemId"] not in binding.targets or not assertion_matches_request(request, row["assertion"]):
+        if not (
+            row.get("itemId") in binding.targets and isinstance(row["assertion"], dict)
+            and assertion_matches_request(request, row["assertion"])
+        ):
             gaps.append("invalid_assertion")
             continue
-        event = utc_time(row["eventTime"])
-        if not event or event > utc_time(request["cutoff"]) or event > utc_time(row["capturedAt"]):
-            gaps.append("invalid_time")
+        if not (
+            matches_scope(request, row.get("scope")) and row.get("attemptId") == request["attemptId"]
+            and consistent_ownership(row, request, request["attemptId"])
+            and consistent_ownership(row["assertion"], request, request["attemptId"])
+        ):
+            gaps.append("invalid_scope")
+            continue
+        if gap := event_gap(row.get("eventTime"), row.get("capturedAt"), request["cutoff"]):
+            gaps.append(gap)
             continue
         assertions.append(row)
     if len(assertions) > 1:
@@ -50,27 +60,38 @@ def calculation_rows(
     attempt = request["attemptId"]
     ref = f"{source}:{attempt}"
     batches = [e for e in state["evidence"] if e["source"] == source or e["id"] == ref]
-    if not batches:
-        return None
     reads = [s for s in state["steps"] if s.get("operation") == source]
+    if not batches:
+        # An erased successful read differs from no authorized evidence. Revocation
+        # clears both the citations and the observed counts.
+        if any(s.get("refs") or (s.get("outcome") in ("complete", "empty")
+                                 and (s.get("coverage") or {}).get("total") is not None) for s in reads):
+            return []
+        return None
     if len(batches) != 1 or len(reads) != 1:
         return []
     batch, read = batches[0], reads[0]
     rows = batch.get("rows")
     if not (
-        batch["id"] == ref and batch["source"] == source and batch["version"] == VERSION
+        batch.keys() == CALCULATION_BATCH_FIELDS
+        and batch["id"] == ref and batch["source"] == source and batch["version"] == VERSION
+        and batch["eventTime"] is None and batch["redacted"] is True
         and item_id(batch["attemptId"]) and batch["attemptId"] == attempt
         and item_id(batch["itemId"]) and batch["itemId"] == attempt
         and matches_scope(request, batch["scope"]) and batch.get("complete") is True
         and batch.get("outcome") == "complete"
-        and isinstance(rows, list) and rows and all(isinstance(row, dict) for row in rows)
+        and isinstance(rows, list) and rows
+        and all(isinstance(row, dict) and row.keys() <= set(CALCULATION_ROW_FIELDS)
+                and not event_gap(row.get("time"), batch["capturedAt"], request["cutoff"])
+                for row in rows)
     ):
         return []
     coverage = read.get("coverage")
     if not (
         read.get("action") == "run" and read.get("outcome") == "complete"
         and item_id(read.get("itemId")) and read["itemId"] == attempt and read.get("refs") == [ref]
-        and isinstance(coverage, dict) and coverage.get("total") == coverage.get("returned") == len(rows)
+        and isinstance(coverage, dict) and item_id(coverage.get("total")) and item_id(coverage.get("returned"))
+        and coverage == {"total": len(rows), "returned": len(rows), "pages": [], "pageSize": None}
     ):
         return []
     return rows
@@ -254,32 +275,60 @@ def check_assertion_claim(
     return None
 
 
-def verify_claims(state: Investigation) -> list[Decision]:
+def check_recorded_decision(
+    state: Investigation, current: Decision, evidence: dict[str, Evidence], *, publishing: bool,
+) -> Decision:
+    """A fresh proposal can have no decision yet. A published claim must have exactly one."""
+    claim_id = current["claimId"]
+    previous = [d for d in state.get("decisions", []) if isinstance(d, dict) and d.get("claimId") == claim_id]
+    report = state.get("report", {})
+    already_reported = claim_id in report.get("facts", []) or claim_id in report.get("hypotheses", [])
+    if not previous and not already_reported and not publishing:
+        return current
+    if len(previous) == 1:
+        recorded = previous[0]
+        missing = recorded.get("missing")
+        if (
+            current["disposition"] == "open" and isinstance(missing, list)
+            and all(identifier(ref) and ref not in evidence for ref in missing)
+        ):
+            current = current | {"missing": list(missing)}
+        if recorded.get("published") is True and recorded == current:
+            return current
+    return current | {"published": False, "disposition": "rejected",
+                      "reason": "invalid_decision", "missing": ["valid_decision"]}
+
+
+def verify_claims(state: Investigation, *, publishing: bool = False) -> list[Decision]:
     """Check subject, provenance and support again after every material change."""
     request = state["request"]
     binding = bind_failed_attempt(request, state["evidence"])
     records = {row["id"]: row for row in state["evidence"]}
     decisions = []
+    claim_ids = [claim["id"] for claim in state["claims"]]
     for claim in state["claims"]:
         refs = claim["support"] + claim["oppose"]
         checked = [ref for ref in refs if ref in records]
         missing = [ref for ref in refs if ref not in records]
         eligible = (
-            valid_request(request) and not missing and bool(checked)
+            valid_request(request) and not missing and bool(checked) and claim_ids.count(claim["id"]) == 1
             and claim["attemptId"] == request["attemptId"]
             and claim["rule"] in (VERSION, request.get("rule", VERSION))
             and claim["versions"] == {ref: VERSION for ref in checked}
-            and all(matches_scope(request, records[ref]["scope"])
-                    and records[ref]["attemptId"] == request["attemptId"]
-                    and records[ref]["version"] == VERSION for ref in checked)
+            and all(matches_scope(request, records[ref].get("scope"))
+                    and records[ref].get("attemptId") == request["attemptId"]
+                    and records[ref].get("version") == VERSION for ref in checked)
         )
         reason = check_proposition(state, binding, claim, records) if eligible else None
         status = "open" if claim["kind"] == "possible_input_error" else "verified"
-        decisions.append(Decision(
+        decision = Decision(
             claimId=claim["id"], disposition=status if reason else "rejected",
             reason=reason or "unsupported_claim", checked=checked,
             missing=missing or ([] if reason else ["valid_support"]), published=bool(reason),
-        ))
+        )
+        if reason:
+            decision = check_recorded_decision(state, decision, records, publishing=publishing)
+        decisions.append(decision)
     return decisions
 
 
@@ -295,13 +344,19 @@ def publish_report(state: Investigation, gaps: list[str], stop: str) -> Report:
         "invalid_scope": "Confirm the source project, environment and launch.",
         "crossed_launch": "Confirm the step belongs to the original launch.",
     }
+    decisions = verify_claims(state, publishing=True)
+    gaps = list(dict.fromkeys([*gaps, *propose_findings(state).gaps]))
+    for decision in decisions:
+        if not decision["published"] and decision["reason"] not in gaps:
+            gaps.append(decision["reason"])
+    if gaps and stop == "complete":
+        stop = "evidence_gap"
     next_check = None
     if gaps:
         reason = stop if stop in gaps else gaps[0]
         if stop == "repeated_check" and "partial" in gaps:
             reason = "partial"
         next_check = actions.get(reason, "Resolve the recorded evidence gap before retrying.")
-    decisions = state["decisions"]
     return Report(
         attemptId=state["request"]["attemptId"], cutoff=state["request"]["cutoff"],
         facts=[d["claimId"] for d in decisions if d["disposition"] == "verified" and d["published"]],

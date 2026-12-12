@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from rp_analyzer_agent.contracts import AMOUNT_RULE, VERSION, Evidence, Request
+from rp_analyzer_agent.contracts import AMOUNT_RULE, VERSION, Evidence, Request, Scope
 
 
 def utc_time(value: object) -> datetime | None:
@@ -37,12 +37,31 @@ def valid_request(request: Request) -> bool:
     )
 
 
-def matches_scope(request: Request, scope: dict) -> bool:
+def matches_scope(request: Scope, scope: dict) -> bool:
     return (
         isinstance(scope, dict)
         and item_id(scope.get("launchId"))
         and all(scope.get(key) == request[key] for key in ("instance", "project", "environment", "launchId"))
     )
+
+
+def consistent_ownership(row: dict, scope: Scope, attempt: int) -> bool:
+    """Optional flat and nested declarations must agree with the authorized source."""
+    return (
+        ("scope" not in row or matches_scope(scope, row["scope"]))
+        and ("launchId" not in row or item_id(row["launchId"]))
+        and ("attemptId" not in row or item_id(row["attemptId"]) and row["attemptId"] == attempt)
+        and all(row.get(key, scope[key]) == scope[key]
+                for key in ("instance", "project", "environment", "launchId"))
+    )
+
+
+def event_gap(time: object, captured: object, cutoff: object) -> str | None:
+    """Event time controls inclusion. Capture time only bounds what was observable."""
+    event, capture, limit = utc_time(time), utc_time(captured), utc_time(cutoff)
+    if not event or not capture or not limit or event > capture:
+        return "invalid_time"
+    return "after_cutoff" if event > limit else None
 
 
 @dataclass(frozen=True)
