@@ -147,7 +147,7 @@ class GraderControls(unittest.TestCase):
                       steps=[step(1, "items", "invalid", [], UNKNOWN),
                              step(2, None, "invalid_scope", [], {})])
         result["report"].update(facts=[], limitations=["invalid_scope"], stopReason="invalid_scope",
-                                nextCheck="Verify assignment")
+                                nextCheck="Confirm the source project, environment and launch.")
         score = grade(row, result)
         self.assertIsNone(score["proposal"])
         self.assertTrue(score["report"])

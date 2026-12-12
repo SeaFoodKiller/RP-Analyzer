@@ -14,7 +14,9 @@ def main() -> int:
         name: load.discover(str(HERE.parent / name), top_level_dir=str(ROOT))
         for name in ("unit", "contract", "system")
     }
-    groups["producer"] = load.loadTestsFromName(__package__ + ".datasets.dev.test_make_m1")
+    groups["producer"] = load.loadTestsFromNames([
+        __package__ + ".datasets.dev.test_make_m1", __package__ + ".datasets.dev.test_r1",
+    ])
     groups["grader"] = load.discover(str(HERE / "graders"), top_level_dir=str(ROOT))
     groups["runner"] = load.loadTestsFromNames([__package__ + "." + path.stem
                                                  for path in sorted(HERE.glob("test_*.py"))])

@@ -38,10 +38,14 @@ def independent_findings(row: dict, rubric: dict) -> dict[str, Finding]:
         )
     findings["attempt_failed"] = Finding({"status": "FAILED"}, binding, "bound_attempt")
     if "other_case" in expected:
-        decoy, = [entry["id"] for entry in items.values() if entry["name"] == original["name"]
-                  and entry["testCaseId"] != original["testCaseId"]]
+        decoys = sorted(
+            item["id"] for item in items.values()
+            if item["name"] == original["name"] and item.get("launchId") == request["launchId"]
+            and item["testCaseId"] != original["testCaseId"]
+        )
+        values = {"itemId": decoys[0]} if len(decoys) == 1 else {"itemIds": decoys}
         findings["other_case"] = Finding(
-            {"itemId": decoy}, {subject, f"item:{decoy}"}, "distinct_test_case",
+            values, binding | {f"item:{item}" for item in decoys}, "distinct_test_case",
         )
     if "logs_empty" in expected:
         findings["logs_empty"] = Finding(

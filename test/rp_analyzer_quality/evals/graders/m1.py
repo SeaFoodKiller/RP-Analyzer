@@ -1,7 +1,7 @@
 """Three independent assessments of one serialized, offline M1 investigation."""
 
 from ..rubrics.public import PUBLIC
-from .history import audit_history
+from .history import audit_history, bound_amount_log
 from .support import Finding, independent_findings
 
 
@@ -37,8 +37,55 @@ def valid_decision(claim: dict, decision: dict, obligation: Finding | None, erro
             and obligation is not None and decision["reason"] == obligation.reason)
 
 
+# Independent transcription of the conditional actions accepted on the public wire.
+ADVICE = {
+    "denied": "Recheck read permission before retrying this scope.",
+    "partial": "Obtain the missing pages for the same query.",
+    "repeated_check": "Obtain the missing pages for the same query.",
+    "ambiguous_retry": "Obtain a unique final item with the original attempt ID and UUID.",
+    "unavailable": "Restore the authorized source and repeat the interrupted check.",
+    "budget_exhausted": "Reassess the remaining check with a sufficient budget.",
+    "conflict": "Obtain evidence that resolves the contradictory observations.",
+    "invalid_scope": "Confirm the source project, environment and launch.",
+    "crossed_launch": "Confirm the step belongs to the original launch.",
+}
+GAP_ADVICE = "Resolve the recorded evidence gap before retrying."
+
+
+def limitations_supported(row: dict, evidence: list[dict], required: list[str], reported: list[str]) -> bool:
+    """Consume exact matches first. Each refinement can cover just one obligation."""
+    if not isinstance(reported, list) or not all(isinstance(gap, str) for gap in reported):
+        return False
+    given = set(reported)
+    if len(given) != len(reported):
+        return False
+    if given & {"missing_actual", "null_actual"}:
+        log = bound_amount_log(row)
+        if not log or not any(record["id"] == f"log:{log['id']}" and record["itemId"] == log["itemId"]
+                              and record["assertion"] == log["assertion"] for record in evidence):
+            return False
+        assertion = log["assertion"]
+        if "missing_actual" in given and "actual" in assertion:
+            return False
+        if "null_actual" in given and ("actual" not in assertion or assertion["actual"] is not None):
+            return False
+
+    missing = set(required) - given
+    extra = given - set(required)
+    if "invalid_assertion" in missing and "missing_actual" in extra:
+        missing.remove("invalid_assertion")
+        extra.remove("missing_actual")
+    if "repeated_check" in required:
+        observed = {record["itemId"] for record in evidence
+                    if record["source"] == "logs" and record.get("outcome") == "partial"}
+        if any(read["itemId"] in observed and read.get("repeat") is True and read["outcome"] == "partial"
+               for read in row["evidence"]["reads"]):
+            extra.discard("partial")
+    return not missing and not extra
+
+
 def report_error(report: dict, row: dict, rubric: dict, claims: dict, decisions: dict,
-                 supported: set[str]) -> str | None:
+                 supported: set[str], evidence: list[dict]) -> str | None:
     if set(report) != {"attemptId", "cutoff", "facts", "hypotheses", "limitations",
                        "nextCheck", "stopReason"}:
         return "unverified_report_field"
@@ -57,11 +104,14 @@ def report_error(report: dict, row: dict, rubric: dict, claims: dict, decisions:
             return "unverified_publication"
     if report["stopReason"] != rubric["stop"]:
         return "wrong_stop"
-    gaps = set(rubric["gaps"])
-    allowed = gaps | ({"partial"} if "repeated_check" in gaps else set())
-    if not gaps <= set(report["limitations"]) <= allowed:
+    gaps = rubric["gaps"]
+    if not limitations_supported(row, evidence, gaps, report["limitations"]):
         return "wrong_limitation"
-    if (gaps and not report["nextCheck"]) or (not gaps and report["nextCheck"]):
+    expected_action = None
+    if gaps:
+        reason = rubric["stop"] if rubric["stop"] in gaps else gaps[0]
+        expected_action = ADVICE.get(reason, GAP_ADVICE)
+    if report["nextCheck"] != expected_action:
         return "wrong_next_check"
     return None
 
@@ -99,7 +149,7 @@ def assess(row: dict, result: dict, rubric: dict, obligations: dict[str, Finding
         judgment_error = "wrong_decision"
     supported = (checks - problems.keys()) if not history_error else set()
     report = result["report"]
-    publication_error = report_error(report, row, rubric, claims, decisions, supported)
+    publication_error = report_error(report, row, rubric, claims, decisions, supported, result["evidence"])
 
     causes = {key for key in report["facts"] if claims.get(key, {}).get("kind") == "input_error"}
     proved = bool(causes) and causes <= supported
@@ -133,7 +183,10 @@ def failed_submission(rubric: dict, reason: str) -> dict:
 
 def grade(row: dict, result: dict, *, rubric: dict | None = None) -> dict:
     evaluation = PUBLIC[row["case_id"]] if rubric is None else rubric
-    requirements = independent_findings(row, evaluation)
+    try:
+        requirements = independent_findings(row, evaluation)
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+        return failed_submission(evaluation, "unbound_or_dependent_source")
     if set(requirements) != set(evaluation["required"]):
         raise AssertionError("incomplete reference")
     try:
@@ -143,12 +196,37 @@ def grade(row: dict, result: dict, *, rubric: dict | None = None) -> dict:
 
 
 def verify_controls() -> None:
-    """Fail closed, even under optimized Python. No candidate runs are needed."""
-    from .test_m1 import GraderControls
+    """Match both discovery and successful execution to the frozen public control IDs."""
+    from collections import Counter
+    from pathlib import Path
     import unittest
 
-    suite = unittest.defaultTestLoader.loadTestsFromTestCase(GraderControls)
-    result = unittest.TestResult()
+    folder = Path(__file__).resolve().parent
+    text = (folder.parent / "rubrics/m1-v1.1.md").read_text(encoding="utf-8")
+    _, start, block = text.partition("```text\n")
+    inventory, end, _ = block.partition("\n```")
+    required = [f"{__package__}.{name}" for name in inventory.splitlines()]
+    if not start or not end or not required or len(set(required)) != len(required):
+        raise AssertionError("Invalid control inventory")
+
+    def discovered_ids(suite: unittest.TestSuite):
+        for test in suite:
+            if isinstance(test, unittest.TestSuite):
+                yield from discovered_ids(test)
+            else:
+                yield test.id()
+
+    class ControlResult(unittest.TestResult):
+        def addSuccess(self, test):
+            super().addSuccess(test)
+            passed.append(test.id())
+
+    suite = unittest.TestLoader().discover(str(folder), top_level_dir=str(folder.parents[3]))
+    if Counter(discovered_ids(suite)) != Counter(required):
+        raise AssertionError("Independent controls differ from frozen inventory")
+    passed = []
+    result = ControlResult()
     suite.run(result)
-    if result.testsRun != 24 or not result.wasSuccessful() or result.skipped:
-        raise AssertionError("invalid independent controls")
+    if (not result.wasSuccessful() or result.skipped or result.testsRun != len(required)
+            or Counter(passed) != Counter(required)):
+        raise AssertionError("Independent controls did not each pass once")

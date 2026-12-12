@@ -20,10 +20,12 @@ from .test_ledger import LedgerControls
 
 STANDARD = Path(__file__).parent / "rubrics/m1-v1.md"
 FROZEN = "7432f8622d1e525b6dde5df3a58410f6c265e85f444ad88e5e2d40150ff4c646"
+R1_STANDARD = STANDARD.with_name("m1-v1.1.md")
+R1_FROZEN = "06ca2fdac6367ae69b6f828ff5e5512cff40b1c8a1d7ddbb9a2fc7123b564d14"
 
 
 def controls_before_observation() -> None:
-    if digest(STANDARD) != FROZEN:
+    if digest(STANDARD) != FROZEN or digest(R1_STANDARD) != R1_FROZEN:
         raise AssertionError("Evaluation plan changed")
     verify_controls()
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(LedgerControls)
@@ -108,6 +110,9 @@ def run_trial(python: Path, key: Key, source: OfflineSource, row: dict, rubric: 
 
 
 def evaluate(rows: list[dict], rubrics: dict, receipt: dict, canary: Path, output: Path) -> dict:
+    # This revision has no approved protected scoring contract.
+    if receipt["split"] != "dev":
+        raise ValueError("Public-only evaluation plan")
     controls_before_observation()
     revision = candidate_revision()
     cases = {row["case_id"]: row for row in rows}
@@ -117,7 +122,8 @@ def evaluate(rows: list[dict], rubrics: dict, receipt: dict, canary: Path, outpu
         python, wheel = prepare_candidate(Path(directory).resolve())
         preflight(python, canary)
         metadata = dict(receipt, candidate=revision, wheel=wheel, lock=digest(LOCK),
-                        environment=environment(python), rubric=FROZEN, profile="m1.v1",
+                        environment=environment(python), profile="m1.v1", rubric_version="m1-v1.1",
+                        base_rubric=FROZEN, rubric=R1_FROZEN,
                         isolation="macOS deny-default, empty environment, canaries, bind denied")
         tasks = [dict(key=k, request=s.request, limits=s.limits) for k, s in assignments.items()]
         if len({s.request["investigationId"] for s in assignments.values()}) != len(plan):

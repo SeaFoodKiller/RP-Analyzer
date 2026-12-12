@@ -31,9 +31,17 @@ def step(number: int, operation: str | None, outcome: str, refs: list[str], cove
     runs = operation is not None
     cost = int(runs)
     remaining = 8 - (number if runs else number - 1)
+    # Explicitly describe each hand-built decision independently of the grader.
+    skill, reason = {
+        "items": ("bind_failed_attempt", "obtain_attempt"),
+        "logs": ("read_attempt_logs", "obtain_assertion"),
+        "reference": ("compare_reference", "obtain_comparison"),
+        "trace": ("trace_input", "obtain_mechanism"),
+        None: (None, outcome),
+    }[operation]
     event = {
         "step": number, "mode": "deterministic", "action": "run" if runs else "stop",
-        "skill": operation, "reason": "inspect" if runs else outcome,
+        "skill": skill, "reason": reason,
         "policy": VERSION, "version": VERSION, "refs": refs, "missing": [],
         "charged": {"actions": cost, "reads": cost},
         "remaining": {"actions": remaining, "reads": remaining + 8},
@@ -69,14 +77,17 @@ def denied_example() -> tuple[dict, dict]:
         "version": VERSION, "request": request | {"profile": VERSION, "authority": "offline-reader",
             "investigationId": "example", "goal": "investigate_failure"},
         "limits": {"actions": 8, "reads": 16, "seconds": 30},
-        "remaining": {"actions": 6, "reads": 14}, "skills": {"items": VERSION, "logs": VERSION},
+        "remaining": {"actions": 6, "reads": 14}, "skills": {
+            "bind_failed_attempt": VERSION, "read_attempt_logs": VERSION,
+        },
         "steps": [
             step(1, "items", "complete", refs, UNKNOWN | {"total": 2, "returned": 2}),
             step(2, "logs", "denied", [], UNKNOWN), step(3, None, "denied", [], {}),
         ],
         "evidence": items, "claims": [], "decisions": [],
         "report": {"attemptId": 1, "cutoff": CUTOFF, "facts": [], "hypotheses": [],
-                   "limitations": ["denied"], "nextCheck": "Obtain read access", "stopReason": "denied"},
+                   "limitations": ["denied"], "stopReason": "denied",
+                   "nextCheck": "Recheck read permission before retrying this scope."},
     }
     record(result, claim("attempt_failed", {"status": "FAILED"}, refs.copy()), "bound_attempt")
     record(result, claim("retry_status", {"itemId": 2, "status": "FAILED"}, refs.copy()), "unique_retry")
@@ -101,11 +112,12 @@ def mechanism_example() -> tuple[dict, dict]:
     row["evidence"].update(reads=[query], reference={"outcome": "ok", "rows": [reference]},
                            trace={"outcome": "ok", "rows": [execution]})
     coverage = {"total": 1, "pages": [1], "pageSize": 20, "returned": 1}
-    result["skills"].update(reference=VERSION, trace=VERSION)
+    result["skills"].update(compare_reference=VERSION, trace_input=VERSION)
+    batch = UNKNOWN | {"total": 1, "returned": 1}
     result["steps"][1:] = [
         step(2, "logs", "complete", ["logs:1", "log:3"], coverage),
-        step(3, "reference", "complete", ["reference:1"], coverage),
-        step(4, "trace", "complete", ["trace:1"], coverage), step(5, None, "complete", [], {}),
+        step(3, "reference", "complete", ["reference:1"], batch.copy()),
+        step(4, "trace", "complete", ["trace:1"], batch.copy()), step(5, None, "complete", [], {}),
     ]
     result["remaining"] = {"actions": 4, "reads": 12}
     result["evidence"].extend([

@@ -99,21 +99,25 @@ def check_shared_probes(cases: dict) -> None:
 
 def check_amount_probe(row: dict) -> None:
     key, request, evidence = row["case_id"], row["request"], row["evidence"]
-    assertion = evidence["reads"][0]["logs"][0]["assertion"]
+    event = evidence["reads"][0]["logs"][0]
+    require(bool(event.get("time")), "missing assertion event time")
+    event_time = utc(event["time"])
+    assertion = event["assertion"]
     require(request["rule"] == RULE and request["assertionId"] == assertion["id"] == "total-1",
             "unbound assertion")
     require(assertion["currency"] == "USD" and assertion["version"], "invalid amount source")
     references, trace = evidence["reference"], evidence["trace"]
-    cutoff = utc(request["cutoff"])
+    latest = min(utc(request["cutoff"]), utc(evidence["capturedAt"]))
+    require(event_time <= latest, "unobservable assertion")
     for source in references["rows"] + trace["rows"]:
         require(source["attemptId"] == request["attemptId"] and source["rule"] == RULE
                 and source["currency"] == assertion["currency"]
                 and source["assertionId"] == assertion["id"] and source["version"]
                 and source["snapshot"] == assertion["snapshot"]
-                and utc(source["time"]) <= cutoff, "source binding drift")
+                and utc(source["time"]) <= latest, "source binding drift")
     require((assertion["snapshot"] is None) == (key == "K06"), "snapshot drift")
     for source in references["rows"]:
-        applicable = utc(source["validFrom"]) <= cutoff <= utc(source["validUntil"])
+        applicable = utc(source["validFrom"]) <= event_time <= utc(source["validUntil"])
         require(applicable == (key != "K04"), "wrong rule dates")
         require((source["source"] == assertion["source"]) == (key == "K05"), "origin drift")
     totals = {recompute(source) for source in references["rows"]}
