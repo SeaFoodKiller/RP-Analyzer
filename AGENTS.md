@@ -18,6 +18,12 @@ The architect sets scope and validation criteria before implementation. The test
 
 Use the [phase brief and handoff requirements](docs/phases/README.md#phase-brief) for scope, evidence and handoff. Derive independent checks from the [evaluation guide](docs/evaluation/README.md). State which revision was reviewed. Recheck affected evidence after changes. Do not infer permission to merge, release or mark a phase accepted from a review recommendation.
 
+## Independent test data
+
+For every M1–M4 milestone and research study, assign a dedicated [Test Data Producer Agent](docs/evaluation/TEST_DATA_PRODUCER.md) alongside the implementation agent and independent evaluator. The producer owns reproducible inputs. The evaluator owns requirements, hidden references, grader controls and independent admission. Keep these assignments distinct. Record agents, versions and scope in the handoff. Remaining subagent scheduling is discretionary.
+
+Before a scored run, require a frozen case inventory and a cold-start replay. A missing required input blocks its lane. A deliberately missing observation inside a complete case is a test. Do not remove cases, use empty mocks or treat skipped runs as successes. Live setup needs separate authorization. Keep the Analyzer read-only.
+
 ## Boundaries
 
 - Production code lives under `src/rp_analyzer_agent/`. Keep reference answers, graders, development fixtures and reporting credentials outside the application.

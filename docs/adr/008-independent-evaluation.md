@@ -6,6 +6,8 @@
 
 Unit tests can establish that a component follows its contract. The project also needs to know whether the whole investigation reached the strongest defensible conclusion. Keep quality assets in [test/rp_analyzer_quality](../../test/rp_analyzer_quality/), outside the production package. Protect hidden tasks, labels and reference calculations in a separate evaluation environment. Grade proposals, verification decisions and published reports independently.
 
+A dedicated [Test Data Producer Agent](../evaluation/TEST_DATA_PRODUCER.md) constructs repeatable inputs independently of implementation. A different evaluator sets the required inventory, qualifies case meaning and owns the hidden references. Freeze and admit inputs before a scored run. This separates failures in data delivery from failures to investigate an intentionally incomplete case.
+
 ## Alternatives and consequences
 
 Reusing production validators as graders can reproduce the same defect. Self-grading by the investigating model can reward a plausible unsupported answer. Independent cases and controls require additional curation and may need blinded human adjudication. A directory boundary alone provides no protection against a candidate that can inspect a checkout.

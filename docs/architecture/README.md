@@ -89,7 +89,11 @@ Use the same application entry point for the baseline and candidate. Give each t
 
 ```mermaid
 flowchart TD
-    Task["Anonymous task and evidence"] --> Base["Baseline run"]
+    Data["Test Data Producer Agent"] --> Check{"Inputs admitted?"}
+    Plan["Independent case inventory"] --> Check
+    Check -->|No| Repair["Block affected suite and repair"]
+    Check -->|Yes| Task["Scoped task and evidence"]
+    Task --> Base["Baseline run"]
     Task --> Candidate["Candidate run"]
     Base --> Score["Independent graders"]
     Candidate --> Score
@@ -103,11 +107,13 @@ flowchart TD
     Owner -->|Reject| Decline["Document rejection"]
 ```
 
+The [Test Data Producer Agent](../evaluation/TEST_DATA_PRODUCER.md) works outside the product at development time. The evaluator owns admission, the protected references and grading. Inventory readiness alone gives no agent score.
+
 The proposed [quality package](../../test/rp_analyzer_quality/) will score the proposed cause, verification decision and final report separately. An unsupported guess still fails when it happens to match the hidden cause. The [evaluation guide](../evaluation/README.md) covers the software tests and grading assets. Optional reporting to `rp_analyzer_quality` uses a separate identity. Its launches are excluded from business metrics and investigation triggers.
 
 ## Change control
 
-1. **Delivery agents** implement the scoped task and provide test evidence. Independent testers derive checks from the task contract.
+1. **Delivery agents** implement the scoped task and provide test evidence. A dedicated producer prepares test inputs. Independent testers derive checks from the task contract.
 2. **The lead architect** writes phase briefs, reviews the actual revision and evidence, and records risks and a recommendation.
 3. **The project owner** accepts the phase, requests changes or rejects it. Acceptance alone does not deploy a release.
 

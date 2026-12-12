@@ -8,6 +8,18 @@ Measure whether an advanced mechanism improves investigation quality or reduces 
 
 [M1](../phases/M1.md) supplies a deterministic baseline and controlled fixtures. [M2](../phases/M2.md) can supply approved, minimized experience references. Model experiments need a reproducible bounded comparator with the proposed [M3 controls](../phases/M3.md). It may be an isolated prototype. No production rollout is required.
 
+## Data readiness
+
+Assign an independent [Test Data Producer Agent](../evaluation/TEST_DATA_PRODUCER.md) to each study. The evaluator owns disjoint splits, target family counts and admission. Preserve the same frozen evidence and permissions within each pair. Do not admit a study when a required control or protected family is missing.
+
+| Study | Producer supplies | Evaluator checks before running |
+| --- | --- | --- |
+| R1-DATA | Matched symptom pairs with different mechanisms, counterevidence, an unreachable check and a multi-cause case | Equal evidence and budgets in each arm, no hypothesis hints in task text |
+| R2-DATA | Time-ordered history with recurring and novel families, stale or revoked records and cross-project collisions | Recall never sees a future event or a protected answer. Test both useful and misleading history. |
+| R3-DATA | Development feedback, unchanged regression cases, fresh holdout families and an intentionally harmful change | Holdouts excluded from optimization. Reject a contaminated split and generate a fresh revision. |
+
+A blocked study stays inconclusive. It never blocks an unrelated delivery milestone.
+
 ## Experiment design
 
 ```mermaid

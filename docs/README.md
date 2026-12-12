@@ -4,7 +4,7 @@
 
 RP Analyzer investigates a failed ReportPortal (RP) test. Its report should let a reviewer find the evidence for each statement, see what remains uncertain and decide whether another check is worth running. The production goal is less manual triage without more unsupported diagnoses.
 
-The repository has a package skeleton and Gemini labs. This baseline proposes the target design and the evidence needed to change it. No milestone, deployment, site compatibility or experiment result is claimed.
+The baseline describes proposed delivery boundaries. The [M0 second-line review](phases/M0_REVIEW.md) records evidence for a separate candidate and its outstanding limitations. Final acceptance remains with the owner. Public [test data checks](evaluation/TEST_DATA_PRODUCER.md#public-starter-pack) can run independently of that branch.
 
 ## Owner review
 
@@ -31,6 +31,7 @@ Review the **design** against a specific commit. Record the reviewer, date, scop
 ## Working from this baseline
 
 - **Implementation agents** read the [working agreement](../AGENTS.md), the map and their assigned high-level design (HLD). Take scope and commands from the current task brief. Future milestones describe compatibility needs, never implicit work orders.
+- **The [Test Data Producer Agent](evaluation/TEST_DATA_PRODUCER.md)** provisions the inputs before each evaluation. A different agent qualifies them and holds the references.
 - **Independent testers** derive cases from the HLD's contracts and exit criteria before comparing the implementation. Keep protected references outside the candidate environment.
 - **The lead architect** prepares the brief and reviews the actual diff, evidence, failure modes and rollback. Identify the smallest experiment that could resolve an open decision.
 - **The owner** has final acceptance authority. Record outstanding risks even when recommending acceptance.

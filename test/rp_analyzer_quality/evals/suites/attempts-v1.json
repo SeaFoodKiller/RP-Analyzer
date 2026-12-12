@@ -1,0 +1,6 @@
+{
+  "suite": "attempts-v1",
+  "split": "dev",
+  "case_ids": ["C01", "C02", "C03", "C04", "C05", "C06"],
+  "inputs_sha256": "968772c597b365326a57d68bb360f342934f29e5cc032a22d99fae04e07e8825"
+}

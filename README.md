@@ -30,8 +30,11 @@ uv build --wheel
 
 Local Gemini experiments use `GEMINI_MODEL` and `GEMINI_API_KEY`. Keep credentials out of Git and use synthetic inputs. Run the existing experiments from the repository root so their prompt paths resolve.
 
+For a network-free check, use the [public test data and replay commands](docs/evaluation/TEST_DATA_PRODUCER.md#public-starter-pack). The six cases cover attempt identity and log availability.
+
 ## Project decisions
 
+- [M0 independent review](docs/phases/M0_REVIEW.md)
 - [Software tests and evaluation](docs/evaluation/README.md)
 - [Decision records](docs/adr/README.md)
 - [Architecture principles](docs/architecture/principles.md)

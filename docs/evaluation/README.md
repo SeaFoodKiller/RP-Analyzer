@@ -4,7 +4,7 @@
 
 See the [independent evaluation diagram](../architecture/README.md#independent-evaluation) for the boundary between candidate runs and grading.
 
-All paths in the table below are relative to [test/rp_analyzer_quality](../../test/rp_analyzer_quality/). This is a layout for future work. No automated investigation suite has been implemented yet.
+All paths in the table below are relative to [test/rp_analyzer_quality](../../test/rp_analyzer_quality/). The [public input checks](TEST_DATA_PRODUCER.md#public-starter-pack) run today. The [M0 review](../phases/M0_REVIEW.md) describes separate feasibility probes. Application-level scoring still belongs to M1.
 
 | Location | Question |
 | --- | --- |
@@ -22,6 +22,20 @@ Record the actual cause separately from the conclusion supported by the availabl
 
 Use separate regression and capability suites. Compare candidates against the same frozen inputs and budgets. Record failures, incomplete trials, cost, time and version identifiers. Exclude quality launches from business metrics and investigation triggers.
 
+## Required data and independent ownership
+
+Assign a [Test Data Producer Agent](TEST_DATA_PRODUCER.md) for each phase and study. The independent evaluator freezes the coverage plan before candidate results are visible. A separate producer builds inputs. Keep product code and grading ownership separate. Only the evaluator can admit a bundle for scoring.
+
+| Lane | Data dependency | What can run when a dependency is absent? |
+| --- | --- | --- |
+| Unit | Tiny, deterministic examples owned by the test. No shared Launch, secret, model or downloaded fixture. | All unit tests run from a clean checkout. A missing example is a test defect. |
+| Offline contract and system | Versioned synthetic or approved replay inputs with validated coverage | Regenerate the original input revision. Continue independent suites. No silently empty parameter sets. |
+| Public agent evaluation | Admitted development tasks, fixed application version, independent public rubrics and grader controls | Run input and software checks if grading is unavailable. Report no agent score. |
+| Protected evaluation | Independent unseen families, protected references, isolated runner and a frozen trial plan | Record the blocked split. Never substitute public scores or reveal the hidden set. |
+| Live integration | Authorized target, scoped identity and separately verified data receipt | Run offline replay and record the exact environment check still outstanding. |
+
+A missing test case is a provisioning failure. A test case that deliberately withholds evidence tests appropriate uncertainty. A candidate that fails to return a report is an unsuccessful assigned trial. Keep these three outcomes separate.
+
 ## Comparison protocol
 
 1. **Define the case before running it.** Specify subject, evidence cutoff, permissions, available checks, budget, independently known cause if available, strongest justified claims and disallowed conclusions. Record whether more evidence could be obtained within the limits.
@@ -29,6 +43,12 @@ Use separate regression and capability suites. Compare candidates against the sa
 3. **Pin the comparison.** Record commit, lock digest, fixture and rubric revisions, identities, profile, pack, tool and model versions, budgets and repetition count. Pair trials on the same authorized snapshots. Change one mechanism at a time. Mark any other variation. Avoid choosing the best of multiple attempts.
 4. **Grade the result.** Use independently derived facts and calculations. Never call the production validator to produce the expected answer. Use code checks for references, identity, numeric accuracy and forbidden actions. Route genuine ambiguity to a blinded reviewer. Record disagreements and adjudication. An optional model judge requires calibration against human examples.
 5. **Report all assigned trials.** Include incomplete runs, timeouts, missing labels, abstentions, per-family failures, paired wins and losses, cost and uncertainty. Use the case as the comparison unit for repeated trials. Separate development results from protected evaluation and keep thresholds fixed during the comparison.
+
+## Coverage and run accounting
+
+Before execution record suite and data revisions, required family counts, applicable arms per case, repetitions, limits, and the expected set of `(case, arm, repetition)` keys. Require nonzero discovery per required test group and exact inventory coverage. Preserve intentional negative cases. Freeze any exclusions before outcomes are visible. Zero eligible examples cannot support a capability claim.
+
+Before reporting, reconcile one terminal record per planned key. Count completed, timed out, failed and missing reports. Report missing or duplicate trial records, unexecuted cases and blocked controls separately. Suppress promotion when required evidence is missing. Keep the original denominator for any descriptive results. Reprovision the same revision or restart affected arms under a new approved plan. No shrinking the suite after failures.
 
 ## Measurement contract
 
