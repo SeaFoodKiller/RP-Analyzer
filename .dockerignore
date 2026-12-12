@@ -1,0 +1,17 @@
+.git
+.venv
+.env
+.env.*
+**/__pycache__/
+.pytest_cache/
+*.log
+*.db
+*.sqlite*
+artifacts/
+test/
+labs/
+prompts/
+config/local/
+config/**/*.local.toml
+build/
+dist/

@@ -1,0 +1,35 @@
+# RP Analyzer
+
+RP Analyzer is a Python application in development for investigating ReportPortal test failures. It aims to separate observations, possible explanations and verified causes.
+
+**Repository status** — The v0.4 layout is in place. The existing command still prints a greeting. The investigation runtime, integrations and evaluation suites are planned work.
+
+## Repository map
+
+| Path | Purpose |
+| --- | --- |
+| [src/rp_analyzer_agent](src/rp_analyzer_agent/) | Production package, investigation contracts, reusable skills, domain packs and adapters |
+| [test/rp_analyzer_quality](test/rp_analyzer_quality/) | Software tests, independent evaluation assets and optional quality reporting |
+| [config/profiles](config/profiles/) and [config/projects](config/projects/) | Execution settings and project bindings |
+| [labs](labs/) and [prompts](prompts/) | Existing learning experiments |
+| [deploy](deploy/) | Reserved for packaging and deployment instructions |
+| [artifacts](artifacts/) | Local run outputs ignored by Git |
+
+## Local checks
+
+Use Python 3.12 and uv. From the repository root, validate the lockfile and build the application wheel without calling a model.
+
+```sh
+uv lock --check
+uv build --wheel
+```
+
+Local Gemini experiments use `GEMINI_MODEL` and `GEMINI_API_KEY`. Keep credentials out of Git and use synthetic inputs. Run the existing experiments from the repository root so their prompt paths resolve.
+
+## Project decisions
+
+- [Architecture and ownership](docs/architecture/README.md)
+- [Software tests and evaluation](docs/evaluation/README.md)
+- [Decision records](docs/adr/README.md)
+- [Phase plan and acceptance](docs/phases/README.md)
+- [Contributor responsibilities](AGENTS.md)

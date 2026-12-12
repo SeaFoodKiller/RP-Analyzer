@@ -1,0 +1,30 @@
+# Python and build outputs
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+
+# Local credentials and private settings
+.env
+.env.*
+!.env.example
+/config/**/*.local.toml
+/config/local/
+
+# Run data, local state and private evaluation material
+*.log
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+/test/rp_analyzer_quality/evals/datasets/holdout/
+/test/rp_analyzer_quality/evals/datasets/private/
+.DS_Store
