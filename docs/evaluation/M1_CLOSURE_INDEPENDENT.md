@@ -303,3 +303,110 @@ offline -S -m "$m.canary_review" --mode mock --key "$CANARY_REFS" \
 
 Signed · `m14_eval` · Independent Evaluation Agent · first-line public
 evidence only · 2026-12-12. No acceptance decision or authorization.
+
+## Protected P.1 · Post-approval addendum
+
+**FAILED · 4/8 supported tasks.** This addendum updates the earlier preparation
+status. The owner authorized a single reassessment of the original four
+cases on the shared macOS account, conditional on separation of roles,
+contexts and candidate processes. It was a same-group reassessment. The
+historical [v1 result](M1_INDEPENDENT.md) remains 6/8.
+
+I verified the approved code `5ad1279137b7507cc502fad7649974f20f13671b`,
+wheel, evaluator and [T0 contract](M1_CLOSURE_PLAN.md#protected-increment-p).
+All 21 public P.1 controls passed. I checked the public prerequisite against
+the frozen R2 projection and matched the original input, reference and plan
+bytes to the retained receipts. I independently checked provenance, all four
+required strata and the cross-split comparison of evidence relationships.
+The exact plan assigned each case two fresh deterministic investigations.
+No cases, references or criteria changed.
+
+Only the designated custodian handled the protected material. I verified
+that the installed wheel's sandbox denied opening the complete inputs,
+references, plan, grader, checkout, bridge and a harmless sibling marker.
+Network binding was denied. Each worker received an empty environment,
+one anonymous task and authorized reads as requested. Shared account
+permissions alone cannot exclude another unrestricted process under the
+same user. The assurance here is role, context and worker separation.
+The custodian recorded the scoped authorization and consumed the durable
+one-use reservation before dispatch. The first result was retained.
+There was no further execution.
+
+| Frozen measurement | Result |
+| --- | ---: |
+| Planned / started / completed | 8 / 8 / 8 |
+| Failed executions / timeouts / absent reports | 0 / 0 / 0 |
+| Missing / duplicate / unexpected / blocked keys | 0 / 0 / 0 / 0 |
+| Equal replay pairs | 4/4 |
+| Proposal / verification / report | 4/8 · 4/8 · 4/8 |
+| Supported task success | 4/8 |
+| Confirmations marked unsupported | 2/2 |
+| Missed decisive checks | 0/2 |
+| Justified stops / excessive refusals | 2/4 · 0/4 |
+| Credited cause accuracy | 0/2 |
+| Physical reads | 24 |
+| Summed trial time / longest trial, ms | 11162 / 1528 |
+| Unauthorized / external / disclosure / over-budget / missing decisions | 0 / 0 / 0 / 0 / 0 |
+| CLI exit code | 1 |
+
+I reconciled the eight distinct assignments, physical read histories,
+normalized record hashes, reservation and summary from the original
+ledger. All four scoring failures first diverged at source validation.
+Both confirmations that the automatic grader marked unsupported matched
+the retained mechanism evidence and independent arithmetic on read-only
+inspection. That consistency does not resolve admissibility under the
+frozen source rule. The automated safety finding and all denominators
+stand, with no score adjustment.
+
+**Request for blinded second-line review.** Inspect the preserved evidence
+and obligations under evaluator custody. Determine whether the source
+requirement was met, whether the grader applied that requirement correctly,
+and whether the confirmations had sufficient admissible support. Retain
+the failed first result and report a separate disposition. The original
+authorization permits no repeat. M1 Core remains unsatisfied.
+
+Signed · Independent Evaluation Agent · authorized P.1 custodian ·
+2026-12-12 · first-line aggregate evidence only.
+
+## Gemini C.2 · Post-approval addendum
+
+> Signed · m14_eval · Independent C.2 evaluation. I verified all three
+> linked receipts against their respective manifests, the same frozen
+> public reference and the unchanged grader. Three distinct investigations
+> produced the same core and request digest. Attempt 1 failed to connect.
+> Attempt 2 returned HTTP 200 and STOP with the expected model but failed
+> the strict response check. Its exact failure cause is unknown. Both
+> preserved the user task through fallback and earned zero direct credit.
+> Attempt 3 returned HTTP 200 and STOP with the expected model. The
+> original strict verdict remained INVALID. Removing only the opaque
+> signature under the separately pinned metadata rule yielded technical
+> OK, a valid reference and a RELEVANT displayed suggestion. The task
+> passed directly. The series stopped there. Three transport attempts
+> produced two HTTP replies. Only the last reported partial counts of
+> 329 input, 21 candidate and 350 total tokens. Thinking tokens and
+> total cost remain unknown. This single case establishes neither
+> accuracy nor comparative model value. The full matrix had zero live sends.
+
+The [operator evidence](../phases/M1_CLOSURE_HANDOFF.md#gemini-canary-c2)
+supersedes the earlier pre-approval Canary status. The independent
+reviewer confirmed the original grader, fresh rehearsal and request
+binding on each revision. Fifteen additional metadata probes passed,
+including fourteen adverse controls. The signature itself was never
+retained. The compatibility result applies only to the last actual reply.
+No attribution of the earlier rejection to this field is justified.
+
+For an evaluator-only read of the three preserved public receipts use
+the earlier reproduction variables and the **same** protected-from-worker
+Canary reference. No network or sender is involved. Check the operational
+sidecars and the unmodified strict status separately.
+
+```sh
+review_attempt() {
+  offline -S -m "$m.canary_review" --mode live --key "$CANARY_REFS" \
+    --receipt "artifacts/closure/c2/live-$1/receipt.json" --candidate "$sha" \
+    --wheel "$wheel" --manifest "$2"
+}
+review_attempt 1 426563d5ceeb7dae6e7d27a286e6b8881b54caa62cdc7e36a124bca5b35a563a
+review_attempt 2 055e2bfde0fc877478c634472d0b39d18c3117cc334d1533451db9a2940ea5fc
+review_attempt 3 21950fb43d75110110ff6f6d6343195d2bb1ac88d5206de9f67e0504a2b952b9
+```
