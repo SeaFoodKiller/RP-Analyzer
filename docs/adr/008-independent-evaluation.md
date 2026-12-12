@@ -8,9 +8,13 @@ Unit tests can establish that a component follows its contract. The project also
 
 A dedicated [Test Data Producer Agent](../evaluation/TEST_DATA_PRODUCER.md) constructs repeatable inputs independently of implementation. A different evaluator sets the required inventory, qualifies case meaning and owns the hidden references. Freeze and admit inputs before a scored run. This separates failures in data delivery from failures to investigate an intentionally incomplete case.
 
+Use the report and [redacted decision history](../evaluation/README.md#following-one-trial) as the candidate submission. The evaluator retains the trial mapping, independent evidence and scores. Keep optional development tracing outside the grading path. This allows offline replay and keeps protected references out of application telemetry.
+
 ## Alternatives and consequences
 
 Reusing production validators as graders can reproduce the same defect. Self-grading by the investigating model can reward a plausible unsupported answer. Independent cases and controls require additional curation and may need blinded human adjudication. A directory boundary alone provides no protection against a candidate that can inspect a checkout.
+
+Grading only the final text hides rejected proposals and missed checks. Requiring a hosted trace for every grade couples reproducibility to service availability, retention and access policy. Reuse existing records and test that missing decisions are detected while optional export failures leave grades unchanged.
 
 ## Validation and reconsideration
 

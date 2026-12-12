@@ -95,12 +95,14 @@ flowchart TD
     Check -->|Yes| Task["Scoped task and evidence"]
     Task --> Base["Baseline run"]
     Task --> Candidate["Candidate run"]
-    Base --> Score["Independent graders"]
+    Base --> Score["Grade report and decision history"]
     Candidate --> Score
     Truth["Protected reference answers"] --> Score
     Score --> Compare["Paired results and regressions"]
     Compare --> Review["Architect review"]
     Compare -.-> Quality["Optional quality reporting"]
+    Base -.-> Trace["Optional development traces"]
+    Candidate -.-> Trace
     Review --> Owner{"Owner decision"}
     Owner -->|Accept| Accepted["Record accepted revision"]
     Owner -->|Revise| Changes["Revise and retest"]
@@ -108,6 +110,8 @@ flowchart TD
 ```
 
 The [Test Data Producer Agent](../evaluation/TEST_DATA_PRODUCER.md) works outside the product at development time. The evaluator owns admission, the protected references and grading. Inventory readiness alone gives no agent score.
+
+Both runs provide a report and a redacted history of the decisions behind it. A reviewer can [follow one trial](../evaluation/README.md#following-one-trial) offline. The dotted trace paths show an [optional synthetic development experiment](../phases/M1.md#optional-development-experiments). A trace service has no role in verification, grading or publication.
 
 The proposed [quality package](../../test/rp_analyzer_quality/) will score the proposed cause, verification decision and final report separately. An unsupported guess still fails when it happens to match the hidden cause. The [evaluation guide](../evaluation/README.md) covers the software tests and grading assets. Optional reporting to `rp_analyzer_quality` uses a separate identity. Its launches are excluded from business metrics and investigation triggers.
 

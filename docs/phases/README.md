@@ -7,7 +7,7 @@ Five delivery milestones share one evidence contract. The research track runs in
 | Milestone and HLD | Delivery status | Outcome to demonstrate | Next decision |
 | --- | --- | --- | --- |
 | [M0 · Technical Feasibility](M0.md) | Awaiting Acceptance | [Second-line review of 1170b2c](M0_REVIEW.md) | Owner decision on the offline subset only. Live and provider gaps remain open. |
-| [M1 · Investigation Foundation](M1.md) | Planned | A deterministic LangGraph baseline with claim verification and blind grading | Is the evidence contract ready for a restricted pilot? |
+| [M1 · Investigation Foundation](M1.md) | Planned | An offline LangGraph baseline with traceable claim decisions, deterministic replay and independent blind grading | Can a reviewer reconstruct a finding and its grade without a model or trace service? |
 | [M2 · Read-only Pilot](M2.md) | Planned | Authorized RP evidence, recoverable processing, CI and a rollback drill | Can a bounded model be compared safely? |
 | [M3 · Production Agent](M3.md) | Planned | A measured comparison, an operating decision and a reversible rollout plan | Enable for a defined scope, revise, or keep the workflow |
 | [M4 · Domain Expansion](M4.md) | Planned | Versioned knowledge and isolated project and domain extensions | Which bindings and rules may be reused? |
@@ -31,6 +31,8 @@ flowchart TD
     M2 -.-> Research
     Research --> Proposal["Evidence for a separate decision"]
 ```
+
+The [M1 sequence](M1.md#delivery-sequence) requires M1.0–M1.2. The optional M1.3–M1.4 experiments test local tracing and the incremental value of a Gemini proposal on synthetic inputs. They do not gate M2 or replace M3.
 
 An untested internal model can remain disabled through M2. An untested BFF can stay disabled when an authorized RP API path meets the pilot contract. A synthetic dry run never satisfies the live evidence requirement. An M3 decision to retain the baseline can allow M4 after explicit owner acceptance of that disposition. If evidence for M3 is missing, record the gap and seek a scope decision. Never mark a skipped trial successful.
 

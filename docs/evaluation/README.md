@@ -16,7 +16,7 @@ All paths in the table below are relative to [test/rp_analyzer_quality](../../te
 | `evals/` | Given the available evidence, does the system reach the strongest defensible conclusion? |
 | `reporting/` | How are results summarized and optionally reported to a dedicated quality project? |
 
-Use `evals/datasets/dev/` for public synthetic examples. Keep hidden cases and reference answers in a separate protected environment. Synthetic examples in the public design are development controls and cannot count as blind evidence. The candidate sees anonymous tasks and authorized tool results. The grader receives the submitted report plus independent references. Test the grader against deliberately incorrect reports.
+Use `evals/datasets/dev/` for public synthetic examples. Keep hidden cases and reference answers in a separate protected environment. Synthetic examples in the public design are development controls and cannot count as blind evidence. The candidate sees anonymous tasks and authorized tool results. The grader receives the submitted report, the redacted decision history and independent references. Test the grader against deliberately incorrect reports.
 
 Record the actual cause separately from the conclusion supported by the available evidence. Guessing a hidden cause and missing an available decisive check are different errors. Score the agent proposal, the application's verification decision and the delivered report separately.
 
@@ -35,6 +35,28 @@ Assign a [Test Data Producer Agent](TEST_DATA_PRODUCER.md) for each phase and st
 | Live integration | Authorized target, scoped identity and separately verified data receipt | Run offline replay and record the exact environment check still outstanding. |
 
 A missing test case is a provisioning failure. A test case that deliberately withholds evidence tests appropriate uncertainty. A candidate that fails to return a report is an unsuccessful assigned trial. Keep these three outcomes separate.
+
+## Following one trial
+
+For [M1](../phases/M1.md#delivery-sequence), start with the existing [investigation records](../phases/M1.md#minimum-contracts). Use the quality runner to save a local, versioned result per assigned trial. A JSON Lines file in the ignored output directory is sufficient for public development. Keep protected results under evaluator control. No trace server is required to reproduce a grade.
+
+| Owner | What a reviewer can follow |
+| --- | --- |
+| Quality runner | Map the frozen `(case, arm, repetition)` key to an opaque trial ID, investigation ID, pinned versions and terminal status. Keep the mapping and expected answers outside the candidate. |
+| Application | In execution order, record step, chosen action and reason, request ID, typed outcome, coverage, budget charged and evidence references. Link each proposal to the verifier's disposition, reason, checked references and corresponding report finding or omission. Record the stop reason. |
+| Independent evaluator | Compare each stage with the permitted evidence and the independent rubric. Locate the first divergence and report separate scores. A wrong proposal caught by the verifier can yield a correct final report. Mark a stage with no applicable proposal as inapplicable. |
+
+Use [C02 and C03](TEST_DATA_PRODUCER.md#public-starter-pack) for the first walkthrough. Verify the original attempt's binding before interpreting either read. The adapter must distinguish complete empty from denied. If both become empty, check normalization. If denial survives but the verifier accepts absence, inspect the evidence rule. If the verifier rejects absence but the report asserts it, inspect report construction. Keep the independent grade separate from all three decisions.
+
+Reconcile missing or conflicting decision records against the trial plan. Preserve the assigned trial, identify the unverified stage and block the affected acceptance claim. Never reconstruct missing decisions from a model explanation or treat a dashboard outage as a candidate failure.
+
+## Optional development tracing
+
+In the [M1.3 probe](../phases/M1.md#optional-development-experiments), evaluate local [Phoenix](https://arize.com/phoenix/) with OpenTelemetry and [OpenInference](https://arize-ai.github.io/openinference/python/instrumentation/openinference-instrumentation-google-genai/). Keep the instrumentation and exporter outside the required installation. Use public synthetic cases only. Make trace export and external model calls separate, explicit options.
+
+1. Trace one complete and one denied read. Link graph steps, checks and verification to the investigation ID. Join the independent result by opaque ID on the evaluator side. Prevent the application from reading grader annotations. Keep raw prompts, responses, logs, credentials, restricted rows and labels out of telemetry. Inspect the exported fields before enabling collection.
+2. For an authorized Gemini probe, record an application call ID and attempt number, model and prompt revision, elapsed time, status and token counts when available. Correlate retries even if provider IDs are absent. Count each physical call once across framework and SDK spans. Keep missing usage unknown and label cost estimates. Distinguish a real response from simulated timeouts and refusals.
+3. Disable export, then simulate collector failure. For the same frozen inputs and scripted responses, require identical normalized decisions, reports and grades. Record lost telemetry separately. Reject an integration that leaks content, changes an outcome or counts calls twice. Disable it and keep the offline runner.
 
 ## Comparison protocol
 
@@ -67,4 +89,4 @@ A zero denominator is **not applicable**. Keep a count of unanswered cases. For 
 
 Challenge the grader with a wrong retry, a citation that exists but supports another claim, a calculation copied from the tested assertion, an unjustified confirmation and a report that abstains despite decisive evidence. Include a correctly limited report as a positive control. If controls fail, invalidate the evaluation before judging the candidate.
 
-[Offline M1](../phases/M1.md) requires replayable fixture outcomes. [M2](../phases/M2.md) adds authorized source reconciliation and recovery. [M3](../phases/M3.md) adds repeated paired trials and rollout limits. [M4](../phases/M4.md) adds isolation and portability. [Research](../research/README.md) uses independent holdouts and a separate admission decision. No aggregate score overrides a failed safety condition.
+[M1](../phases/M1.md) requires offline replay and independent grading. Its optional development experiments cannot qualify a provider for deployment. [M2](../phases/M2.md) adds authorized source reconciliation and recovery. [M3](../phases/M3.md) adds site-specific paired trials and rollout limits. [M4](../phases/M4.md) adds isolation and portability. [Research](../research/README.md) uses independent holdouts and a separate admission decision. No aggregate score overrides a failed safety condition.
