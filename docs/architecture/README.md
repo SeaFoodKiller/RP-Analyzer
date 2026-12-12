@@ -2,7 +2,9 @@
 
 **Status · Draft** · [Review guide](../README.md) · [Principles](principles.md) · [Decision records](../adr/README.md)
 
-This page is the shared architecture reference for RP Analyzer. The repository currently contains the package layout and experimental Gemini labs. See the [phase plan](../phases/README.md) for delivery status and [M0 brief](../phases/M0.md) for the first proposed checks.
+This page describes the target design. The [implemented M1 path](../../src/rp_analyzer_agent/investigation/__init__.py) uses a deterministic LangGraph workflow, [scoped reads](../../src/rp_analyzer_agent/investigation/execution.py) and [claim verification](../../src/rp_analyzer_agent/investigation/verification.py) on synthetic inputs. See [delivery evidence](../phases/README.md#delivery-evidence) for the exact scope and open decisions.
+
+The optional [M1.3 experiment](../../test/rp_analyzer_quality/evals/experiments/m13/README.md) tested a local Phoenix export and a separate Gemini SDK request. The diagram's model adapter, durable storage and live integrations remain target capabilities. Neither probe is required by the offline workflow.
 
 The [M1 design](../phases/M1.md) defines the offline baseline. [M2](../phases/M2.md) adds authorized sources and recovery. [M3](../phases/M3.md) tests whether to enable bounded exploration. [M4](../phases/M4.md) tests portability. The [research track](../research/README.md) runs independently.
 
@@ -113,7 +115,7 @@ The [Test Data Producer Agent](../evaluation/TEST_DATA_PRODUCER.md) works outsid
 
 Both runs provide a report and a redacted history of the decisions behind it. A reviewer can [follow one trial](../evaluation/README.md#following-one-trial) offline. The dotted trace paths show an [optional synthetic development experiment](../phases/M1.md#optional-development-experiments). A trace service has no role in verification, grading or publication.
 
-The proposed [quality package](../../test/rp_analyzer_quality/) will score the proposed cause, verification decision and final report separately. An unsupported guess still fails when it happens to match the hidden cause. The [evaluation guide](../evaluation/README.md) covers the software tests and grading assets. Optional reporting to `rp_analyzer_quality` uses a separate identity. Its launches are excluded from business metrics and investigation triggers.
+The [offline M1 grader](../../test/rp_analyzer_quality/evals/graders/m1.py) scores proposals, verification decisions and final reports separately. An unsupported guess still fails when it happens to match the hidden cause. The [evaluation guide](../evaluation/README.md) covers the software tests and grading assets. Optional reporting to `rp_analyzer_quality` uses a separate identity. Its launches are excluded from business metrics and investigation triggers.
 
 ## Change control
 

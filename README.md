@@ -2,7 +2,7 @@
 
 RP Analyzer is a Python application in development for investigating ReportPortal test failures. It aims to separate observations, possible explanations and verified causes.
 
-**Repository status** — The v0.4 layout is in place. The existing command still prints a greeting. The investigation runtime, integrations and evaluation suites are planned work.
+**Repository status** — The [offline investigation](src/rp_analyzer_agent/investigation/__init__.py) and [independent evaluation](test/rp_analyzer_quality/evals/) are available for synthetic development cases. The installed console command still prints a greeting. Use the Python module below to follow a case. The [roadmap](docs/phases/README.md#delivery-evidence) records outstanding acceptance and pilot work.
 
 [**Architecture Documentation Baseline v0.4 · Draft**](docs/README.md) · [Delivery roadmap](docs/phases/README.md) · [Research track](docs/research/README.md)
 
@@ -28,9 +28,18 @@ uv lock --check
 uv build --wheel
 ```
 
+With the application installed in an activated Python 3.12 environment, compare a complete empty read with a denied read. These commands use public synthetic data and require no credentials.
+
+```sh
+python -B -m test.rp_analyzer_quality.evals.m1 prepare
+python -B -m test.rp_analyzer_quality.evals.m1 demo --case C02 C03
+```
+
+The [optional M1.3 probes](test/rp_analyzer_quality/evals/experiments/m13/README.md) have separate controls for Phoenix and Gemini. Historical request allowances are exhausted.
+
 Local Gemini experiments use `GEMINI_MODEL` and `GEMINI_API_KEY`. Keep credentials out of Git and use synthetic inputs. Run the existing experiments from the repository root so their prompt paths resolve.
 
-For a network-free check, use the [public test data and replay commands](docs/evaluation/TEST_DATA_PRODUCER.md#public-starter-pack). The six cases cover attempt identity and log availability.
+For a smaller network-free input check, use the [six-case starter pack](docs/evaluation/TEST_DATA_PRODUCER.md#public-starter-pack). The six cases cover attempt identity and log availability.
 
 ## Project decisions
 

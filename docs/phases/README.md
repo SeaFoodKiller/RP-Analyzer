@@ -2,16 +2,27 @@
 
 **Status · Draft** · [Review guide](../README.md) · [Map](../architecture/README.md) · [Working agreement](../../AGENTS.md)
 
-Five delivery milestones share one evidence contract. The research track runs independently. The sequence below is proposed. A planned milestone has no implied start or acceptance date.
+Five delivery milestones share one evidence contract. The research track runs independently. The status column tracks delivery. The Draft label applies to the design. Only a recorded owner decision establishes acceptance.
 
 | Milestone and HLD | Delivery status | Outcome to demonstrate | Next decision |
 | --- | --- | --- | --- |
-| [M0 · Technical Feasibility](M0.md) | Awaiting Acceptance | [Second-line review of 1170b2c](M0_REVIEW.md) | Owner decision on the offline subset only. Live and provider gaps remain open. |
-| [M1 · Investigation Foundation](M1.md) | Planned | An offline LangGraph baseline with traceable claim decisions, deterministic replay and independent blind grading | Can a reviewer reconstruct a finding and its grade without a model or trace service? |
+| [M0 · Technical Feasibility](M0.md) | Awaiting Acceptance | [Second-line review of 1170b2c](M0_REVIEW.md) | Record the offline scope decision. The site identity, source coverage and internal provider require separate evidence. |
+| [M1 · Investigation Foundation](M1.md) | In Progress | [Merged offline baseline and optional integration probe](#delivery-evidence) | Resolve the remaining evidence and protected evaluation scope before full M1 acceptance. |
 | [M2 · Read-only Pilot](M2.md) | Planned | Authorized RP evidence, recoverable processing, CI and a rollback drill | Can a bounded model be compared safely? |
 | [M3 · Production Agent](M3.md) | Planned | A measured comparison, an operating decision and a reversible rollout plan | Enable for a defined scope, revise, or keep the workflow |
 | [M4 · Domain Expansion](M4.md) | Planned | Versioned knowledge and isolated project and domain extensions | Which bindings and rules may be reused? |
 | [Research Track](../research/README.md) | Parallel, unscheduled | Independent hypothesis, memory and evolution experiments | Reject, revise or propose a scoped change |
+
+## Delivery evidence
+
+Reconciled against [dev at e74f08c](https://github.com/SeaFoodKiller/RP-Analyzer/commit/e74f08c58247bd4a419b4a53e800756a0cf10d87) on 2026-12-12. Handoffs retain the status observed at delivery.
+
+| Scope | Evidence on this revision | Decision still open |
+| --- | --- | --- |
+| M0 | [Second-line review](M0_REVIEW.md) supported offline development. A deployed BFF can assist navigation and analysis. | No owner acceptance record was located in that review. Verify authorized RP reads and actual child, retry and page coverage before M2. |
+| M1.0–M1.2 and public R1 | [PR #1](https://github.com/SeaFoodKiller/RP-Analyzer/pull/1) includes the [public replay](M1_2_R1_HANDOFF.md) with 52/52 trials across 26 cases. | The [protected v1 result](M1_HANDOFF.md) remains 6/8 with no new R1 protected score. The separate R2 evidence-consistency work is outside this revision. |
+| M1.3 and R1 | [PR #2](https://github.com/SeaFoodKiller/RP-Analyzer/pull/2) preserves the [output-limit failure](M1_3_HANDOFF.md) and [one successful R1 structured response](M1_3_R1_HANDOFF.md). [Independent checks](../evaluation/M1_3_R1_INDEPENDENT.md) include local Phoenix readback. | Semantic benefit, model stability and production integration remain unproven. |
+| M1.4 | [Optional paired comparison](M1.md#optional-development-experiments) scoped for public synthetic logs. | Prepare the offline comparison separately. A live study requires its own frozen plan and authorization. No provider score is recorded here. |
 
 ## Dependencies
 
