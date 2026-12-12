@@ -30,12 +30,12 @@ def read_key(source: Path) -> str:
     return value[2].decode("ascii")
 
 
-def inspect_envelope(response: httpx.Response) -> tuple[httpx.Response, dict]:
+def inspect_envelope(response: httpx.Response, *, model: str = "gemini-3.8-flash") -> tuple[httpx.Response, dict]:
     """Keep the original verdict. Ignore only documented passive metadata on this probe."""
     import base64
     body = json.loads(response.read(), object_pairs_hook=unique_fields)
     require_release(isinstance(body, dict))
-    receipt = {"model": "gemini-3.8-flash"}
+    receipt = {"model": model}
     strict = inspect_reply(response, receipt)
     usage = body.get("usageMetadata")
     counts = {}
@@ -73,7 +73,7 @@ def inspect_envelope(response: httpx.Response) -> tuple[httpx.Response, dict]:
     if not (audit["signature"] or audit["model_status"]):
         return response, audit
     projected = httpx.Response(200, json=body)
-    audit["projected"] = inspect_reply(projected, {"model": "gemini-3.8-flash"})
+    audit["projected"] = inspect_reply(projected, {"model": model})
     if audit["projected"] == "OK":
         audit["applied"] = True
         return projected, audit
