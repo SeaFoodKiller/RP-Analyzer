@@ -3,7 +3,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from hashlib import sha256
-from itertools import batched
 import json
 import os
 from pathlib import Path
@@ -133,18 +132,17 @@ def evaluate(run: str, mode: str) -> Path:
             book = resources.enter_context(closing(Reservations(folder, mode)))
             sender = resources.enter_context(closing(MockSender(python, book)))
         ledger = resources.enter_context((folder / "trials.jsonl").open("x"))
-        workers = resources.enter_context(ThreadPoolExecutor(max_workers=5))
-        # Schedule one block at a time. Consume and dispatch in the frozen rotation,
-        # including time spent waiting for earlier members in each absolute deadline.
-        for block in batched(plan, 5 if mode == "mock" else 4):
-            jobs = [workers.submit(investigate_once, python, rows[key[0]], key) for key in block]
-            for key, job in zip(block, jobs, strict=True):
-                case, rep, arm = key
-                trial = recommend(key, job.result(), sender)
-                trial.update(**identity, case_no=case, rep=rep, arm=arm)
-                ledger.write(json.dumps(trial, sort_keys=True, allow_nan=False) + "\n")
-                ledger.flush()
-                os.fsync(ledger.fileno())
+        # A single execution slot covers the entire investigation through display.
+        # Do not start a clock for the next key while this one awaits a proposal.
+        worker = resources.enter_context(ThreadPoolExecutor(max_workers=1))
+        for key in plan:
+            case, rep, arm = key
+            investigation = worker.submit(investigate_once, python, rows[case], key).result()
+            trial = recommend(key, investigation, sender)
+            trial.update(**identity, case_no=case, rep=rep, arm=arm)
+            ledger.write(json.dumps(trial, sort_keys=True, allow_nan=False) + "\n")
+            ledger.flush()
+            os.fsync(ledger.fileno())
         if candidate_revision() != candidate:
             raise ValueError("candidate changed during run")
     return folder

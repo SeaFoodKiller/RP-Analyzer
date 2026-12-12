@@ -10,7 +10,6 @@ import subprocess
 from threading import Lock
 
 
-BRANCH = "refs/heads/m1/1.4-paired-model-evaluation"
 PROFILES = {
     "B1": ("gemini-3.8-flash", "LOW"),
     "B2": ("gemini-3.8-flash", "MEDIUM"),
@@ -31,13 +30,14 @@ def full_reservation(arm: str) -> int:
 
 
 def study_root() -> Path:
-    """Every linked checkout resolves the same anchor. Never fall back to a new book."""
-    records = subprocess.check_output(["git", "worktree", "list", "--porcelain"], text=True)
-    owners = [block.splitlines()[0].removeprefix("worktree ") for block in records.split("\n\n")
-              if "branch " + BRANCH in block.splitlines()]
-    if len(owners) != 1 or not Path(owners[0]).is_dir():
-        raise ValueError("shared study worktree unavailable")
-    return Path(owners[0]) / "artifacts/m14"
+    """One public study directory across linked checkouts, regardless of HEAD."""
+    common = subprocess.check_output(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], text=True,
+    ).strip()
+    anchor = Path(common).resolve(strict=True)
+    if not (anchor / "objects").is_dir():
+        raise ValueError("shared Git directory unavailable")
+    return anchor / "rp-analyzer" / "m14-public"
 
 
 def run_path(name: str) -> Path:
@@ -70,12 +70,21 @@ class Reservations:
             self.counts = Counter()
             self.held = 0
             self.stopped: set[str] = set()
+            self.pending = folder / "pending-send"
+            self.stops = folder / "stops.jsonl"
             self.file.seek(0)
             for line in self.file:
                 case, rep, arm, cost = json.loads(line)
                 if not line.endswith("\n") or cost != full_reservation(arm):
                     raise ValueError("ambiguous reservation")
                 self._charge(case, rep, arm)
+            if self.stops.exists():
+                for line in self.stops.read_text().splitlines():
+                    if line not in PROFILES:
+                        raise ValueError("invalid stop record")
+                    self.stopped.add(line)
+            if self.pending.exists():
+                self.stopped.update(PROFILES)
         except Exception:
             self.close()
             raise
@@ -105,3 +114,21 @@ class Reservations:
         except OSError:
             self.stopped.update(PROFILES)
             raise
+
+    def dispatching(self) -> None:
+        """A crash before the receipt reaches us leaves a global hold."""
+        with self.pending.open("x") as marker:
+            marker.write("unconfirmed\n")
+            marker.flush()
+            os.fsync(marker.fileno())
+
+    def received(self, stop: tuple[str, ...] = ()) -> None:
+        """Finish a dispatch only after durable stop decisions have been recorded."""
+        if stop:
+            self.stopped.update(stop)
+            with self.stops.open("a") as log:
+                for arm in stop:
+                    log.write(arm + "\n")
+                log.flush()
+                os.fsync(log.fileno())
+        self.pending.unlink()

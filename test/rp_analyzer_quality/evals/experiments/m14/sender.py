@@ -81,18 +81,21 @@ class MockSender:
                 return {"status": "BLOCKED"}
             if not permitted():
                 return {"status": "REVOKED"}
+            self.book.dispatching()
             try:
                 receipt = json.loads(self.exchange([arm, view, deadline], deadline))
             except (OSError, TimeoutError, ValueError):
                 # No replacement sender. Keep uncertain charges and all assigned keys.
                 self.book.stopped.update(PROFILES)
-                return {"status": "DELIVERY_UNKNOWN"}
+                return {"status": "DELIVERY_UNKNOWN", "reserved": True}
             model, level = PROFILES[arm]
             if (receipt.get("model"), receipt.get("level")) != (model, level) or receipt.get("live_sends") != 0:
-                self.book.stopped.update(PROFILES)
-                return {"status": "ATTRIBUTION"}
+                self.book.received(tuple(PROFILES))
+                return {"status": "ATTRIBUTION", "mock_sends": receipt.get("mock_sends", 0),
+                        "live_sends": receipt.get("live_sends", 0)}
             if (receipt["status"] == "IDENTITY" or
                     (receipt["status"] == "OK" and receipt.get("returned_model") != model)):
-                self.book.stopped.add(arm)
+                self.book.received((arm,))
                 return receipt | {"status": "IDENTITY", "log_ref": None}
+            self.book.received()
             return receipt

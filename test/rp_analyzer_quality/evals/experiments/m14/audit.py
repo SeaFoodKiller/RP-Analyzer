@@ -32,11 +32,21 @@ def summary(folder: Path) -> dict:
         and planned == reservations and held <= CEILING
     )
     physical, live, reads = Counter(), 0, 0
+    unknown = fallbacks = displayed = withheld = 0
     blocks = {}
     identities = set()
     for t in trials:
         arm = t["arm"]
         reads += len(t["reads"])
+        # Physical and display events precede eligibility. Revocation cannot undo a send.
+        p = t.get("proposal") or {}
+        origin = t.get("navigation", {}).get("origin")
+        physical[arm] += p.get("mock_sends", 0)
+        live += p.get("live_sends", 0)
+        unknown += p.get("status") == "DELIVERY_UNKNOWN"
+        fallbacks += origin == "fallback"
+        displayed += origin in {"model", "fallback", "A"}
+        withheld += origin == "withheld"
         if t["state"] != "completed":
             continue
         if any(t[k] != manifest[k] for k in ("candidate", "mode", "run", "suite")):
@@ -46,7 +56,6 @@ def summary(folder: Path) -> dict:
         core = tuple(t[k] for k in ("view_sha256", "reads_sha256", "core_sha256", "baseline"))
         if blocks.setdefault(block, core) != core:
             matching = False
-        p = t.get("proposal") or {}
         if arm == "A":
             if t["proposal"] is not None or t["navigation"]["origin"] != "A":
                 matching = False
@@ -54,16 +63,16 @@ def summary(folder: Path) -> dict:
         if arm not in PROFILES:
             matching = False
             continue
-        physical[arm] += p.get("mock_sends", 0)
-        live += p.get("live_sends", 0)
         if ((p.get("model"), p.get("level")) != PROFILES[arm]
                 or p.get("returned_model") != p.get("model") or p.get("status") != "OK"
                 or p.get("mock_sends") != 1 or p.get("live_sends") != 0
                 or t["navigation"]["origin"] != "model"):
             matching = False
-    complete = matching and len(identities) == len(plan)
+    complete = matching and len(identities) == len(plan) and not (unknown or live or physical["A"])
     return dict(status="RECONCILED" if complete else "INCONCLUSIVE", mode=mode,
                 run=folder.name, candidate=manifest["candidate"], allocated=len(plan),
+                started=len(trials), terminal=sum(states.values()), delivery_unknown=unknown,
+                displayed=displayed, fallbacks=fallbacks, withheld=withheld,
                 states=states, missing=len(set(plan) - set(actual)), duplicate=len(actual) - len(set(actual)),
                 identities=len(identities), blocks=len(blocks), reads=reads, mock_sends=physical,
                 live_sends=live, reserved_nano_usd=held, reservations=len(reservations),
