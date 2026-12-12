@@ -1,0 +1,1 @@
+uv-build==0.13.10 --hash=sha256:77803a6d8b018b72fee40637edb12abefbbcd11a3b5906240a1f64a85937d36c
