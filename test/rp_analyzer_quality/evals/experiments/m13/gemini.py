@@ -15,7 +15,9 @@ from google.genai import errors, types
 from .samples import SAMPLE
 
 ENDPOINT = "https://generativelanguage.googleapis.com"
-RESERVATION = Path(__file__).resolve().parents[5] / "artifacts/m13/gemini.attempt"
+R1_MODEL = "gemini-3.8-flash"
+MAX_OUTPUT_TOKENS = 16_384
+RESERVATION = Path(__file__).resolve().parents[5] / "artifacts/m13/gemini-r1.attempt"
 PROMPT_VERSION = "status-v1"
 PROMPT = "Extract the expected and actual states as short strings. Return only JSON.\n" + SAMPLE
 SCHEMA = {
@@ -26,8 +28,12 @@ SCHEMA = {
 }
 
 
-def valid_model(name: str) -> bool:
-    return re.fullmatch(r"gemini-[a-z0-9][a-z0-9.-]{0,79}", name) is not None
+def unique_fields(pairs: list[tuple]) -> dict:
+    """Reject duplicate JSON keys before a later value could hide the first."""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate field")
+    return fields
 
 
 class OneGeneration(httpx.BaseTransport):
@@ -42,20 +48,27 @@ class OneGeneration(httpx.BaseTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         self.entries += 1
         target = f"{ENDPOINT}/v1beta/models/{self.model}:generateContent"
-        if (self.entries != 1 or not valid_model(self.model) or request.method != "POST"
+        historical_mock = self.model == "gemini-2.5-flash" and isinstance(self.wire, httpx.MockTransport)
+        if (self.entries != 1 or (self.model != R1_MODEL and not historical_mock) or request.method != "POST"
                 or str(request.url) != target):
             raise ValueError("Unexpected generation request")
         expected = {
             "contents": [{"parts": [{"text": PROMPT}], "role": "user"}],
             "generationConfig": {
-                "maxOutputTokens": 256, "responseMimeType": "application/json",
+                "maxOutputTokens": MAX_OUTPUT_TOKENS, "responseMimeType": "application/json",
                 "responseJsonSchema": SCHEMA,
             },
         }
-        if json.loads(request.content) != expected:
+        payload = json.loads(request.content, object_pairs_hook=unique_fields)
+        # Compare JSON types too. Python equates false with zero.
+        if json.dumps(payload, sort_keys=True) != json.dumps(expected, sort_keys=True):
             raise ValueError("Unexpected generation payload")
         self.requests += 1
-        return self.wire.handle_request(request)
+        response = self.wire.handle_request(request)
+        if response.is_redirect:
+            response.close()
+            raise ValueError("Redirect refused")
+        return response
 
     def close(self) -> None:
         self.wire.close()
@@ -64,19 +77,19 @@ class OneGeneration(httpx.BaseTransport):
 def valid_status_pair(text: str) -> bool:
     """Reject extra or duplicate keys, blank values, coercion and long strings."""
     try:
-        pairs = json.loads(text, object_pairs_hook=list)
-        return (text.lstrip().startswith("{") and len(pairs) == 2
-                and {name for name, value in pairs} == {"expected", "actual"}
+        pair = json.loads(text, object_pairs_hook=unique_fields)
+        return (isinstance(pair, dict) and set(pair) == {"expected", "actual"}
                 and all(type(value) is str and value.strip() and len(value) <= 64
-                        for name, value in pairs))
-    except (ValueError, TypeError):
+                        for value in pair.values()))
+    except (ValueError, TypeError, RecursionError):
         return False
 
 
 def generate(transport: OneGeneration, key: str) -> dict:
     """Discard content and exceptions. Only return bounded metadata."""
     start = monotonic()
-    receipt = dict(status="FAILED", schema_valid=False, usage=None, provider_id_present=False)
+    receipt = dict(status="FAILED", schema_checked=False, schema_valid=None, finish_reason=None,
+                   usage=None, model_version=None, provider_id_present=False)
     try:
         with httpx.Client(transport=transport, trust_env=False, follow_redirects=False) as http:
             options = types.HttpOptions(
@@ -85,13 +98,13 @@ def generate(transport: OneGeneration, key: str) -> dict:
             )
             config = types.GenerateContentConfig(
                 automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-                automatic_continuation=False, max_output_tokens=256,
+                automatic_continuation=False, max_output_tokens=MAX_OUTPUT_TOKENS,
                 response_mime_type="application/json", response_json_schema=SCHEMA,
             )
             with genai.Client(api_key=key, vertexai=False, http_options=options) as client:
                 result = client.models.generate_content(model=transport.model, contents=PROMPT, config=config)
         receipt["provider_id_present"] = bool(result.response_id)
-        if result.model_version and valid_model(result.model_version):
+        if re.fullmatch(r"gemini-[0-9]{1,2}\.[0-9]{1,2}-flash(?:-[0-9]{3})?", result.model_version or ""):
             receipt["model_version"] = result.model_version
         if usage := result.usage_metadata:
             receipt["usage"] = dict(prompt_tokens=usage.prompt_token_count,
@@ -103,9 +116,9 @@ def generate(transport: OneGeneration, key: str) -> dict:
             code = candidates[0].finish_reason.value
             if code in {"STOP", "MAX_TOKENS", "SAFETY", "RECITATION", "CONTINUATION", "OTHER"}:
                 receipt["finish_reason"] = code
-        if receipt.get("finish_reason") == "STOP":
+        if receipt["finish_reason"] == "STOP":
             valid = valid_status_pair(result.text or "")
-            receipt.update(schema_valid=valid, status="OK" if valid else "INVALID")
+            receipt.update(schema_checked=True, schema_valid=valid, status="OK" if valid else "INVALID")
         else:
             receipt["status"] = "INCOMPLETE"
     except (httpx.TimeoutException, TimeoutError):
@@ -133,9 +146,8 @@ def reserve(path: Path, call_id: str) -> None:
 
 def live_once(model: str, key: str) -> dict:
     """Only called by the designated executor from the clean CLI process."""
-    blocked = dict(status="BLOCKED", requests=0)
-    model = model.removeprefix("models/")
-    if not valid_model(model) or not key.strip() or genai.__version__ != "3.6.1":
+    blocked = dict(status="BLOCKED", requests=0, finish_reason=None, schema_checked=False, schema_valid=None)
+    if model != R1_MODEL or not key.strip() or genai.__version__ != "3.6.1":
         return blocked | dict(reason="configuration")
     call_id = uuid4().hex
     try:
@@ -150,12 +162,14 @@ def live_once(model: str, key: str) -> dict:
         raise TimeoutError
 
     transport = OneGeneration(model, wire)
-    signal.signal(signal.SIGALRM, deadline)
+    previous = signal.signal(signal.SIGALRM, deadline)
     signal.alarm(30)
     try:
         result = generate(transport, key)
     finally:
         signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
     return result | dict(
+        experiment="M1.3-R1", max_output_tokens=MAX_OUTPUT_TOKENS,
         call_id=call_id, attempt=1, model=model, prompt_version=PROMPT_VERSION, sdk=genai.__version__,
     )

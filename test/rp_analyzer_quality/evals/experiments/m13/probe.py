@@ -10,7 +10,7 @@ from rp_analyzer_agent.investigation import investigate
 from ...ledger import semantic_record
 from ...m1 import public_inputs
 from ...source import OfflineSource
-from .observation import Measurement, deliver
+from .observation import Measurement, deliver, validate_projection
 
 
 class MeasuredSource(OfflineSource):
@@ -56,26 +56,37 @@ def run_trial(row: dict, mode: str) -> dict:
     start = time_ns()
     result = investigate(source.request, evidence_source=source, limits=source.limits)
     end = time_ns()
-    events = recorded_events(result)
-    reads = source.reads if isinstance(source, MeasuredSource) else []
-    recording = Measurement("investigate", start, end, dict(investigation_id=investigation_id), reads, events)
-    delivery = deliver(mode, recording)
 
     # Only this evaluator receipt can associate the independent grade with a trial.
     from ...graders.m1 import grade
 
+    # grade returns only fixed first_error codes, booleans and nulls.
     score = grade(row, result)
     expected_calls = [(s["operation"], s["itemId"]) for s in result["steps"] if s["action"] == "run"]
     references = dict(evidence=[e["id"] for e in result["evidence"]],
                       steps=[s["refs"] for s in result["steps"]],
                       checked=[d["checked"] for d in result["decisions"]])
-    return delivery | dict(
-        trial_id=uuid4().hex, investigation_id=investigation_id, score=score,
+    receipt = dict(
+        trial_id=uuid4().hex, score=score,
         semantic_hash=digest(semantic_record(result)), report_hash=digest(result["report"]),
         references_hash=digest(references), physical_hash=digest(source.calls), reads=len(source.calls),
-        reads_match=source.calls == expected_calls, events=events,
-        published=[d["claimId"] for d in result["decisions"] if d["published"]],
+        reads_match=source.calls == expected_calls,
     )
+
+    # Grade the original record even when the observation must be withheld.
+    reads = source.reads if isinstance(source, MeasuredSource) else []
+    recording = Measurement("investigate", start, end, dict(investigation_id=investigation_id), reads)
+    try:
+        recording.events = recorded_events(result)
+        validate_projection(recording)
+        claims = (fields["claim"] for name, fields in recording.events if name == "verify_claims")
+        published = [claim for claim, decision in zip(claims, result["decisions"], strict=True)
+                     if decision["published"] is True]
+    except (KeyError, TypeError, ValueError, IndexError):
+        return receipt | dict(export="failed", error="projection", trace_id=None, spans=0,
+                              lost_spans=0 if mode == "off" else 1 + len(reads))
+    receipt.update(investigation_id=investigation_id, events=recording.events, published=published)
+    return receipt | deliver(mode, recording)
 
 
 def run_pair(mode: str) -> dict:
@@ -84,7 +95,8 @@ def run_pair(mode: str) -> dict:
     expected = {"off": "off", "local": "ok", "failed": "failed"}[mode]
     success = all(
         t["reads_match"] and t["score"]["first_error"] is None and t["export"] == expected
-        and (mode != "failed" or t.get("error") in ("timeout", "refused"))
+        and (mode != "failed" or (t.get("error") in ("timeout", "refused")
+                                  and t["lost_spans"] == t["spans"] == 3 and t["export_ms"] < 2000))
         for t in trials
     )
     return dict(mode=mode, status="OK" if success else "FAILED", trials=trials)

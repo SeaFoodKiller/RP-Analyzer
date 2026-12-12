@@ -1,13 +1,14 @@
 """Manual OpenInference spans, no auto-instrumentation or process-global providers."""
 
-from http.client import HTTPConnection
-import re
+from http.client import HTTPConnection, HTTPResponse
 import socket
 
+from google.protobuf.message import DecodeError
 from openinference.semconv.resource import ResourceAttributes
 from openinference.semconv.trace import SpanAttributes
 from opentelemetry.context import Context
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -15,45 +16,17 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.trace import set_span_in_context
 
-from .observation import Measurement
+from .observation import KINDS, Measurement, validate_projection
 
 PROJECT = "m13-local-403a87e"
 HOST = "127.0.0.1"
 PORT = 16006
-KINDS = {"investigate": "CHAIN", "read": "TOOL", "model_call": "CHAIN", "generate_content": "LLM"}
-EVENTS = {"perform_check", "verify_claims", "publish_report"}
-COUNTS = {"step", "returned", "total", "checked", "attempt", "prompt_tokens", "candidate_tokens",
-          "total_tokens", "thought_tokens"}
-ENUMS = {
-    "origin": {"record"},
-    "operation": {"items", "logs"},
-    "skill": {"bind_failed_attempt", "read_attempt_logs"},
-    "outcome": {"complete", "empty", "denied", "OK", "TIMEOUT", "DENIED", "FAILED", "INCOMPLETE", "INVALID"},
-    "reason": {"obtain_attempt", "obtain_assertion", "bound_attempt", "unique_retry",
-               "complete_empty", "denied", "complete"},
-    "claim": {"attempt_failed", "retry_status", "logs_empty"},
-    "disposition": {"verified", "rejected", "open"},
-    "model": {"gemini-2.5-flash"},
-    "prompt_version": {"status-v1"},
-}
-
-
-def allowed(name: str, value: object) -> bool:
-    if name in {"investigation_id", "call_id"}:
-        return type(value) is str and bool(re.fullmatch("[a-f0-9]{32}", value))
-    if name in COUNTS:
-        return type(value) is int and 0 <= value < 2**31
-    return type(value) is str and value in ENUMS.get(name, ())
+MAX_RESPONSE_BYTES = 64 * 1024
 
 
 def encode(recording: Measurement) -> tuple[tuple[ReadableSpan, ...], bytes]:
     """Validate the entire projection before creating any span. Use a clean root context."""
-    records = [recording, *recording.children]
-    for row in records:
-        if (row.name not in KINDS or any(name not in EVENTS for name, _ in row.events)
-                or any(not allowed(key, value) for fields in [row.fields, *(f for _, f in row.events)]
-                       for key, value in fields.items())):
-            raise ValueError("Unsafe observation")
+    validate_projection(recording)
     resource = Resource({ResourceAttributes.PROJECT_NAME: PROJECT})
     provider = TracerProvider(resource=resource, sampler=ALWAYS_ON, shutdown_on_exit=False)
     memory = InMemorySpanExporter()
@@ -74,14 +47,40 @@ def encode(recording: Measurement) -> tuple[tuple[ReadableSpan, ...], bytes]:
             root.add_event(name, event, timestamp=recording.end_ns)
         root.end(end_time=recording.end_ns)
         spans = memory.get_finished_spans()
-        if len(spans) != len(records):
+        if len(spans) != 1 + len(recording.children):
             raise RuntimeError("Lost spans")
         return spans, encode_spans(spans).SerializeToString()
     finally:
         provider.shutdown()
 
 
-def post_local(payload: bytes, mode: str) -> None:
+def acknowledgement(response: HTTPResponse, sent: int) -> dict:
+    """Report only verified losses. Never repeat the collector's free-form message."""
+    if response.status != 200:
+        return dict(lost_spans=None, error="http")
+    unknown = dict(lost_spans=None, error="response")
+    mime = response.getheader("Content-Type", "").partition(";")[0].strip().lower()
+    if mime != "application/x-protobuf":
+        return unknown
+    body = response.read(MAX_RESPONSE_BYTES + 1)
+    length = response.getheader("Content-Length")
+    if len(body) > MAX_RESPONSE_BYTES or (length is not None and length != str(len(body))):
+        return unknown
+    try:
+        reply = ExportTraceServiceResponse.FromString(body)
+    except DecodeError:
+        return unknown
+    partial = reply.partial_success
+    if not 0 <= partial.rejected_spans <= sent:
+        return unknown
+    if partial.rejected_spans:
+        return dict(lost_spans=partial.rejected_spans, error="rejected")
+    if partial.error_message:
+        return dict(lost_spans=0, warning="collector")
+    return dict(lost_spans=0)
+
+
+def post_local(payload: bytes, mode: str, sent: int) -> dict:
     """Send one OTLP batch directly, with no redirects, environment proxy or retry."""
     with socket.socket() as reserved:
         if mode == "failed":
@@ -94,9 +93,11 @@ def post_local(payload: bytes, mode: str) -> None:
             raise ValueError("Unknown destination")
         connection = HTTPConnection(HOST, port, timeout=0.2 if mode == "failed" else 1)
         try:
-            connection.request("POST", "/v1/traces", payload, {"Content-Type": "application/x-protobuf"})
+            try:
+                connection.request("POST", "/v1/traces", payload, {"Content-Type": "application/x-protobuf"})
+            except ConnectionRefusedError:
+                return dict(lost_spans=sent, error="refused")
             with connection.getresponse() as response:
-                if response.status != 200:
-                    raise OSError("Collector declined export")
+                return acknowledgement(response, sent)
         finally:
             connection.close()
