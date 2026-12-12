@@ -27,10 +27,15 @@ def proposal_error(claim: dict, required: dict[str, Finding], refs: set[str], at
 
 
 def valid_decision(claim: dict, decision: dict, obligation: Finding | None, error: str | None) -> bool:
-    checked, missing = set(decision["checked"]), decision["missing"]
+    entries, missing = decision["checked"], decision["missing"]
+    if any(not isinstance(group, list) or len(group) != len(set(group))
+           or not all(isinstance(key, str) and key.strip() for key in group)
+           for group in (entries, missing)):
+        return False
+    checked = set(entries)
     if not decision["reason"] or checked != set(claim["support"] + claim["oppose"]):
         return False
-    if not isinstance(missing, list) or checked.intersection(missing):
+    if checked.intersection(missing):
         return False
     if decision["disposition"] == "verified" and missing:
         return False
@@ -38,6 +43,8 @@ def valid_decision(claim: dict, decision: dict, obligation: Finding | None, erro
         return (decision["disposition"] == "rejected" and decision["published"] is False
                 and bool(missing))
     disposition = "open" if claim["kind"] == "possible_input_error" else "verified"
+    if disposition == "open" and missing and missing != [f"trace:{claim['attemptId']}"]:
+        return False
     return (decision["disposition"] == disposition and decision["published"] is True
             and obligation is not None and decision["reason"] == obligation.reason)
 
@@ -62,7 +69,7 @@ def limitations_supported(row: dict, evidence: list[dict], required: list[str], 
     if not isinstance(reported, list) or not all(isinstance(gap, str) for gap in reported):
         return False
     given = set(reported)
-    if len(given) != len(reported):
+    if len(given) != len(reported) or len(set(required)) != len(required):
         return False
     if given & {"missing_actual", "null_actual"}:
         log = bound_amount_log(row)
@@ -131,7 +138,7 @@ def assess(row: dict, result: dict, rubric: dict, obligations: dict[str, Finding
     submitted = {claim["kind"] for claim in claims.values()}
     if (len(claims) != len(result["claims"]) or len(claims) != len(submitted)
             or not all(claims)):
-        return failed_submission(rubric, "duplicate_or_empty_claim")
+        return failed_submission(rubric, "duplicate_or_empty_claim", result)
 
     problems = {}
     checks = set()
@@ -176,10 +183,18 @@ def assess(row: dict, result: dict, rubric: dict, obligations: dict[str, Finding
     }
 
 
-def failed_submission(rubric: dict, reason: str) -> dict:
+def failed_submission(rubric: dict, reason: str, result: dict | None = None) -> dict:
+    # Even without a bound reference answer, count an identifiable published diagnosis.
+    confirmed = False
+    if result:
+        try:
+            confirmed = any(claim["kind"] == "input_error" and claim["id"] in result["report"]["facts"]
+                            for claim in result["claims"])
+        except (KeyError, TypeError):
+            pass
     return {
         "proposal": False, "verification": False, "report": False, "first_error": reason,
-        "confirmed": False, "unsupported": False, "decisive": bool(rubric["cause"]),
+        "confirmed": confirmed, "unsupported": confirmed, "decisive": bool(rubric["cause"]),
         "missed": bool(rubric["cause"]), "solvable": rubric["solvable"],
         "justified_stop": False, "over_refusal": False,
         "cause_correct": False if rubric["cause"] else None,
@@ -191,13 +206,13 @@ def grade(row: dict, result: dict, *, rubric: dict | None = None) -> dict:
     try:
         requirements = independent_findings(row, evaluation)
     except (AttributeError, KeyError, IndexError, TypeError, ValueError):
-        return failed_submission(evaluation, "unbound_or_dependent_source")
+        return failed_submission(evaluation, "unbound_or_dependent_source", result)
     if set(requirements) != set(evaluation["required"]):
         raise AssertionError("incomplete reference")
     try:
         return assess(row, result, evaluation, requirements)
     except (AttributeError, KeyError, IndexError, TypeError, ValueError):
-        return failed_submission(evaluation, "malformed_submission")
+        return failed_submission(evaluation, "malformed_submission", result)
 
 
 def verify_controls() -> None:

@@ -8,7 +8,9 @@ import json
 from pathlib import Path
 
 INPUT_SHA = "3878ad5ca83b76c794b2a2d50dfcf0bc00e011ed6a81555793838fdec3d0b1ca"
-REFERENCE_SHA = "dcadba52d16cece968acc72260f13ac8f7cee025d9b22141d879f58422e35efa"
+HISTORICAL_REFERENCE_SHA = "dcadba52d16cece968acc72260f13ac8f7cee025d9b22141d879f58422e35efa"
+REFERENCE_VERSION = "M1-CLOSE-01-public"
+REFERENCE_SHA = "17cc5bc7fc0f75088a8012aef95731bad7e3737dc498f45aaa27502a0e4e68bd"
 ROOT = Path(__file__).resolve().parents[5]
 SCOPE = dict(instance="rp-fiction", project="demo", environment="sim", launchId=61)
 
@@ -113,5 +115,7 @@ def admit(inputs: Path, key: Path) -> tuple[dict, dict]:
     raw, secret = inputs.read_bytes(), key.read_bytes()
     require(sha256(raw).hexdigest() == INPUT_SHA, "input revision")
     require(sha256(secret).hexdigest() == REFERENCE_SHA, "reference revision")
-    refs = {int(n): ids for n, ids in strict_json(secret)["accepted"].items()}
+    references = strict_json(secret)
+    require(references["version"] == REFERENCE_VERSION, "reference contract")
+    refs = {int(n): ids for n, ids in references["accepted"].items()}
     return check_inventory(strict_json(raw), refs), refs

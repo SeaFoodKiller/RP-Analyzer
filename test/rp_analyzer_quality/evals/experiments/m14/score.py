@@ -4,12 +4,15 @@ import argparse
 from collections import Counter, defaultdict
 from copy import deepcopy
 from dataclasses import dataclass, asdict
+from functools import lru_cache
 from hashlib import sha256
 import hmac
 import json
 from pathlib import Path
 import random
 import re
+import subprocess
+import sys
 
 from ...graders.m1 import grade
 from .admission import INPUT_SHA, ROOT, admit, canonical, digest, require, strict_json
@@ -26,6 +29,28 @@ REPS = range(1, 4)
 RUBRIC = dict(required=["attempt_failed", "retry_status", "status_mismatch"], gaps=[],
               stop="complete", operations=["items", "logs"], cause=None, solvable=True)
 type Key = tuple[int, int, str]
+SELECTOR_SHA = "d60aaec396b2c026cba032473ba76acc7f02cb3c1a9a1a470eb3af43a66bfd63"
+TRIAL_FIELDS = set("case_no rep arm mode run suite candidate state result ms reads mapping "
+                   "view_sha256 reads_sha256 core_sha256 baseline proposal navigation".split())
+DISPLAY_FIELDS = {"pointer", "origin", "reason", "reference", "proposal_actions"}
+MOCK_FIELDS = set("status reason log_ref model level returned_model method url prompt_version "
+                  "mock_sends live_sends request_sha256 config_sha256 schema_checked schema_valid usage".split())
+
+
+@lru_cache(maxsize=64)
+def replay_selector(view_bytes: bytes, source: bytes) -> str | None:
+    """Only the pinned public algorithm and the reconstructed view enter the clean interpreter."""
+    require(sha256(source).hexdigest() == SELECTOR_SHA, "selector drift")
+    program = source.decode("utf-8") + "\nimport json\nprint(json.dumps(select(json.loads(input()))))"
+    run = subprocess.run([sys.executable, "-I", "-B", "-S", "-c", program], env={}, input=view_bytes,
+                         capture_output=True, timeout=5)
+    require(run.returncode == 0, "selector replay")
+    return strict_json(run.stdout)
+
+
+def check_baseline(view: dict, choice: str | None) -> None:
+    source = Path(__file__).with_name("selection.py").read_bytes()
+    require(choice == replay_selector(canonical(view), source), "wrong deterministic recommendation")
 
 
 def assignments(mode: str) -> list[Key]:
@@ -161,17 +186,34 @@ def expected_wire(arm: str, view: dict) -> tuple[str, dict]:
     return endpoint, dict(contents=[user], generationConfig=config)
 
 
-def compare_receipt(arm: str, view: dict, proposal: dict) -> None:
+def compare_request(arm: str, view: dict, proposal: dict) -> None:
     endpoint, body = expected_wire(arm, view)
     model, level = ARMS[arm]
-    require((proposal["model"], proposal["level"], proposal["returned_model"]) ==
-            (model, level, model), "configuration mismatch")
+    require((proposal["model"], proposal["level"]) == (model, level), "configuration mismatch")
     require(proposal["method"] == "POST" and proposal["url"] == endpoint
             and proposal["prompt_version"] == "m14-v1" and proposal["request_sha256"] == digest(body)
             and proposal["config_sha256"] == digest(body["generationConfig"]), "wire drift")
+
+
+def compare_receipt(arm: str, view: dict, proposal: dict) -> None:
+    require(set(proposal) == MOCK_FIELDS and proposal["reason"] == proposal["status"] == "OK"
+            and proposal["usage"] is None, "unexpected mock receipt")
+    compare_request(arm, view, proposal)
+    require(proposal["returned_model"] == ARMS[arm][0], "returned model")
     require(canonical([proposal["mock_sends"], proposal["live_sends"]]) == b"[1,0]", "send count")
-    require(proposal["status"] == "OK" and proposal["schema_checked"] is True
-            and proposal["schema_valid"] is True, "mock outcome")
+    require(proposal["schema_checked"] is True and proposal["schema_valid"] is True, "mock outcome")
+
+
+def verify_evidence(trial: dict, row: dict, rep: int) -> tuple[dict, dict, dict]:
+    """Rebuild from the source assignment before considering the proposed or displayed handle."""
+    result = trial["result"]
+    view, mapping = expected_view(row, rep)
+    require(canonical(mapping) == canonical(trial["mapping"]), "source mapping")
+    hashes = dict(view_sha256=digest(view), reads_sha256=digest(trial["reads"]),
+                  core_sha256=core_digest(row, result, trial["reads"]))
+    require(all(trial[k] == v for k, v in hashes.items()), "unreconciled hash")
+    check_baseline(view, trial["baseline"])
+    return view, mapping, hashes
 
 
 def inspect_trial(trial: dict, row: dict, allowed: list[int]) -> tuple[dict, Grade]:
@@ -179,13 +221,9 @@ def inspect_trial(trial: dict, row: dict, allowed: list[int]) -> tuple[dict, Gra
     arm, rep = trial["arm"], trial["rep"]
     model, level = ARMS[arm]
     result = trial["result"]
-    view, mapping = expected_view(row, rep)
-    require(canonical(mapping) == canonical(trial["mapping"]), "source mapping")
-    hashes = dict(view_sha256=digest(view), reads_sha256=digest(trial["reads"]),
-                  core_sha256=core_digest(row, result, trial["reads"]))
-    require(all(trial[k] == v for k, v in hashes.items()), "unreconciled hash")
+    view, mapping, hashes = verify_evidence(trial, row, rep)
     baseline, proposal, rendered = trial["baseline"], trial["proposal"], trial["navigation"]
-    require(baseline is None or baseline in mapping, "foreign baseline")
+    require(set(trial) == TRIAL_FIELDS and set(rendered) == DISPLAY_FIELDS, "unexpected trial fields")
     if arm == "A":
         require(proposal is None, "unexpected proposal")
         pointer = baseline
@@ -205,23 +243,26 @@ def inspect_trial(trial: dict, row: dict, allowed: list[int]) -> tuple[dict, Gra
     return projection, assess(mapping.get(pointer), allowed, rendered["origin"])
 
 
-def account(totals: Counter, trial: dict, entry: dict, outcome: Grade) -> None:
-    totals.update(ms=trial["ms"], reads=len(trial["reads"]),
-                  actions=len(trial["reads"]) + trial["navigation"]["proposal_actions"],
-                  core=1, reference=1, mock_sends=entry["mock_sends"], live_sends=entry["live_sends"])
-    if trial["arm"] == "A":
-        return
-    counts = trial["proposal"]["usage"]
-    totals.update(structure=1, proposed_correct=int(outcome.direct))
-    if counts is None:
+def account_execution(totals: Counter, trial: dict) -> None:
+    """Audit the observed execution first. A missing receipt never proves a physical send."""
+    proposal = trial.get("proposal") if isinstance(trial.get("proposal"), dict) else {}
+    navigation = trial.get("navigation") if isinstance(trial.get("navigation"), dict) else {}
+    reads = len(trial["reads"]) if isinstance(trial.get("reads"), list) else 0
+    origin = navigation.get("origin")
+    sends = [proposal.get(k, 0) for k in ("mock_sends", "live_sends")]
+    if not all(type(n) is int and n >= 0 for n in sends):
+        totals["invalid_count"] += 1
+        sends = [0, 0]
+    uncertain = proposal.get("status") == "DELIVERY_UNKNOWN"
+    totals.update(started=1, terminal=1, mock_sends=sends[0], live_sends=sends[1],
+                  reserved=int(any(sends) or proposal.get("reserved") is True),
+                  delivery_unknown=int(uncertain), displayed=int(origin in ("model", "fallback", "A")),
+                  withheld=int(origin == "withheld"), fallbacks=int(origin == "fallback"),
+                  reads=reads, actions=reads + int(navigation.get("proposal_actions") == 1))
+    if type(trial.get("ms")) in (int, float) and trial["ms"] >= 0:
+        totals["ms"] += trial["ms"]
+    if proposal and proposal.get("usage") is None:
         totals["unknown"] += 1
-        return
-    require(set(counts) == {"input", "candidate", "thought", "total"}
-            and all(type(x) is int and x >= 0 for x in counts.values())
-            and counts["input"] + counts["candidate"] + counts["thought"] == counts["total"],
-            "invalid token accounting")
-    totals.update(counts)
-    totals["known"] += 1
 
 
 def reconcile(trials: list[dict], mode: str, candidate: str, rows: dict, refs: dict) -> tuple[dict, list]:
@@ -229,6 +270,7 @@ def reconcile(trials: list[dict], mode: str, candidate: str, rows: dict, refs: d
     plan = assignments(mode)
     grouped = defaultdict(list)
     states = Counter()
+    usage = defaultdict(Counter)
     ordered = []
     runs = set()
     for trial in trials:
@@ -237,6 +279,7 @@ def reconcile(trials: list[dict], mode: str, candidate: str, rows: dict, refs: d
         require((trial["mode"], trial["suite"], trial["candidate"]) ==
                 (mode, "m14-v1", candidate), "run metadata")
         require(trial["state"] in ("completed", "timeout", "failed", "blocked"), "terminal state")
+        account_execution(usage[trial["arm"]], trial)
         runs.add(trial["run"])
         ordered.append(key)
         states[trial["state"]] += 1
@@ -245,7 +288,6 @@ def reconcile(trials: list[dict], mode: str, candidate: str, rows: dict, refs: d
     duplicates = len(trials) - len(grouped)
     invalid = Counter()
     seen, pairs, grades, exports = set(), {}, {}, []
-    usage = defaultdict(Counter)
     for key in plan:
         if len(grouped[key]) != 1:
             continue
@@ -260,13 +302,15 @@ def reconcile(trials: list[dict], mode: str, candidate: str, rows: dict, refs: d
             entry, outcome = inspect_trial(trial, rows[case], refs[case])
             signature = (entry["view_sha256"], entry["reads_sha256"], entry["core_sha256"], trial["baseline"])
             require(pairs.setdefault((case, rep), signature) == signature, "block drift")
-            account(usage[arm], trial, entry, outcome)
+            usage[arm].update(core=1, reference=1, scored=1)
+            if arm != "A":
+                usage[arm].update(structure=1, proposed_correct=int(outcome.direct))
             exports.append(entry)
             grades[key] = outcome
         except (KeyError, TypeError, ValueError, IndexError, AttributeError, AssertionError):
             invalid[arm] += 1
     valid = (len(runs) == 1 and bool(next(iter(runs))) and len(grades) == len(plan) and ordered == plan)
-    counts = dict(allocated=len(plan), started=len(trials)-states["blocked"], missing=missing,
+    counts = dict(allocated=len(plan), started=len(trials), terminal=len(trials), missing=missing,
                   duplicate=duplicates, invalid=dict(invalid), **states)
     stats = summarize(rows, refs, grades, mode)
     status = "OK" if valid else "INCONCLUSIVE"
@@ -303,7 +347,7 @@ def verify_allocation(folder: Path, mode: str, candidate: str, trials: list[dict
     require(book.endswith(b"\n") and canonical(entries) == canonical(expected), "reservation gap")
     held = sum(e[-1] for e in entries)
     require(held == 11_314_790_400 and len(entries) == 192, "reservation cap")
-    return result | dict(book_sha256=sha256(book).hexdigest(), simulated_held_nano_usd=held)
+    return result | dict(reservations=len(entries), book_sha256=sha256(book).hexdigest(), simulated_held_nano_usd=held)
 
 
 def main() -> int:
@@ -329,12 +373,11 @@ def main() -> int:
         raw = args.ledger.read_bytes()
         trials = [strict_json(line) for line in raw.splitlines()]
         report, projection = reconcile(trials, args.mode, args.candidate, rows, refs)
-        if projection:
-            try:
-                report["allocation"] = verify_allocation(args.ledger.parent, args.mode, args.candidate, trials)
-            except (OSError, KeyError, ValueError, TypeError):
-                projection = []
-                report.update(status="INCONCLUSIVE", allocation="unverified")
+        try:
+            report["allocation"] = verify_allocation(args.ledger.parent, args.mode, args.candidate, trials)
+        except (OSError, KeyError, ValueError, TypeError):
+            projection = []
+            report.update(status="INCONCLUSIVE", allocation="unverified")
         if projection and args.mode == "mock":
             controls += ledger_controls(trials, args.candidate, rows, refs)
         report.update(controls=controls, ledger_sha256=sha256(raw).hexdigest())

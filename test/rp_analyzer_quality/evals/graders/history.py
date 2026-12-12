@@ -3,7 +3,9 @@
 import json
 
 from ..admission import RULE, STALE_MARKER, utc
-from .support import calculation_owner_matches, checked_evidence, coverage_matches, log_outcome
+from .support import (
+    calculation_owner_matches, checked_evidence, coverage_matches, log_outcome, log_owner_matches,
+)
 
 # The evaluator checks the selected route against the assigned operation.
 ROUTES = {
@@ -34,7 +36,7 @@ def bound_amount_log(row: dict) -> dict | None:
     latest = min(utc(request["cutoff"]), utc(source["capturedAt"]))
     events = [
         log for query in source["reads"] if query["outcome"] == "ok" and query["itemId"] in owners
-        for log in query["logs"] if log["itemId"] == query["itemId"]
+        for log in query["logs"] if log_owner_matches(log, query["itemId"], request)
         and log.get("assertion", {}).get("id") == identity
         and log.get("time") and utc(log["time"]) <= latest
     ]
@@ -72,8 +74,12 @@ def submitted_operation(step: dict, row: dict, rubric: dict) -> bool:
             return False
         query, = [entry for entry in evidence["reads"] if entry["itemId"] == item]
         status = log_outcome(query)
-        if status in ("complete", "empty", "partial") and not coverage_matches(step["coverage"], query):
-            return False
+        if status in ("complete", "empty", "partial"):
+            if not coverage_matches(step["coverage"], query):
+                return False
+            if any(not log_owner_matches(log, item, request) for log in query["logs"] if "assertion" in log):
+                return (step["outcome"] == "invalid" and not step["refs"]
+                        and "invalid_scope" in rubric["gaps"])
     else:
         if request.get("rule") != RULE:
             return False
@@ -86,6 +92,10 @@ def submitted_operation(step: dict, row: dict, rubric: dict) -> bool:
             if not all(calculation_owner_matches(record, request) for record in rows):
                 return (step["outcome"] == "invalid" and not step["refs"]
                         and f"invalid_{operation}" in rubric["gaps"])
+            latest = min(utc(request["cutoff"]), utc(evidence["capturedAt"]))
+            if any(utc(record["time"]) > latest for record in rows):
+                return (step["outcome"] == "invalid" and not step["refs"]
+                        and "after_cutoff" in rubric["gaps"])
         elif status not in ("denied", "timeout", "unavailable", "invalid", "partial") or step["refs"]:
             return False
     if status in ("invalid", "denied", "timeout", "unavailable"):
