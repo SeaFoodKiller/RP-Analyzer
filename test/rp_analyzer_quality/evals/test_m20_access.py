@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from .datasets.dev.m20.inputs import log_sequences
 from .datasets.dev.make_m1 import build
 from .experiments.m13 import probe
-from .m20_postgres import verify_target
+from .m20_postgres import initialize_store, verify_target
 from .m20_rp import LogCoverage, inspect_pair, read_logs
 
 
@@ -28,6 +28,13 @@ def retry_pair() -> tuple[dict, list]:
     overlay = dict(content=[deepcopy(final | dict(retries=[original]))],
                    page=dict(number=1, size=30, totalElements=1, totalPages=1))
     return scope, [viewer, launch, overlay, suite, original, final]
+
+
+APPROVED = dict(db="rp_analyzer_probe", role="analyzer_probe", login="analyzer_probe",
+                configured="analyzer", path=["analyzer"], resolved=["pg_catalog", "analyzer"],
+                writable=["analyzer"], elevated=False)
+RELATIONS = [dict(schemaname="analyzer", tablename=name, tableowner="analyzer_probe", ordinary=True)
+             for name in ("checkpoint_blobs", "checkpoint_migrations", "checkpoint_writes", "checkpoints")]
 
 
 class AccessTests(unittest.TestCase):
@@ -99,16 +106,46 @@ class AccessTests(unittest.TestCase):
 
     def test_wrong_database_role_or_schema_cannot_enter_setup(self):
         connection = Mock()
-        approved = dict(db="rp_analyzer_probe", role="analyzer_probe", login="analyzer_probe",
-                        path=["analyzer"], writable=["analyzer"], elevated=False)
         row = connection.execute.return_value.fetchone
-        row.return_value = approved
+        row.return_value = APPROVED
         verify_target(connection)
         for change in (dict(db="other"), dict(role="other"), dict(login="other"), dict(path=["public"]),
-                       dict(writable=["analyzer", "public"]), dict(elevated=True)):
-            row.return_value = approved | change
-            with self.assertRaises(ValueError):
-                verify_target(connection)
+                       dict(writable=["analyzer", "public"]), dict(elevated=True),
+                       dict(configured="analyzer,public"), dict(configured="missing,analyzer"),
+                       dict(resolved=["pg_temp_2", "pg_catalog", "analyzer"])):
+            row.return_value = APPROVED | change
+            saver = Mock()
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                initialize_store(connection, saver)
+            saver.setup.assert_not_called()
+        connection.execute.return_value.fetchall.assert_not_called()
+
+    def test_fresh_or_fully_initialized_probe_accepts_setup(self):
+        versions = [{"v": 0}, {"v": 1}]
+        for before in ([[]], [RELATIONS, versions]):
+            connection = Mock()
+            connection.execute.return_value.fetchone.return_value = APPROVED
+            connection.execute.return_value.fetchall.side_effect = before + [RELATIONS, versions]
+            saver = Mock(MIGRATIONS=["initial", "second"])
+            fresh, tables = initialize_store(connection, saver)
+            saver.setup.assert_called_once_with()
+            self.assertEqual(fresh, before == [[]])
+            self.assertEqual(tables, ["analyzer." + row["tablename"] for row in RELATIONS])
+
+    def test_contradictory_catalog_or_migration_history_stops_before_setup(self):
+        cases = [[RELATIONS[:-1]], [RELATIONS + RELATIONS[:1]]]
+        for change in (dict(schemaname="public"), dict(tableowner="operator"), dict(ordinary=False)):
+            cases.append([[RELATIONS[0] | change, *RELATIONS[1:]]])
+        for versions in ([], [1], [0, 1, 2]):
+            cases.append([RELATIONS, [{"v": v} for v in versions]])
+        for responses in cases:
+            connection = Mock()
+            connection.execute.return_value.fetchone.return_value = APPROVED
+            connection.execute.return_value.fetchall.side_effect = responses
+            saver = Mock(MIGRATIONS=["initial", "second"])
+            with self.subTest(responses=responses), self.assertRaises(ValueError):
+                initialize_store(connection, saver)
+            saver.setup.assert_not_called()
 
     def test_contradictory_log_coverage_withholds_trace_without_repairing_grade(self):
         rows = {row["case_id"]: row for row in build()}
