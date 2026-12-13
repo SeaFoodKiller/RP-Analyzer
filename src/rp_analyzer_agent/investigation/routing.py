@@ -52,7 +52,7 @@ def applicable_checks(state: Investigation) -> list[Skill]:
 
 
 def resolve_checks(state: Investigation, source: EvidenceSource) -> tuple[list[Skill], list[str]]:
-    if not valid_request(state["request"]):
+    if not valid_request(state["request"], source):
         return [], ["invalid_scope"]
     checks = applicable_checks(state)
     permitted = [check for check in checks if source.permitted(check.operation) is True]

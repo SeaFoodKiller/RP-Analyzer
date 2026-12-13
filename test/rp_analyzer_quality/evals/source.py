@@ -92,11 +92,12 @@ class OfflineSource:
             matches = [r for r in self.snapshot["reads"] if type(r["itemId"]) is int and r["itemId"] == item_id]
             payload = matches[0] if len(matches) == 1 else {"outcome": "unavailable"}
             self.search_complete &= complete_page_set(payload)
-            if self.permitted("reference"):
-                if self.pending_logs:
-                    self.next_operation = "logs"
-                elif self.search_complete:
-                    self.next_operation = "reference"
+            # An authorized sibling is an ordinary log read. Only a complete
+            # amount search can unlock the separate calculation reference.
+            if self.pending_logs:
+                self.next_operation = "logs"
+            elif self.search_complete and self.permitted("reference"):
+                self.next_operation = "reference"
         elif operation == "reference":
             payload = self.snapshot["reference"]
             if payload["outcome"] == "ok" and payload["rows"]:

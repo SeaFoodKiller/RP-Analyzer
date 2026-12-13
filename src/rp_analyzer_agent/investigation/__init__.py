@@ -1,4 +1,4 @@
-"""Run one offline investigation against one authorized evidence source."""
+"""Run one deterministic investigation against one authorized evidence source."""
 
 from collections.abc import Callable
 from time import monotonic
@@ -8,6 +8,8 @@ from langgraph.graph import END, START, StateGraph
 from rp_analyzer_agent.contracts import (
     AMOUNT_RULE, VERSION, Budget, EvidenceSource, Investigation, Limits, Request, Route, Step,
 )
+
+from rp_analyzer_agent.observation import record_decision, span
 
 from .execution import execute_read, unknown_coverage
 from .routing import resolve_checks, select_next_check
@@ -20,10 +22,17 @@ class State(Investigation):
     repeat: bool
 
 
-def current_access(state: State, source: EvidenceSource) -> dict:
+def current_access(state: State, source: EvidenceSource, *, withdrawn: bool = False) -> dict:
     """On revocation withdraw the affected evidence before any further review."""
     used = {row["source"] for row in state["evidence"]}
     revoked = {op for op in sorted(used) if source.permitted(op) is not True}
+    if withdrawn:
+        revoked.add("items")
+    conflict = (state["request"].get("authority") == "rp-reader"
+                and getattr(source, "log_conflict", False) is True and "items" not in revoked)
+    if conflict:
+        # A repeated ID with two owners invalidates both log queries, even a prior assertion.
+        revoked.add("logs")
     if not revoked:
         return {}
     if "items" in revoked:
@@ -32,11 +41,14 @@ def current_access(state: State, source: EvidenceSource) -> dict:
         revoked.update(("reference", "trace"))
     if "reference" in revoked:
         revoked.add("trace")
+    hidden = {"refs": [], "coverage": unknown_coverage()}
+    if state["request"].get("authority") == "rp-reader":
+        hidden["outcome"] = "invalid" if conflict else "denied"
     return {
-        "gaps": [*state["gaps"], "denied"],
+        "gaps": [*state["gaps"], "conflict" if conflict else "denied"],
         "evidence": [row for row in state["evidence"] if row["source"] not in revoked],
         "steps": [
-            step | {"refs": [], "coverage": unknown_coverage()} if step.get("operation") in revoked else step
+            step | hidden if step.get("operation") in revoked else step
             for step in state["steps"]
         ],
     }
@@ -53,19 +65,28 @@ def investigate(
     ):
         raise ValueError("Invalid investigation limits")
     deadline = clock() + limits["seconds"]
+    # Keep the offline verification boundary independent of connected adapters.
+    authority = {"source": evidence_source} if request.get("authority") == "rp-reader" else {}
 
     def choose_check(state: State) -> dict:
-        checks, gaps = resolve_checks(state, evidence_source)
-        gaps = list(dict.fromkeys(state["gaps"] + gaps))
-        if checks and clock() >= deadline:
-            gaps.append("budget_exhausted")
-        route = select_next_check(checks, gaps, state["remaining"], tried=state["steps"])
+        with span("choose_check", **state["remaining"]) as detail:
+            checks, gaps = resolve_checks(state, evidence_source)
+            gaps = list(dict.fromkeys(state["gaps"] + gaps))
+            if checks and clock() >= deadline:
+                gaps.append("budget_exhausted")
+            route = select_next_check(checks, gaps, state["remaining"], tried=state["steps"])
+            detail.update(reason=route["reason"], action=route["action"], target=route.get("itemId"))
         return {"route": route, "gaps": gaps}
 
     def perform_check(state: State) -> dict:
         route = state["route"]
         remaining = Budget(actions=state["remaining"]["actions"] - 1, reads=state["remaining"]["reads"] - 1)
-        read = execute_read(state, route, evidence_source, clock, deadline)
+        with span(route["skill"], target=route["itemId"], **remaining) as detail:
+            read = execute_read(state, route, evidence_source, clock, deadline)
+            detail.update(outcome=read.outcome, refs=[row["id"] for row in read.evidence])
+            if read.coverage["total"] is not None:
+                detail.update(total=read.coverage["total"], returned=read.coverage["returned"],
+                              pages=len(read.coverage["pages"]))
         number = len(state["steps"]) + 1
         step = Step(
             **route, step=number, requestId=f"{request['investigationId']}-{number}",
@@ -81,18 +102,31 @@ def investigate(
         return {"evidence": state["evidence"] + read.evidence, "remaining": remaining,
                 "steps": state["steps"] + [step], "gaps": state["gaps"] + gaps, "repeat": read.retry}
 
-    def review_findings(state: State) -> dict:
-        access = current_access(state, evidence_source)
-        visible = state | access
-        review = propose_findings(visible)
-        return access | {
-            "claims": review.claims, "decisions": verify_claims(visible | {"claims": review.claims}),
-            "gaps": visible["gaps"] + review.gaps,
-        }
+    def review_findings(state: State, *, final: bool = False, withdrawn: bool = False) -> dict:
+        with span("review_before_report" if final else "verify_claims") as detail:
+            access = current_access(state, evidence_source, withdrawn=withdrawn)
+            visible = state | access
+            review = propose_findings(visible)
+            decisions = verify_claims(visible | {"claims": review.claims}, **authority)
+            for decision in decisions:
+                record_decision(decision)
+            detail["claims"] = len(decisions)
+            return access | {
+                "claims": review.claims, "decisions": decisions,
+                "gaps": visible["gaps"] + review.gaps,
+            }
 
     def report(state: State) -> dict:
         # Permissions may have changed after the last verification.
-        updates = review_findings(state)
+        withdrawn = False
+        if request.get("authority") == "rp-reader":
+            from rp_analyzer_agent.adapters.reportportal import RPSource
+
+            if isinstance(evidence_source, RPSource) and state["steps"]:
+                with span("recheck_access") as detail:
+                    withdrawn = not evidence_source.authorize_publication()
+                    detail["outcome"] = "denied" if withdrawn else "ok"
+        updates = review_findings(state, final=True, withdrawn=withdrawn)
         state = state | updates
         route = state["route"]
         if "denied" in state["gaps"]:
@@ -105,7 +139,10 @@ def investigate(
             **route, step=len(state["steps"]) + 1, refs=[],
             charged=Budget(actions=0, reads=0), remaining=state["remaining"],
         )
-        return updates | {"steps": state["steps"] + [step], "report": publish_report(state, gaps, stop)}
+        with span("publish_report", **state["remaining"]) as detail:
+            published = publish_report(state, gaps, stop, **authority)
+            detail.update(reason=published["stopReason"], facts=published["facts"])
+        return updates | {"steps": state["steps"] + [step], "report": published}
 
     graph = StateGraph(State, output_schema=Investigation)
     graph.add_node("choose_check", choose_check)
