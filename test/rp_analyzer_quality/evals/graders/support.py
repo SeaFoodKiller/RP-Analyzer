@@ -260,7 +260,9 @@ def checked_evidence(row: dict, evidence: dict) -> bool:
     if family == "item":
         item, = [entry for entry in source["items"] if entry["id"] == item_id]
         fields = {"uuid", "type", "testCaseId", "launchId", "status", "parent"}
+        # The raw items response is a full snapshot. The history audit checks its count.
         return (key == f"item:{item_id}" and evidence["source"] == "items"
+                and evidence.get("complete") is True
                 and all(evidence.get(k) == item.get(k) for k in fields)
                 and evidence.get("retries", []) == item.get("retries", [])
                 and item.get("launchId", request["launchId"]) == request["launchId"])

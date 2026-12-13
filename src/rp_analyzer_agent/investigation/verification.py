@@ -6,7 +6,7 @@ from typing import Literal
 
 from rp_analyzer_agent.contracts import (
     AMOUNT_RULE, CALCULATION_BATCH_FIELDS, CALCULATION_ROW_FIELDS, VERSION, Claim, Decision,
-    Evidence, Investigation, Report, Request, Step,
+    Coverage, Evidence, Investigation, Report, Request, Step,
 )
 from rp_analyzer_agent.domains.clearing.synthetic import AmountReview, review_amount
 from rp_analyzer_agent.shared.skills.attempts import (
@@ -66,10 +66,10 @@ def searched_all_targets(state: Investigation, binding: Binding) -> bool:
     )
 
 
-def belongs_to_target(row: Evidence, request: Request, owner: int) -> bool:
+def belongs_to_target(row: Evidence, request: Request, owner: int, *, complete: bool = True) -> bool:
     """Even a complete empty query must belong to the same attempt and child."""
     return (
-        row.get("complete") is True and row.get("redacted") is True and row.get("version") == VERSION
+        row.get("complete") is complete and row.get("redacted") is True and row.get("version") == VERSION
         and row.get("itemId") == owner and row.get("attemptId") == request["attemptId"]
         and "scope" in row and consistent_ownership(row, request, owner)
         and utc_time(row.get("capturedAt")) is not None
@@ -77,26 +77,46 @@ def belongs_to_target(row: Evidence, request: Request, owner: int) -> bool:
 
 
 def complete_amount_search(state: Investigation, owner: int) -> bool:
-    """Reconcile the complete query and exactly its retained events, including zero for an empty sibling."""
+    """A unique amount needs a complete item and query even for an empty sibling."""
+    items = [row for row in state["evidence"] if row["id"] == f"item:{owner}"]
+    return (
+        len(items) == 1 and items[0]["source"] == "items"
+        and belongs_to_target(items[0], state["request"], owner) and verified_log_read(state, owner)
+    )
+
+
+def log_coverage_matches(coverage: Coverage | None, outcome: str | None, *, allow_partial: bool) -> bool:
+    if not isinstance(coverage, dict):
+        return False
+    if allow_partial and outcome == "partial":
+        total, returned, pages = coverage.get("total"), coverage.get("returned"), coverage.get("pages")
+        return (
+            item_id(returned) and type(total) is int and total >= returned
+            and item_id(coverage.get("pageSize")) and isinstance(pages, list) and all(map(item_id, pages))
+        )
+    return complete_log_coverage(coverage) and outcome == ("complete" if coverage["total"] else "empty")
+
+
+def verified_log_read(state: Investigation, owner: int, *, allow_partial: bool = False) -> bool:
+    """Reconcile one executed query and its retained events. Only an observation can use a partial page."""
     request = state["request"]
     ref = f"logs:{owner}"
-    items = [row for row in state["evidence"] if row["id"] == f"item:{owner}"]
     queries = [row for row in state["evidence"] if row["id"] == ref]
     reads = [step for step in state["steps"] if step.get("operation") == "logs" and step.get("itemId") == owner]
-    if len(items) != 1 or len(queries) != 1 or len(reads) != 1:
+    if len(queries) != 1 or len(reads) != 1:
         return False
     query, read = queries[0], reads[0]
-    coverage = query.get("coverage")
+    coverage, outcome = query.get("coverage"), query.get("outcome")
     events = [row for row in state["evidence"] if row["source"] == "logs"
               and row.get("itemId") == owner and "assertion" in row]
     return (
         executed_read(state, read, "logs", owner, "read_attempt_logs", "obtain_assertion")
-        and items[0]["source"] == "items" and query["source"] == "logs" and query.get("eventTime") is None
-        and all(belongs_to_target(row, request, owner) for row in (items[0], query, *events))
-        and isinstance(coverage, dict) and complete_log_coverage(coverage)
-        and query.get("outcome") == ("complete" if coverage["total"] else "empty")
-        and read.get("outcome") == query["outcome"] and read.get("coverage") == coverage
-        and complete_log_coverage(read["coverage"]) and len(events) <= coverage["returned"]
+        and query["source"] == "logs" and query.get("eventTime") is None
+        and all(belongs_to_target(row, request, owner, complete=outcome != "partial") for row in (query, *events))
+        and read.get("outcome") == outcome and read.get("coverage") == coverage
+        and log_coverage_matches(coverage, outcome, allow_partial=allow_partial)
+        and log_coverage_matches(read["coverage"], outcome, allow_partial=allow_partial)
+        and len(events) <= coverage["returned"]
         and all(event.get("capturedAt") == query.get("capturedAt") for event in events)
         and cites_exactly(read, [ref, *(event["id"] for event in events)])
     )
@@ -131,6 +151,9 @@ def assertion_context(state: Investigation, binding: Binding, gaps: list[str]) -
     if len(assertions) > 1:
         gaps.append("conflict")
         return []
+    if assertions and request.get("rule") != AMOUNT_RULE:
+        if not verified_log_read(state, assertions[0]["itemId"], allow_partial=True):
+            return []
     return assertions
 
 
@@ -176,6 +199,11 @@ def calculation_rows(
         and read.get("outcome") == "complete" and read.get("refs") == [ref]
         and isinstance(coverage, dict) and item_id(coverage.get("total")) and item_id(coverage.get("returned"))
         and coverage == {"total": len(rows), "returned": len(rows), "pages": [], "pageSize": None}
+    ):
+        return []
+    # review_amount checks the reference itself. An early trace invalidates only the mechanism.
+    if source == "trace" and not any(
+        step.get("operation") == "reference" for step in state["steps"][:read["step"] - 1]
     ):
         return []
     return rows
@@ -300,7 +328,7 @@ def check_proposition(
             refs == [*support, f"logs:{request['attemptId']}"]
             and query["source"] == "logs" and query["itemId"] == request["attemptId"]
             and query["itemId"] in binding.targets and values == {"itemId": query["itemId"]}
-            and verify_log_absence(query)
+            and verified_log_read(state, query["itemId"]) and verify_log_absence(query)
         ):
             return "complete_empty"
     else:
