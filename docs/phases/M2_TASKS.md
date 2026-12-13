@@ -94,6 +94,8 @@ Run every [recovery scenario](M2.md#recovery-and-independent-evaluation) with a 
 
 **Show in Phoenix** two executions linked to the same job after a forced restart. Reconcile the span sequence against actual reads, remaining budget and committed report count in the database. A missing span cannot prove a read never happened.
 
+**M2.2-FIX-01 · In review.** [First-line handoff](M2_2_FIX_01_HANDOFF.md) and [independent evaluation](../evaluation/M2_2_FIX_01_INDEPENDENT.md) cover `7fd66c94fb72fde7c65a5ef0ed86366cb069d378`. Verify the admitted RP subject, nested owner and log window again on recovery. Validate Suite roots before projection and recheck ownership and time after reservation. Keep the 45 original assignments separate from 32 added worker trials and 24 direct checks. [M22-R1 through R3](TECHNICAL_DEBT.md#open-engineering-items) await Architecture Review and the Owner decision.
+
 ## M2-EVAL Observe and evaluate
 
 Follow the [M2 evaluation protocol](../evaluation/M2_PHOENIX.md). Keep the approved quality runner and use Phoenix's native dataset, experiment, annotation and comparison features. Run the following alongside implementation.
