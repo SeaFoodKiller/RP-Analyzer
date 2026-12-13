@@ -37,9 +37,13 @@ The second-line reviewer follows that case from the entry point. Request revisio
 | 2. Architecture and review | Lead architect and top-level reviewer | Phase plans, task briefs, acceptance criteria, risk analysis, review of the actual diff, independent verification and a recommendation to the owner |
 | 3. Final acceptance | Project owner | Explicit acceptance, request for changes or rejection of each phase |
 
-The architect sets scope and validation criteria before implementation. The test role derives cases from the contract and reports independently of implementation. The lead reviewer checks the candidate revision, records unresolved risks and distinguishes confirmed results from untested assumptions. Passing CI and a favorable review leave the phase awaiting the owner's decision.
+The architect sets scope and validation criteria before implementation. The test role reports independently of implementation. The lead reviewer checks the candidate revision, records unresolved risks and distinguishes confirmed results from untested assumptions. Passing CI and a favorable review leave the phase awaiting the owner's decision.
 
 Use the [phase brief and handoff requirements](docs/phases/README.md#phase-brief) for scope, evidence and handoff. Derive independent checks from the [evaluation guide](docs/evaluation/README.md). State which revision was reviewed. Recheck affected evidence after changes. Do not infer permission to merge, release or mark a phase accepted from a review recommendation.
+
+## Independent test design
+
+The Independent Evaluation Agent derives test conditions directly from the business contract. Treat the cases in the task brief as the minimum regression set. For each changed rule, check where it applies, which adjacent paths share it, what happens when records contradict one another and which actions must happen in order. Pair a failure with the nearest valid case to show which conclusions should survive. State any material risks left untested in the existing handoff.
 
 ## Independent test data
 
