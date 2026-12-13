@@ -117,6 +117,9 @@ def verify_delivery(scope: dict, expected: list[dict], request) -> None:
     rows = page(b["id"], 1, 21) + page(b["id"], 2, 21)
     require(len({row["id"] for row in rows}) == 21)
     for row, sent in zip(rows, reversed(expected), strict=True):
+        # RP may omit this field. An explicit value must corroborate the verified child chain.
+        if "launchId" in row:
+            require(positive_id(row["launchId"]) and row["launchId"] == launch["id"])
         require(positive_id(row["id"]) and positive_id(row["itemId"]) and row["itemId"] == b["id"]
                 and instant(row["time"]).timestamp() * 1000 == int(sent["time"])
                 and row["level"].lower() == sent["level"] and row["message"] == sent["message"])

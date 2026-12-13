@@ -105,6 +105,31 @@ class SeedControls(unittest.TestCase):
             self.assertEqual(len(writes), 7)
             self.assertTrue(writes[-1][1].endswith("/log"))
 
+    def test_omitted_and_matching_launch_ids_allow_new_and_existing_delivery(self):
+        intact = self.logs
+        for existing in (False, True):
+            self.matches = [seed.plan(SCOPE)[0][2] | {"status": "FAILED"}] if existing else []
+            expected = "EXISTING_READ_ONLY" if existing else "CREATED_REQUIRES_READBACK"
+            for fields in ({}, {"launchId": 7}):
+                with self.subTest(existing=existing, fields=fields):
+                    self.logs = [row | fields for row in intact]
+                    self.assertEqual(seed.create_once(SCOPE, self.request), expected)
+
+    def test_wrong_launch_on_ordinary_or_assertion_row_blocks_both_delivery_paths(self):
+        for existing in (False, True):
+            self.matches = [seed.plan(SCOPE)[0][2] | {"status": "FAILED"}] if existing else []
+            for index in (0, 20):
+                for value in (None, True, False, 0, -1, 7.0, "7", 8):
+                    with self.subTest(existing=existing, index=index, launch_id=value):
+                        self.calls.clear()
+                        with patch.dict(self.logs[index], launchId=value), self.assertRaises(ValueError):
+                            seed.create_once(SCOPE, self.request)
+                        writes = [path for method, path, _ in self.calls if method != "GET"]
+                        if existing:
+                            self.assertEqual(writes, [])
+                        else:
+                            self.assertEqual(writes[-1], "/api/v1/demo_personal/log")
+
     def test_error_response_stops_without_retry_or_further_finish(self):
         self.batch_status = 403
         with self.assertRaises(ValueError):
