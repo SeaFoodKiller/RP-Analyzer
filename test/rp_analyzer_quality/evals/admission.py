@@ -195,8 +195,11 @@ def admit_protected(plan: dict, raw: bytes, references: bytes) -> list[dict]:
                     "source outside approved scope")
             require(utc(evidence["capturedAt"]) >= utc(request["cutoff"]), "incomplete snapshot")
             if domain:
-                require(evidence["reference"]["rows"] and answer["independent_total"]
-                        and answer["delta"], "missing arithmetic evidence")
+                if "amount_difference" in answer["required"]:
+                    require(answer["delta"], "missing arithmetic evidence")
+                if "reference_agreement" in answer["required"]:
+                    require(evidence["reference"]["rows"] and answer["independent_total"],
+                            "missing reference evidence")
                 if answer["cause"]:
                     require(answer["proof"]["side"] == answer["cause"], "missing mechanism")
         require(len(fingerprints) == len(strata) == 4, "protected capability gap")

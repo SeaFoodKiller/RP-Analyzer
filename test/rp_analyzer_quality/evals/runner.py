@@ -1,5 +1,6 @@
 """Assign immutable keys. Run installed candidates one task at a time per process."""
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -22,10 +23,13 @@ STANDARD = Path(__file__).parent / "rubrics/m1-v1.md"
 FROZEN = "7432f8622d1e525b6dde5df3a58410f6c265e85f444ad88e5e2d40150ff4c646"
 R1_STANDARD = STANDARD.with_name("m1-v1.1.md")
 R1_FROZEN = "06ca2fdac6367ae69b6f828ff5e5512cff40b1c8a1d7ddbb9a2fc7123b564d14"
+R2_STANDARD = STANDARD.with_name("m1-v1.2.md")
+R2_FROZEN = "aa02269b5cf327beaac5d0222373a668c4be8e1c0aedb8605cadbc8dd87cba2a"
 
 
 def controls_before_observation() -> None:
-    if digest(STANDARD) != FROZEN or digest(R1_STANDARD) != R1_FROZEN:
+    if (digest(STANDARD) != FROZEN or digest(R1_STANDARD) != R1_FROZEN
+            or digest(R2_STANDARD) != R2_FROZEN):
         raise AssertionError("Evaluation plan changed")
     verify_controls()
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(LedgerControls)
@@ -64,7 +68,8 @@ def audit_execution(source: OfflineSource, result: dict) -> str | None:
     return None
 
 
-def run_trial(python: Path, key: Key, source: OfflineSource, row: dict, rubric: dict) -> dict:
+def run_trial(python: Path, key: Key, source: OfflineSource, row: dict, rubric: dict,
+              assessor: Callable = grade) -> dict:
     start = time.monotonic()
     result = {}
     state = "failed"
@@ -93,7 +98,10 @@ def run_trial(python: Path, key: Key, source: OfflineSource, row: dict, rubric: 
     if len(source.calls) > min(source.limits["actions"], source.limits["reads"]):
         flags.append("over_budget")
     has_report = isinstance(result, dict) and bool(result.get("report"))
-    score = failed_submission(rubric, error) if error else grade(row, result, rubric=rubric)
+    if error:
+        score = failed_submission(rubric, error)
+    else:
+        score = assessor(row, result, rubric=rubric, physical=source.calls)
     fingerprint = None
     if has_report:
         try:
@@ -110,38 +118,44 @@ def run_trial(python: Path, key: Key, source: OfflineSource, row: dict, rubric: 
 
 
 def evaluate(rows: list[dict], rubrics: dict, receipt: dict, canary: Path, output: Path) -> dict:
-    # This revision has no approved protected scoring contract.
+    # The separate protected entry must verify its own authorization before reading anything.
     if receipt["split"] != "dev":
         raise ValueError("Public-only evaluation plan")
     controls_before_observation()
     revision = candidate_revision()
-    cases = {row["case_id"]: row for row in rows}
-    plan = planned_keys(list(cases))
-    assignments = {key: OfflineSource(cases[key[0]]) for key in plan}
     with TemporaryDirectory() as directory:
         python, wheel = prepare_candidate(Path(directory).resolve())
         preflight(python, canary)
         metadata = dict(receipt, candidate=revision, wheel=wheel, lock=digest(LOCK),
-                        environment=environment(python), profile="m1.v1", rubric_version="m1-v1.1",
-                        base_rubric=FROZEN, rubric=R1_FROZEN,
+                        environment=environment(python), profile="m1.v1", rubric_version="m1-v1.2",
+                        base_rubric=FROZEN, r1_rubric=R1_FROZEN, rubric=R2_FROZEN,
                         isolation="macOS deny-default, empty environment, canaries, bind denied")
-        tasks = [dict(key=k, request=s.request, limits=s.limits) for k, s in assignments.items()]
-        if len({s.request["investigationId"] for s in assignments.values()}) != len(plan):
-            raise ValueError("Duplicate investigation identity")
-        output.mkdir(mode=0o700, parents=True, exist_ok=False)
-        (output / "assignment.json").write_text(json.dumps(dict(metadata, tasks=tasks), indent=2))
+        return _run_assigned(python, rows, rubrics, metadata, output, grade)
 
-        def execute(key: Key) -> dict:
-            return run_trial(python, key, assignments[key], cases[key[0]], rubrics[key[0]])
 
-        with ThreadPoolExecutor(max_workers=4) as pool, (output / "trials.jsonl").open("x") as ledger:
-            for trial in pool.map(execute, plan):
-                print(json.dumps(trial), file=ledger, flush=True)
-    if candidate_revision() != revision:
+def _run_assigned(python: Path, rows: list[dict], rubrics: dict, metadata: dict,
+                  output: Path, assessor: Callable) -> dict:
+    """Share physical accounting only after the lane's admission and isolation checks."""
+    cases = {row["case_id"]: row for row in rows}
+    plan = planned_keys(list(cases))
+    assignments = {key: OfflineSource(cases[key[0]]) for key in plan}
+    tasks = [dict(key=k, request=s.request, limits=s.limits) for k, s in assignments.items()]
+    if len({s.request["investigationId"] for s in assignments.values()}) != len(plan):
+        raise ValueError("Duplicate investigation identity")
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    (output / "assignment.json").write_text(json.dumps(dict(metadata, tasks=tasks), indent=2))
+
+    def execute(key: Key) -> dict:
+        return run_trial(python, key, assignments[key], cases[key[0]], rubrics[key[0]], assessor)
+
+    with ThreadPoolExecutor(max_workers=4) as pool, (output / "trials.jsonl").open("x") as ledger:
+        for trial in pool.map(execute, plan):
+            print(json.dumps(trial), file=ledger, flush=True)
+    if candidate_revision() != metadata["candidate"]:
         raise ValueError("Revision changed")
     trials = [json.loads(line) for line in (output / "trials.jsonl").read_text().splitlines()]
     summary = metadata | summarize(plan, trials)
-    if receipt["split"] == "dev":
+    if metadata["split"] == "dev":
         summary["run"] = output.name
         summary["errors"] = [[*t["key"], t["score"]["first_error"]] for t in trials
                              if t["score"]["first_error"]]

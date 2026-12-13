@@ -21,7 +21,7 @@ This brief defines the work for Codex or Antigravity. It does not start a run. R
 | --- | --- | --- |
 | Delivery lead and implementers | Application, adapters, migration, CI jobs, unit and integration tests, assembly and rollback | No hidden answers or self-issued scores |
 | [M2-DATA producer](../evaluation/TEST_DATA_PRODUCER.md) | Rebuildable inputs, source lineage, event sequences and authorized live sample | No candidate-derived labels or live writes under the Analyzer identity |
-| Independent evaluator | Freeze cases, define controls, admit data, independently reconcile reads, score results and run judge calibration | Keep human labels, answer keys and grading credentials outside the candidate |
+| [Independent evaluator](../../AGENTS.md#independent-test-design) | Freeze cases, define controls, admit data, independently reconcile reads, score results and run judge calibration | Keep human labels, answer keys and grading credentials outside the candidate |
 | Architect and owner | Second-line review of the actual diff and evidence, then the owner's final decision | A green job or model verdict cannot accept a phase |
 
 ## Delivery order
@@ -71,6 +71,8 @@ Inspect existing Dashboard provisioning scripts for reuse. If records are missin
 4. Distinguish zero logs, an inaccessible total, partial history, text without a supported assertion and an identified assertion. Never infer an assertion or a financial cause from free text. Only complete reads support a scoped absence. A missing sibling page prevents a uniqueness claim.
 5. Compare BFF disabled and unavailable, plus enabled where deployed, on the same input. It may provide navigation or deterministic summaries. Direct RP facts, denied scope and coverage must remain unchanged. Exercise an offline BFF fault when no site BFF exists.
 
+**M1 follow-up R4.** On the ordinary non-amount replay, place the only assertion in the second of two authorized children. Verify that an empty first child permits the second read on both replay and RP paths. Reverse input ordering. Then deny the second read and check that no assertion or absence is inferred from that child.
+
 **Show in Phoenix** how a reviewer follows a failed attempt through a child-owned log on page two to a claim decision. Contrast the same replay with page two withheld. The independent reader verifies source IDs, page counts, physical calls, claims and the exact limitation.
 
 ## M2.2 Recover and publish once
@@ -85,6 +87,8 @@ Use the native LangGraph PostgreSQL checkpointer for graph progress after the M2
 | Publication | Use a database guard for one committed report per job and revision. A worker that lost ownership cannot publish. Recheck access on duplicate requests and every report read. |
 
 Run every [recovery scenario](M2.md#recovery-and-independent-evaluation) with a fixed event sequence against disposable Analyzer storage. For process crashes, terminate and restart a real worker. Test both sides of checkpoint persistence and report commit. Include a stale worker finishing late, a lost log citation on restore and an unrelated job that must continue after another job times out. A new read requires permission, a reproducible snapshot and remaining budget.
+
+**Before enabling resume**, close the [M1 item-read gap](M1_REVIEW.md#recovery-boundary). Keep the old evidence and decisions while changing the inventory read to denied, unlinked or uncharged. Also try an incomplete bound child and a log read that precedes binding. Prevent publication of every dependent claim until its prerequisites are verified. Contrast an intact inventory with a missing log read, where the verified attempt and retry survive. Check the report and the independent grade separately.
 
 **Show in Phoenix** two executions linked to the same job after a forced restart. Reconcile the span sequence against actual reads, remaining budget and committed report count in the database. A missing span cannot prove a read never happened.
 

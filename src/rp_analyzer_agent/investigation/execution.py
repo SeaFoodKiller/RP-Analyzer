@@ -4,10 +4,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from rp_analyzer_agent.contracts import (
-    VERSION, Coverage, Evidence, EvidenceSource, Investigation, Outcome, Request, Route,
+    CALCULATION_ROW_FIELDS, VERSION, Coverage, Evidence, EvidenceSource, Investigation, Outcome, Request, Route,
 )
 from rp_analyzer_agent.shared.skills.attempts import (
-    bind_failed_attempt, identifier, item_id, matches_scope, utc_time, valid_request,
+    bind_failed_attempt, complete_log_coverage, consistent_ownership, event_gap, identifier, item_id, matches_scope,
+    utc_time, valid_request,
 )
 
 from .routing import applicable_checks
@@ -36,12 +37,7 @@ def assess_coverage(payload: dict) -> Read:
     ):
         return Read("invalid")
     coverage = Coverage(total=total, pages=pages, pageSize=size, returned=len(logs))
-    page_count = max(1, (total + size - 1) // size)
-    complete = (
-        payload["outcome"] == "ok" and len(logs) == total
-        and len(pages) == page_count and pages == list(range(1, page_count + 1))
-    )
-    if not complete:
+    if payload["outcome"] != "ok" or not complete_log_coverage(coverage):
         return Read("partial", coverage, retry=payload.get("repeat") is True)
     return Read("complete" if logs else "empty", coverage)
 
@@ -101,15 +97,7 @@ def read_items(payload: dict, provenance: dict) -> Read:
                 Coverage(total=count, pages=[], pageSize=None, returned=count), evidence, gaps)
 
 
-def event_gap(time: object, captured: str, cutoff: str) -> str | None:
-    """Event time controls inclusion. Capture time only bounds what was observable."""
-    event = utc_time(time)
-    if not event or event > utc_time(captured):
-        return "invalid_time"
-    return "after_cutoff" if event > utc_time(cutoff) else None
-
-
-def read_logs(payload: dict, provenance: dict, target: int, cutoff: str) -> Read:
+def read_logs(payload: dict, provenance: dict, target: int, request: Request) -> Read:
     if not item_id(payload.get("itemId")) or payload["itemId"] != target:
         return Read("invalid")
     read = assess_coverage(payload)
@@ -128,7 +116,7 @@ def read_logs(payload: dict, provenance: dict, target: int, cutoff: str) -> Read
         ):
             return Read("invalid", gaps=("invalid_binding",))
         seen.add(log["id"])
-        gap = event_gap(log.get("time"), provenance["capturedAt"], cutoff)
+        gap = event_gap(log.get("time"), provenance["capturedAt"], request["cutoff"])
         if gap:
             read.gaps += (gap,)
             continue
@@ -137,6 +125,10 @@ def read_logs(payload: dict, provenance: dict, target: int, cutoff: str) -> Read
         if not isinstance(log["assertion"], dict):
             read.gaps += ("invalid_assertion",)
             continue
+        # Never apply the envelope's scope over a conflicting assertion.
+        if not all(consistent_ownership(row, request, target)
+                   for row in (log, log["assertion"])):
+            return Read("invalid", read.coverage, gaps=("invalid_scope",))
         fields = ("id", "expected", "actual", "currency", "snapshot", "source", "version")
         assertion = selected_fields(log["assertion"], fields)
         read.evidence.append(Evidence(
@@ -150,12 +142,8 @@ def calculation_matches_request(row: object, request: Request, assertion_id: str
     """A row may repeat the source scope, but cannot override any part of it."""
     return (
         isinstance(row, dict) and item_id(row.get("attemptId"))
-        and row["attemptId"] == request["attemptId"]
         and identifier(assertion_id) and row.get("assertionId") == assertion_id
-        and ("scope" not in row or matches_scope(request, row["scope"]))
-        and ("launchId" not in row or item_id(row["launchId"]))
-        and all(row.get(key, request[key]) == request[key]
-                for key in ("instance", "project", "environment", "launchId"))
+        and consistent_ownership(row, request, request["attemptId"])
     )
 
 
@@ -172,14 +160,12 @@ def read_calculation_inputs(
     # Filtering one row could make the remaining trace appear unique. Reject the batch.
     if not all(calculation_matches_request(row, request, assertion_id) for row in rows):
         return Read("invalid", coverage, gaps=("invalid_" + provenance["source"],))
-    fields = ("id", "attemptId", "assertionId", "time", "currency", "snapshot", "source",
-              "version", "rule", "quantity", "unit", "validFrom", "validUntil", "side")
     selected = []
     for row in rows:
         gap = event_gap(row.get("time"), provenance["capturedAt"], request["cutoff"])
         if gap:
-            return Read("invalid", gaps=(gap,))
-        selected.append(selected_fields(row, fields))
+            return Read("invalid", coverage, gaps=(gap,))
+        selected.append(selected_fields(row, CALCULATION_ROW_FIELDS))
     target = request["attemptId"]
     outcome = "complete" if rows else "empty"
     record = Evidence(
@@ -223,7 +209,7 @@ def execute_read(
         return Read(outcome)
     if outcome not in ("ok", "partial") or payload.get("version") != VERSION:
         return Read("invalid")
-    if not matches_scope(request, payload.get("scope")):
+    if not matches_scope(request, payload.get("scope"), owner=target):
         return Read("invalid", gaps=("invalid_scope",))
     if not utc_time(payload.get("capturedAt")):
         return Read("invalid", gaps=("invalid_time",))
@@ -236,12 +222,12 @@ def execute_read(
     if operation == "items":
         return read_items(payload, provenance)
     if operation == "logs":
-        return read_logs(payload, provenance, target, request["cutoff"])
+        return read_logs(payload, provenance, target, request)
     if operation in ("reference", "trace"):
         assertion_id = request.get("assertionId")
         if "assertionId" not in request:
             binding = bind_failed_attempt(request, state["evidence"])
-            logs = assertion_context(request, binding, state["evidence"], [])
+            logs = assertion_context(state, binding, [])
             if len(logs) == 1:
                 assertion_id = logs[0]["assertion"]["id"]
         return read_calculation_inputs(payload, provenance, request, bound_assertion_id=assertion_id)
