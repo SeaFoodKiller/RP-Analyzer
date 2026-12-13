@@ -1,12 +1,12 @@
 # M2 · Read-only pilot task brief
 
-**Design · Draft v0.4** · **Delivery · Planned** · [Phase design](M2.md) · [Roadmap](README.md) · [Phoenix and judge protocol](../evaluation/M2_PHOENIX.md)
+**Design · Draft v0.4** · **Delivery · In Progress** · [Phase design](M2.md) · [Roadmap](README.md) · [Phoenix and judge protocol](../evaluation/M2_PHOENIX.md)
 
 A reader should be able to answer three questions after a failed test. Which attempt failed? What did the reader actually see? Can the same report be recovered after a crash without losing evidence or exceeding the original limits?
 
 ## Start here
 
-This brief defines the work for Codex or Antigravity. It does not start a run. Read [AGENTS.md](../../AGENTS.md), [the architecture map](../architecture/README.md), [M0 findings](M0_REVIEW.md#findings-that-change-the-next-phases) and the [M2 design](M2.md) first.
+Check [technical debt and site checks](TECHNICAL_DEBT.md) for the triggers that apply to the assigned work order. This brief defines the work for Codex or Antigravity. It does not start a run. Read [AGENTS.md](../../AGENTS.md), [the architecture map](../architecture/README.md), [M0 findings](M0_REVIEW.md#findings-that-change-the-next-phases) and the [M2 design](M2.md) first.
 
 - **Implementation base.** Use the exact owner-accepted M1 Core revision with these planning documents available. Record both SHAs. Confirm the checkout contains the accepted fixes, tests and lock before branching. A planning commit on dev cannot establish M1 acceptance. M1.3 or M1.4 research outcomes do not gate entry.
 - **Pilot scope.** Record one RP instance, project, environment, allowed launch and attempt selection, ordinary read-only identity, storage boundary, retention, target Runner and stop operator. Keep identifiers and credentials in approved site configuration. Start with the existing local RP 26.0.7 test deployment if authorized. Describe local and company results separately.
@@ -90,7 +90,7 @@ Use the native LangGraph PostgreSQL checkpointer for graph progress after the M2
 
 Run every [recovery scenario](M2.md#recovery-and-independent-evaluation) with a fixed event sequence against disposable Analyzer storage. For process crashes, terminate and restart a real worker. Test both sides of checkpoint persistence and report commit. Include a stale worker finishing late, a lost log citation on restore and an unrelated job that must continue after another job times out. A new read requires permission, a reproducible snapshot and remaining budget.
 
-**Before enabling resume**, close the [M1 item-read gap](M1_REVIEW.md#recovery-boundary). Keep the old evidence and decisions while changing the inventory read to denied, unlinked or uncharged. Also try an incomplete bound child and a log read that precedes binding. Prevent publication of every dependent claim until its prerequisites are verified. Contrast an intact inventory with a missing log read, where the verified attempt and retry survive. Check the report and the independent grade separately.
+**Before enabling resume**, close [REC-01](TECHNICAL_DEBT.md#open-engineering-items), the [M1 item-read gap](M1_REVIEW.md#recovery-boundary). Keep the old evidence and decisions while changing the inventory read to denied, unlinked or uncharged. Also try an incomplete bound child and a log read that precedes binding. Prevent publication of every dependent claim until its prerequisites are verified. Contrast an intact inventory with a missing log read, where the verified attempt and retry survive. Check the report and the independent grade separately.
 
 **Show in Phoenix** two executions linked to the same job after a forced restart. Reconcile the span sequence against actual reads, remaining budget and committed report count in the database. A missing span cannot prove a read never happened.
 

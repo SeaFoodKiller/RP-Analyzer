@@ -7,8 +7,8 @@ Five delivery milestones share one evidence contract. The research track runs in
 | Milestone and HLD | Delivery status | Outcome to demonstrate | Next decision |
 | --- | --- | --- | --- |
 | [M0 · Technical Feasibility](M0.md) | [Offline subset accepted](M1_HANDOFF.md#scope-and-revisions) | [Second-line review of 1170b2c](M0_REVIEW.md) | Live and provider gaps remain open. |
-| [M1 · Investigation Foundation](M1.md) | [Accepted · offline Core](M1_REVIEW.md) | Reproduce the verified report and independent grade on public synthetic inputs. | Carry the child-read and recovery limits into M2. The paired study remains inconclusive. |
-| [M2 · Read-only Pilot](M2.md) | Planned | Authorized RP evidence, recoverable processing, CI and a rollback drill | Can a bounded model be compared safely? |
+| [M1 · Investigation Foundation](M1.md) | [Accepted · offline Core](M1_REVIEW.md) | Reproduce the verified report and independent grade on public synthetic inputs. | Track the remaining [recovery gap](TECHNICAL_DEBT.md#open-engineering-items) in M2.2. The paired study remains inconclusive. |
+| [M2 · Read-only Pilot](M2.md) | In Progress | Authorized RP evidence, recoverable processing, CI and a rollback drill | Can a bounded model be compared safely? |
 | [M3 · Production Agent](M3.md) | Planned | A measured comparison, an operating decision and a reversible rollout plan | Enable for a defined scope, revise, or keep the workflow |
 | [M4 · Domain Expansion](M4.md) | Planned | Versioned knowledge and isolated project and domain extensions | Which bindings and rules may be reused? |
 | [Research Track](../research/README.md) | Parallel, unscheduled | Independent hypothesis, memory and evolution experiments | Reject, revise or propose a scoped change |
@@ -23,6 +23,7 @@ Handoffs record the status at the time of each run. Use the decisions below for 
 | M1.0–M1.2 | [Initial baseline](https://github.com/SeaFoodKiller/RP-Analyzer/pull/1) through [FIX-02](M1_FIX_02_HANDOFF.md). The owner accepted the offline scope at `f6eb401` on 2026-12-13. | [Acceptance limits](M1_REVIEW.md) include the revision of the protected regression and required checks before durable recovery. |
 | M1.3 | [Integration probes](https://github.com/SeaFoodKiller/RP-Analyzer/pull/2) and [independent readback](../evaluation/M1_3_R1_INDEPENDENT.md) | The first output-limit failure and one successful structured response establish no reliability estimate. |
 | M1.4 | [Interrupted paired study](M1_CLOSE_02_HANDOFF.md) and [supplemental batch](../evaluation/M1_FIX_01_INDEPENDENT.md) | 191/192 verified sender receipts. INCONCLUSIVE. No production routing decision. |
+| M2.0–M2.1 | [PR #4](https://github.com/SeaFoodKiller/RP-Analyzer/pull/4) integrated local runtime probes, read-only investigations, Phoenix evaluation and [FIX-01](M2_1_FIX_01_HANDOFF.md) at `370436b`. | [Technical debt and site checks](TECHNICAL_DEBT.md) track the recovery prerequisite and deferred reader issues. |
 
 ## M2 work orders
 

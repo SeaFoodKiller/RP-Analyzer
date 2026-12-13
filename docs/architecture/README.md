@@ -4,7 +4,7 @@
 
 This map describes the target design. The [M1 workflow](../../src/rp_analyzer_agent/investigation/__init__.py) uses deterministic LangGraph routing, [scoped reads](../../src/rp_analyzer_agent/investigation/execution.py) and [claim verification](../../src/rp_analyzer_agent/investigation/verification.py) on synthetic inputs. The [delivery evidence](../phases/README.md#delivery-evidence) identifies the tested revisions and the limits of the [M2 pilot plan](../phases/M2_TASKS.md).
 
-The [M1.3 probes](../../test/rp_analyzer_quality/evals/experiments/m13/README.md) tested Phoenix export and a separate Gemini request. The offline workflow runs independently of both. Durable recovery, live RP reads and production model integration remain planned capabilities.
+The [M1.3 probes](../../test/rp_analyzer_quality/evals/experiments/m13/README.md) tested Phoenix export and a separate Gemini request. The offline workflow runs independently of both. [M2.1](../phases/M2_1_HANDOFF.md) demonstrated read-only RP access on local synthetic records and a Phoenix experiment comparison. Durable recovery and production model integration remain planned capabilities.
 
 The [M1 design](../phases/M1.md) defines the offline baseline. [M2](../phases/M2.md) adds authorized sources, recovery and [Phoenix experiments](../evaluation/M2_PHOENIX.md). [M3](../phases/M3.md) tests whether to enable bounded exploration. [M4](../phases/M4.md) tests portability. The [research track](../research/README.md) runs independently.
 
