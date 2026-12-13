@@ -2,7 +2,7 @@
 
 RP Analyzer is a Python application in development for investigating ReportPortal test failures. It aims to separate observations, possible explanations and verified causes.
 
-**Repository status** — The v0.4 layout is in place. The existing command still prints a greeting. The investigation runtime, integrations and evaluation suites are planned work.
+**Repository status** — The v0.4 design is in draft. The repository includes an offline investigation path and quality checks. See the [M2 work orders](docs/phases/M2_TASKS.md) and [Phoenix evaluation plan](docs/evaluation/M2_PHOENIX.md) for the proposed read-only pilot.
 
 [**Architecture Documentation Baseline v0.4 · Draft**](docs/README.md) · [Delivery roadmap](docs/phases/README.md) · [Research track](docs/research/README.md)
 

@@ -36,6 +36,7 @@ The [settlement example](README.md#worked-example--settlement-mismatch) illustra
 | --- | --- | --- |
 | Offline and development | Synthetic inputs by default. Local Gemini requires explicit opt-in and synthetic or explicitly approved inputs. | Network-disabled baseline and an isolated provider probe |
 | Internal | Allow only approved internal sources, models and telemetry. Block external fallback, including on errors. | Timeout and denied-read traces with no external calls |
+| Observation and evaluation | [Phoenix and the shadow judge](../adr/009-phoenix-shadow-evaluation.md) support development review. Neither can change evidence access, publication or the independent code verdict. | Compare collector-off, healthy and failed exports. Inject a judge failure and inspect the retained report and grade. |
 | Business and quality | Business RP access stays read-only. Keep any quality publishing identity, destination and triggers separate. | Assert no business writes and no recursive investigations |
 | Execution and recovery | Pin versions and share one budget across steps, retries and resumes. Recheck current permissions. | Duplicate, crash, drift and revocation tests |
 | Development and grading | Keep reference answers and grader credentials unavailable to the application. | Blind evaluation and a deliberately incorrect report that fails |

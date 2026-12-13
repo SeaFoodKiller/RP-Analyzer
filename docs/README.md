@@ -6,6 +6,8 @@ RP Analyzer investigates a failed ReportPortal (RP) test. Its report should let 
 
 The baseline describes proposed delivery boundaries. The [M0 second-line review](phases/M0_REVIEW.md) records evidence for a separate candidate and its outstanding limitations. Final acceptance remains with the owner. Public [test data checks](evaluation/TEST_DATA_PRODUCER.md#public-starter-pack) can run independently of that branch.
 
+For the read-only pilot, start with the [M2 design](phases/M2.md), assign a [work order](phases/M2_TASKS.md) and use the [Phoenix and shadow judge protocol](evaluation/M2_PHOENIX.md) for the walkthrough. [ADR-009](adr/009-phoenix-shadow-evaluation.md) explains why quality tooling stays outside investigation decisions.
+
 ## Owner review
 
 | Read in order | Decision to review |
@@ -23,8 +25,8 @@ Review the **design** against a specific commit. Record the reviewer, date, scop
 
 | Decision | Evidence needed before commitment |
 | --- | --- |
-| Direct RP reads, existing BFF or a combination | M0 must demonstrate a permitted source for each fact and preserve attempt identity. |
-| PostgreSQL recovery and the deployment shape | M2 must demonstrate offline operation, crash recovery and compatible rollback. |
+| Pilot source coverage | Verify direct RP reads for attempt identity, permissions and paging. Check BFF analysis and navigation independently where available. |
+| PostgreSQL isolation and recovery | M2 must demonstrate an isolated Analyzer database or schema on the existing instance, recovery and compatible rollback. |
 | Internal model, benefit threshold and rollout population | Define the threshold and population before M3 trials. Use the observed comparison to decide enablement. |
 | Additional memory, retrieval or evolution infrastructure | Require a measured improvement over the simplest working alternative and a scoped rollback. |
 

@@ -4,7 +4,7 @@
 
 See the [independent evaluation diagram](../architecture/README.md#independent-evaluation) for the boundary between candidate runs and grading.
 
-All paths in the table below are relative to [test/rp_analyzer_quality](../../test/rp_analyzer_quality/). The [public input checks](TEST_DATA_PRODUCER.md#public-starter-pack) run today. The [M0 review](../phases/M0_REVIEW.md) describes separate feasibility probes. Application-level scoring still belongs to M1.
+All paths in the table below are relative to [test/rp_analyzer_quality](../../test/rp_analyzer_quality/). The [public input checks](TEST_DATA_PRODUCER.md#public-starter-pack) run today. The [M0 review](../phases/M0_REVIEW.md) describes separate feasibility probes. M1 establishes application-level scoring. The [M2 protocol](M2_PHOENIX.md) adds native Phoenix experiments, human annotations and a configurable shadow judge.
 
 | Location | Question |
 | --- | --- |
@@ -50,6 +50,10 @@ Use [C02 and C03](TEST_DATA_PRODUCER.md#public-starter-pack) for the first walkt
 
 Reconcile missing or conflicting decision records against the trial plan. Preserve the assigned trial, identify the unverified stage and block the affected acceptance claim. Never reconstruct missing decisions from a model explanation or treat a dashboard outage as a candidate failure.
 
+## M2 observability and evaluation
+
+Use [M2-EVAL](../phases/M2_TASKS.md#m2-eval-observe-and-evaluate) to compare admitted submissions in Phoenix. Follow the [protocol](M2_PHOENIX.md) for safe tracing, dataset revisions, environment profiles, calibration and disagreement review. Keep independent code scores, LLM opinions and human decisions separate. A missing trace or judge result cannot change the submission. Demonstrate these capabilities during development even though the business path can run without them.
+
 ## Optional development tracing
 
 In the [M1.3 probe](../phases/M1.md#optional-development-experiments), evaluate local [Phoenix](https://arize.com/phoenix/) with OpenTelemetry and [OpenInference](https://arize-ai.github.io/openinference/python/instrumentation/openinference-instrumentation-google-genai/). Keep the instrumentation and exporter outside the required installation. Use public synthetic cases only. Make trace export and external model calls separate, explicit options.
@@ -89,4 +93,4 @@ A zero denominator is **not applicable**. Keep a count of unanswered cases. For 
 
 Challenge the grader with a wrong retry, a citation that exists but supports another claim, a calculation copied from the tested assertion, an unjustified confirmation and a report that abstains despite decisive evidence. Include a correctly limited report as a positive control. If controls fail, invalidate the evaluation before judging the candidate.
 
-[M1](../phases/M1.md) requires offline replay and independent grading. Its optional development experiments cannot qualify a provider for deployment. [M2](../phases/M2.md) adds authorized source reconciliation and recovery. [M3](../phases/M3.md) adds site-specific paired trials and rollout limits. [M4](../phases/M4.md) adds isolation and portability. [Research](../research/README.md) uses independent holdouts and a separate admission decision. No aggregate score overrides a failed safety condition.
+[M1](../phases/M1.md) requires offline replay and independent grading. Its optional development experiments cannot qualify a provider for deployment. [M2](../phases/M2.md) adds authorized source reconciliation, recovery and the [Phoenix comparison](M2_PHOENIX.md#compare-two-versions-in-phoenix). [M3](../phases/M3.md) adds site-specific paired trials and rollout limits. [M4](../phases/M4.md) adds isolation and portability. [Research](../research/README.md) uses independent holdouts and a separate admission decision. No aggregate score overrides a failed safety condition.

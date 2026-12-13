@@ -8,7 +8,7 @@ Unit tests can establish that a component follows its contract. The project also
 
 A dedicated [Test Data Producer Agent](../evaluation/TEST_DATA_PRODUCER.md) constructs repeatable inputs independently of implementation. A different evaluator sets the required inventory, qualifies case meaning and owns the hidden references. Freeze and admit inputs before a scored run. This separates failures in data delivery from failures to investigate an intentionally incomplete case.
 
-Use the report and [redacted decision history](../evaluation/README.md#following-one-trial) as the candidate submission. The evaluator retains the trial mapping, independent evidence and scores. Keep optional development tracing outside the grading path. This allows offline replay and keeps protected references out of application telemetry.
+Use the report and [redacted decision history](../evaluation/README.md#following-one-trial) as the candidate submission. The evaluator retains the trial mapping, independent evidence and scores. Keep the authoritative code grade reproducible from the submission and the independent records. [ADR-009](009-phoenix-shadow-evaluation.md) adds Phoenix experiments and a separate shadow judgment in M2. Keep protected references out of telemetry.
 
 ## Alternatives and consequences
 

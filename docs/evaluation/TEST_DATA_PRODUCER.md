@@ -10,6 +10,10 @@ Assign this role at the start of **every** M1–M4 task set and research study t
 
 The lead may parallelize the remaining work. Give this agent its own context and owned paths. If the workbench cannot isolate a subagent, use a separate human or agent session. Record any missing independence. A different chat on a shared filesystem alone cannot protect hidden answers.
 
+## M2 assignment
+
+Start [M2-DATA](../phases/M2_TASKS.md#m2-data-independent-inputs) alongside the runtime probe. Deliver separate recovery sequences, an authorized RP readback and synthetic judge examples. Keep related variants together when splitting the [calibration set](M2_PHOENIX.md#judge-calibration). The evaluator obtains independent human labels before scoring. A reviewer can turn a trace into a proposed regression case by supplying a sanitized failure description. Rebuild it with synthetic inputs and admit the new revision before reuse.
+
 ## Before a scored run
 
 1. **Architect and evaluator** freeze the capability, case families, required IDs or strata, minimum counts, splits, sources, cost limits, trial repetitions, exclusions and acceptance criteria. Identify deliberately incomplete cases. Record a target for each required family before looking at results. Unit tests can use owned, tiny inline examples.

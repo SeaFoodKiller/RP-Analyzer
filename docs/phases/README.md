@@ -13,12 +13,16 @@ Five delivery milestones share one evidence contract. The research track runs in
 | [M4 · Domain Expansion](M4.md) | Planned | Versioned knowledge and isolated project and domain extensions | Which bindings and rules may be reused? |
 | [Research Track](../research/README.md) | Parallel, unscheduled | Independent hypothesis, memory and evolution experiments | Reject, revise or propose a scoped change |
 
+## M2 work orders
+
+Use the [detailed pilot brief](M2_TASKS.md) for M2.0, M2-DATA, M2.1, M2.2, M2-EVAL and M2.3. Each work order includes a [Phoenix walkthrough](../evaluation/M2_PHOENIX.md#walkthrough-format). The pilot investigates failures deterministically. A separate quality job evaluates the resulting reports.
+
 ## Dependencies
 
 ```mermaid
 flowchart TD
     M0["M0 feasibility"] -->|Offline subset ready| M1["M1 offline baseline"]
-    M0 --> Site["Authorized source and offline runtime verified"]
+    M0 --> Site["Authorized source and internal runtime verified"]
     M1 --> M2["M2 read-only pilot"]
     Site --> M2
     M2 --> M3["M3 agent comparison"]
@@ -34,7 +38,7 @@ flowchart TD
 
 The [M1 sequence](M1.md#delivery-sequence) requires M1.0–M1.2. The optional M1.3–M1.4 experiments test local tracing and the incremental value of a Gemini proposal on synthetic inputs. They do not gate M2 or replace M3.
 
-An untested internal model can remain disabled through M2. An untested BFF can stay disabled when an authorized RP API path meets the pilot contract. A synthetic dry run never satisfies the live evidence requirement. An M3 decision to retain the baseline can allow M4 after explicit owner acceptance of that disposition. If evidence for M3 is missing, record the gap and seek a scope decision. Never mark a skipped trial successful.
+M2 uses the RP API for evidence. BFF navigation and summaries are optional. The [M2 shadow judge](../evaluation/M2_PHOENIX.md) is a development experiment. A company model can remain unverified and disabled through M2. A successful judge call does not qualify an investigation provider for M3. A synthetic dry run never satisfies the live evidence requirement. An M3 decision to retain the baseline can allow M4 after explicit owner acceptance of that disposition. If evidence for M3 is missing, record the gap and seek a scope decision. Never mark a skipped trial successful.
 
 ## Status and authority
 
@@ -57,7 +61,7 @@ Start an independent [Test Data Producer Agent](../evaluation/TEST_DATA_PRODUCER
 | Work order | Producer delivers | Independent tester verifies |
 | --- | --- | --- |
 | [M1-DATA](M1.md#data-readiness) | Neutral attempt cases, separate clearing examples, novel protected inputs | Cold replay, mechanism pairs, intentional gaps, no answer access |
-| [M2-DATA](M2.md#data-readiness) | Replay snapshots and a restricted, identifiable RP sample | Real attempt and child coverage, read scope, recovery inputs |
+| [M2-DATA](M2_TASKS.md#m2-data-independent-inputs) | Recovery sequences, restricted RP sample and public judge calibration inputs | Retry, child and page coverage, failure inputs and independent human labels |
 | [M3-DATA](M3.md#data-readiness) | Frozen workload, paired eligible subset and provider failure controls | Identical evidence, assigned arms and repetition counts |
 | [M4-DATA](M4.md#data-readiness) | Project collision pairs, knowledge revisions and second pack | Isolation, rule dates and original regression retention |
 | [R1–R3-DATA](../research/README.md#data-readiness) | Independent study splits and harmful counterexamples | Leakage checks, replay parity and fresh holdouts |

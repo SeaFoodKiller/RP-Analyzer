@@ -2,9 +2,9 @@
 
 **Status · Draft** · [Review guide](../README.md) · [Principles](principles.md) · [Decision records](../adr/README.md)
 
-This page is the shared architecture reference for RP Analyzer. The repository currently contains the package layout and experimental Gemini labs. See the [phase plan](../phases/README.md) for delivery status and [M0 brief](../phases/M0.md) for the first proposed checks.
+This page is the shared architecture reference for RP Analyzer. See the [phase plan](../phases/README.md) for delivery status and the [M2 task brief](../phases/M2_TASKS.md) for the read-only pilot.
 
-The [M1 design](../phases/M1.md) defines the offline baseline. [M2](../phases/M2.md) adds authorized sources and recovery. [M3](../phases/M3.md) tests whether to enable bounded exploration. [M4](../phases/M4.md) tests portability. The [research track](../research/README.md) runs independently.
+The [M1 design](../phases/M1.md) defines the offline baseline. [M2](../phases/M2.md) adds authorized sources, recovery and [Phoenix experiments](../evaluation/M2_PHOENIX.md). [M3](../phases/M3.md) tests whether to enable bounded exploration. [M4](../phases/M4.md) tests portability. The [research track](../research/README.md) runs independently.
 
 | Role | Start here | Review question |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ The [M1 design](../phases/M1.md) defines the offline baseline. [M2](../phases/M2
 
 ## System context
 
-One Python application owns an investigation. The boxes below describe responsibilities inside and around it. Solid arrows show the proposed read-only pilot. The dashed arrow shows the optional model path. Integration and storage choices still need validation.
+One Python application owns an investigation. The boxes below describe responsibilities inside and around it. Solid arrows show the proposed read-only pilot. Dashed arrows show optional integrations or later work. Integration and storage choices still need validation.
 
 ```mermaid
 flowchart TD
@@ -24,17 +24,18 @@ flowchart TD
     Intake --> Graph["LangGraph investigation"]
     Cap["Shared skills and domain pack"] --> Graph
     Graph --> Tools["Authorized read-only tools"]
-    Tools --> RP["ReportPortal or approved BFF"]
+    Tools --> RP["ReportPortal API evidence"]
+    Tools -.-> BFF["Optional BFF analysis and navigation"]
     Tools --> Sources["Versioned specs and snapshots"]
-    Graph -.-> Model["LangChain model adapter"]
-    Graph --> Save["PostgreSQL checkpoints"]
+    Graph -.-> Model["M3 investigation model adapter"]
+    Graph --> Save["Analyzer checkpoints in PostgreSQL"]
     Graph --> Result["Verified findings and open questions"]
     Result --> Record["Investigation record and report"]
 ```
 
 Each request identifies the goal, subject, evidence cutoff and permitted scope. Pin the capability versions at admission. Recheck current permissions when reading evidence, resuming a run or displaying a report. Keep the acceptance of a request and the published result in application records so a retry can recover even if the first checkpoint was never saved.
 
-The offline baseline uses synthetic evidence. Local Gemini is opt-in for synthetic or explicitly approved inputs. The internal profile must never fall back to an external provider. Model failure leaves the deterministic checks available.
+The pilot reuses the RP PostgreSQL instance with a separate Analyzer database and role, subject to [isolation and recovery checks](../phases/M2_TASKS.md#m20-runtime-and-access). No investigation reads RP business tables directly. The offline baseline uses synthetic evidence. Local Gemini is opt-in for synthetic or explicitly approved inputs. The internal profile must never fall back to an external provider. Model failure leaves the deterministic checks available.
 
 | Application area | Responsibility |
 | --- | --- |
@@ -97,11 +98,11 @@ flowchart TD
     Task --> Candidate["Candidate run"]
     Base --> Score["Grade report and decision history"]
     Candidate --> Score
-    Truth["Protected reference answers"] --> Score
+    Truth["Independent references"] --> Score
     Score --> Compare["Paired results and regressions"]
     Compare --> Review["Architect review"]
     Compare -.-> Quality["Optional quality reporting"]
-    Base -.-> Trace["Optional development traces"]
+    Base -.-> Trace["Redacted workflow traces"]
     Candidate -.-> Trace
     Review --> Owner{"Owner decision"}
     Owner -->|Accept| Accepted["Record accepted revision"]
@@ -111,9 +112,30 @@ flowchart TD
 
 The [Test Data Producer Agent](../evaluation/TEST_DATA_PRODUCER.md) works outside the product at development time. The evaluator owns admission, the protected references and grading. Inventory readiness alone gives no agent score.
 
-Both runs provide a report and a redacted history of the decisions behind it. A reviewer can [follow one trial](../evaluation/README.md#following-one-trial) offline. The dotted trace paths show an [optional synthetic development experiment](../phases/M1.md#optional-development-experiments). A trace service has no role in verification, grading or publication.
+Both runs provide a report and a redacted history of the decisions behind it. A reviewer can [follow one trial](../evaluation/README.md#following-one-trial) offline. The [quality package](../../test/rp_analyzer_quality/) grades proposals, verification decisions and final reports separately. An unsupported guess still fails when it matches the hidden cause. Optional quality launches use a separate identity and are excluded from business metrics and investigation triggers.
 
-The proposed [quality package](../../test/rp_analyzer_quality/) will score the proposed cause, verification decision and final report separately. An unsupported guess still fails when it happens to match the hidden cause. The [evaluation guide](../evaluation/README.md) covers the software tests and grading assets. Optional reporting to `rp_analyzer_quality` uses a separate identity. Its launches are excluded from business metrics and investigation triggers.
+### M2 observation and review
+
+The dotted paths above lead to [Phoenix during M2 development](../evaluation/M2_PHOENIX.md). The quality job runs after the investigation produces its submission. Application code never consumes judge scores or reviewer annotations.
+
+```mermaid
+flowchart TD
+    Run["Deterministic investigation"] --> Result["Report and decision history"]
+    Run -.-> Trace["Redacted Phoenix trace"]
+    Result --> Code["Independent code evaluation"]
+    Result --> View["Permitted report and evidence view"]
+    View --> Judge["Configured shadow judge"]
+    Data["Admitted synthetic dataset"] --> Experiment["Phoenix experiment comparison"]
+    Code --> Grade["Authoritative quality result"]
+    Grade -.-> Experiment
+    Judge -.-> Experiment
+    Trace -.-> Review["Inspect a disagreement"]
+    Experiment --> Review
+    Review --> Annotation["Human annotation"]
+    Annotation --> Example["Proposed regression for independent admission"]
+```
+
+[ADR-009](../adr/009-phoenix-shadow-evaluation.md) keeps the shadow judge in the quality environment. Use a separate explicit profile for local synthetic Gemini runs or an approved internal endpoint. A lost trace or missing model opinion stays visible to reviewers without affecting publication or the independent code grade. The [evaluation guide](../evaluation/README.md) defines the evidence boundary.
 
 ## Change control
 

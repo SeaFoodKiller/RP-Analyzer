@@ -2,7 +2,7 @@
 
 **Status · Draft** · [Review guide](../README.md) · [Principles](../architecture/principles.md) · [Roadmap](../phases/README.md)
 
-These records preserve the original six decision topics in order and add explicit decisions for claim verification and independent evaluation. Each is a proposal for review. No record grants permission to deploy, operate on live data or close a phase.
+These records cover the original six decision topics, claim verification, independent evaluation and the M2 quality tooling boundary. Each is a proposal for review. No record grants permission to deploy, operate on live data or close a phase.
 
 | ID and proposal | Status | First evidence expected |
 | --- | --- | --- |
@@ -14,6 +14,7 @@ These records preserve the original six decision topics in order and add explici
 | [ADR-006 · Framework and runtime reuse](006-runtime.md) | Draft | M0 compatibility, M1 execution and M2 recovery |
 | [ADR-007 · Claim-level verification](007-claim-verification.md) | Draft | M0 counterexamples and M1 executable controls |
 | [ADR-008 · Independent evaluation](008-independent-evaluation.md) | Draft | M0 case design and M1 negative controls |
+| [ADR-009 · Phoenix and shadow evaluation](009-phoenix-shadow-evaluation.md) | Draft | M2 observation, fault parity and judge calibration |
 
 ## Maintaining decisions
 
