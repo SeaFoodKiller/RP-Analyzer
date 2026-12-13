@@ -3,6 +3,8 @@
 **First line · 2026-12-13 · Ready for second-line review · v0.4 Draft.**
 [Independent evaluation](../evaluation/M2_0_INDEPENDENT.md) · [Scope](M2_TASKS.md#m20-runtime-and-access) · [Runtime](../adr/006-runtime.md) · [Observation](../adr/009-phoenix-shadow-evaluation.md)
 
+**Current local findings** · [M2.0-S1](#m20-s1) verifies shared checkpoint storage inside the dedicated database and a live nested, two-page RP fixture. Sections A–D and their limits preserve the original M2.0 results.
+
 The owner authorized local administrator reads and deferred ordinary access, the company Runner and the internal index. The results below describe local development. No production workflow or scoring rule changed.
 
 - Verified `SeaFoodKiller/RP-Analyzer` remote dev and local dev at `e82c9643e392ce1997da489d43e4e758c9fd5bf0`. The existing origin points to another owner and was left unchanged. Accepted M1 `f6eb40155557248ddb9ad3cdc87b3c3327592d4d` is an ancestor. Its `src/`, manifest and lock match both dev and the candidate.
@@ -105,3 +107,52 @@ mkdir artifacts/m13
 - **M2.2** has disposable storage evidence. Shared isolation and the investigation contract are open. Resolve [stale inventory after restore](M1_REVIEW.md#recovery-boundary) before enabling recovery.
 - **M2-EVAL** has reviewable local traces. Datasets, experiments and judge work remain unstarted. No protected evaluation, model calls, GitLab job or deployment.
 - Stop the optional probes and return to the preserved dev checkout for rollback. The existing RP and Phoenix processes remain running. Public ledgers are in ignored `artifacts/m1/<run>`, Phoenix receipts in `artifacts/m13`, wheel and sanitized local checks in `artifacts/m20`. Keep restricted locators outside Git. Await architect review and a separate owner decision.
+
+## M2.0-S1
+
+**Local supplement · 2026-12-13 UTC · Awaiting architect review.** Base `27076e4fdfe1f44cca9d084d9f482a966345fbb4`, checkpoint change `74e2bd7724b1b14dca2f63a27fa433db354cca21`, combined tested candidate **`1061aa2a59c23859040ddfd88a420947a914e93f`**. Use the handoff SHA command above for the final documentation commit.
+
+| Status | Environment and owner | Evidence |
+| --- | --- | --- |
+| PASS | Disposable PostgreSQL 18.6 amd64 · implementation and lead | Wrong schema left zero tables. Fresh setup created the four tables in section C. A new connection and graph recovered `synthetic-saved`. Other thread empty. Repeat setup preserved three checkpoints. SQL and native saver agreed. Temporary container and volume removed. |
+| PASS | Shared PostgreSQL 18.6 · lead and evaluator | Native setup returned `fresh=true` at `74e2bd7` and `false` at `1061aa2`. Both runs closed the first connection, rebuilt the graph and saver on another backend, restored the synthetic state and repeated setup. Read-only SQL and saver still found three checkpoints per thread and none for an unrelated ID. All four tables in `analyzer` owned by `analyzer_probe`. |
+| PASS | Offline M2-DATA · producer and evaluator | Two new cold builds matched section B byte for byte. Three R4 inputs and seven paging sequences admitted. Each of ten single omissions blocked. A partial page, a denied read with stale content, a timeout and a 404 cannot prove zero. |
+| PASS | Dashboard inventory · producer | Beyond the original 27 attempts, four additional marked launches had 104 attempts including retries and no nested flags. The missing coverage came from sample selection. The local RP API supports the required shape. |
+| PASS | Local RP 26.0.7 DEBUG · producer and [evaluator](../evaluation/M2_0_INDEPENDENT.md) | One marked launch, one failed suite and one failed parent with two direct nested steps. A passed with 0/0. B failed with 20/21 ordinary rows then 1/21 with the sole C01 assertion. Repeats matched on all 21 IDs, owners, distinct times and content. The lead reconfirmed the retained scope at 03:15:42. |
+| FAIL | Initial producer acknowledgement · producer | The multipart response failed the original acknowledgement check. Its exact status was not captured. The producer stopped, confirmed all 21 persisted rows in two GET passes and sent only the four remaining finish requests. No repeat POST. |
+| PASS | Recovery and replay · producer | The producer sent exactly 6 POST and 5 PUT requests, all confined to new objects in the designated personal project. Same-scope replay under a GET-only guard made ten GETs and attempted no writes. Six offline tests cover the revised producer, including corrupt readbacks. The revised fresh write sequence has only offline coverage. No additional writes are authorized. |
+| PASS | Mac arm64 and offline Linux aarch64 Docker · lead | Runs `0e196170f8724e77857198e25a3776fa` and `47fa4c8f2ce8477e9dd10301524bf03e` respectively. Both retained 298 IDs plus 14, zero skips, 52/52 successful, 26 equal pairs, 122 reads, 266 rejected edits, smoke 3/3 and ledger 6/6. All five successful ledgers since dev matched per key on reads, semantic hashes and scores. All 19 installed modules matched wheel and source on both systems. Frozen inputs, graders and lock unchanged. |
+| PASS | Local Phoenix 23.0.0 · lead | Eight checks and six public receipts agreed with isolated grades and reports. Off sent nothing. Follow section D with [C02 complete zero](http://127.0.0.1:16006/v1/projects/m13-local-403a87e/spans?trace_id=24425c7bb6e0b4f0866f6b9f0885de53) and [C03 denied](http://127.0.0.1:16006/v1/projects/m13-local-403a87e/spans?trace_id=233bc920edfd846fe1f0d7f9fe6e21ed). API readback found two roots and four reads. Failed exports timed out in 284/201 ms and lost three spans each. No live RP or database data went to Phoenix. |
+| BLOCKED | Company environment · site operators | Ordinary reader, company Runner, internal index and site storage controls remain untested. Local administrator access and local Docker cover development only. |
+
+### Shared instance and permission boundary
+
+On `kind-rp2607` in `reportportal`, the `reportportal-postgresql:5432` Service endpoint matched the primary Pod and StatefulSet. The lead checked Secret references, instance identity and absence of the target login and database. The authorized bootstrap superuser created the database from template0, schema and login, then exited. All probes used the dedicated login. Initialization left RP databases, grants and Kubernetes configuration untouched.
+
+The operator owns `rp_analyzer_probe` and schema `analyzer`. PUBLIC lost rights on this new database and its public schema only. Effective checks found CONNECT, no database CREATE or TEMP, and schema CREATE only in `analyzer` with USAGE. No memberships, superuser, createdb, createrole, replication or bypassrls. Read-only TCP access through the non-loopback Service succeeded. Loopback trust cannot verify password enforcement.
+
+**Cross-database limit.** Metadata showed PUBLIC CONNECT and TEMP on two other databases and no CREATE there. No probe connected to them or queried RP rows. The owner kept authentication unchanged. Isolation applies within the dedicated database. The shared 8 GiB PVC gives no capacity guarantee. Retention, backup and eventual removal remain with the storage operator.
+
+### Review walkthrough and safe replay
+
+| Business question | Code to follow | Observable decision and nearest counterexample |
+| --- | --- | --- |
+| May native setup run? | [m20_postgres.py](../../test/rp_analyzer_quality/evals/m20_postgres.py) · `initialize_store` → `verify_target` → `check_tables` | PostgreSQL can hide inaccessible names in the effective path. Checking both configured and resolved paths rejected six variants including `analyzer,public` before setup. Exact `analyzer` passed with zero checkpoint relations or the complete native inventory and migration history. [Tests](../../test/rp_analyzer_quality/evals/test_m20_access.py) reject partial stores, wrong owners and elevated identities. |
+| Can the fixture be finished? | [seed.py](../../test/rp_analyzer_quality/evals/datasets/dev/m20/seed.py) · `plan` → `create_once` → `verify_delivery` | Dashboard marker and parent UUID routes bind one launch. A 200/201 batch acknowledgement requires a complete GET comparison of A and B before closing B and its ancestors. [Controls](../../test/rp_analyzer_quality/evals/test_m20_seed.py) change B's last owner or remove that row. Both stop before the remaining finishes. |
+| Does a first page settle the assertion? | [m20_live_admission.py](../../test/rp_analyzer_quality/evals/m20_live_admission.py) · `admit` → `lineage` → `check_logs` | Match the launch, both inventories and details before logs. The parent has `hasChildren=false` and `hasNestedSteps=true`. Its two children have `hasStats=false`. A verified total of zero is complete. B's first page is partial. Only the second page and stable repeat establish row 21. [Controls](../../test/rp_analyzer_quality/evals/test_m20_live_admission.py) reject stale denial, a crossed parent, a duplicate or a changed repeat. |
+
+The launch spans 03:09:00–03:09:30 UTC. B runs from +5 to +27 seconds. Under `logTime,DESC`, the twenty +7 through +26 messages precede the +6 error. Its RP `message` holds exact synthetic C01 JSON. Admission uses 15 GETs including one identity check and six log pages across two passes, two page turns, no retries or failures. Fixture limits are 20 attempts and 30 seconds. The flat retry probe `m20_rp.inspect_pair` is unchanged.
+
+Use the environments in sections A and C. The mode-0600 locator holds project, marker, UTC start and five UUIDs from `seed.locator`. Planning is offline. Inject the local `RP_API_KEY` into the admission process alone.
+
+```sh
+q=test.rp_analyzer_quality.evals
+SCOPE="$HOME/.config/rp-analyzer/kind-rp2607/m20-s1-scope.json"
+"$PY" -B -m unittest "$q.test_m20_access" "$q.test_m20_seed" "$q.test_m20_live_admission"
+"$PY" -B -S -m "$q.datasets.dev.m20.seed" --scope "$SCOPE"
+"$PY" -B -S -m "$q.m20_live_admission" --local-scope "$SCOPE"
+```
+
+For a new synthetic checkpoint, first recheck the Service target. Forward only to loopback with `kubectl --kubeconfig "$HOME/.kube/rp2607.config" --context kind-rp2607 -n reportportal port-forward --address 127.0.0.1 service/reportportal-postgresql 58067:5432`. Inject PGPORT 58067 and PGPASSWORD from the local login Keychain service `rp-analyzer.kind-rp2607.reportportal.rp_analyzer_probe`, account `analyzer_probe`, only into the probe process. Run `"$PG_PY" -B -m "$q.m20_postgres"` with no PGOPTIONS. Expect `fresh=false`. Close the forward afterwards. No initializer is needed.
+
+**Retention and rollback.** The temporary forward is closed. Keep the launch, store, private locator and independently generated Keychain credential for M2. Stop probes and return to `27076e4` for code rollback. S1 receipts are in ignored `artifacts/m20-s1`, including a separate `m13` directory. M2.1 has local retry, nested and paging inputs. M2.2 still needs the investigation contract and stale-inventory fix. No Evidence Provider, R4 fix, recovery rollout, protected evaluation or model experiment was started.

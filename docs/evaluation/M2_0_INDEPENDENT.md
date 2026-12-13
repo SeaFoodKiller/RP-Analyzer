@@ -21,3 +21,16 @@ I froze the test conditions at 02:41:41 before reviewing outputs and added the o
 | PASS | Phoenix faults | C03 initially projected a contradictory denied total of zero despite a grade error. After correction, 17 count, type, page and citation edits suppressed export. Harmless telemetry, environment and exception markers stayed out of OTLP and receipts. A simulated timeout after possible delivery retained unknown loss and unchanged grades. |
 
 Run [the kernel challenge](../../test/rp_analyzer_quality/evals/m20_independent.py) with `python -B -m test.rp_analyzer_quality.evals.m20_independent` using the same wheel cache in a Linux container with a private bridge, no published ports and no added privileges. The formal replay uses networking disabled.
+
+## M2.0-S1 · Shared storage and nested input
+
+Independent Evaluation Agent · 2026-12-13 UTC · `1061aa2a59c23859040ddfd88a420947a914e93f`. I froze the conditions at 03:07:48 before producer readback. Earlier results above remain historical.
+
+| Status | Scope | Independent evidence |
+| --- | --- | --- |
+| PASS | Shared PostgreSQL 18.6 at `74e2bd7` | Read-only analyzer_probe sessions before and after setup. No elevated flags, memberships or database CREATE/TEMP on rp_analyzer_probe. Only the analyzer schema allowed table creation. Exact path accepted. Five variants stopped before intercepted setup, including `analyzer,public`. Zero user tables became four native tables in analyzer owned by analyzer_probe. After repeated setup, fresh SQL and native saver reads agreed on synthetic-saved. Three checkpoints, unrelated thread absent. |
+| PASS | Privilege metadata only | Two other databases allowed CONNECT and TEMP, neither allowed CREATE. I did not connect to them, read RP business data or establish password enforcement on loopback. |
+| PASS | [Local DEBUG sample](../../test/rp_analyzer_quality/evals/m20_live_admission.py) | At 03:14:22 the independent HTTP client made 15 GETs in 219 ms. One identity check, marker, launch, two inventories, four details and six log pages including two page turns. No failures or retries. Ordered ID/owner/time SHA-256 matched the producer and prior reads, `8cf5161d529082e54efdca47de93530f3b02716192e93fc5309b339074308908`. |
+| PASS | Nested ownership | The failed step had hasChildren=false and hasNestedSteps=true. UUID, launch, direct parent and time windows bound both children. A returned zero. B returned 20/21 ordinary rows, still partial, then the sole exact C01 mismatch on page two. All 21 IDs and descending timestamps were distinct and repeated unchanged. Initial uppercase level assumptions stopped the first check after 11 GETs. Matching RP’s lowercase info and error resolved this on two 15-GET checks before commit. |
+| PASS | [Offline controls](../../test/rp_analyzer_quality/evals/test_m20_live_admission.py) | Mac retained 298 IDs and added 14, no skips. Six admission tests included reversed inventory, conflicting owners, scope and time, stale denials, inconsistent pages, duplicate rows, moved assertions and repeat drift. Missing key stopped the CLI before HTTP. Production, flat retry and protected boundaries were unchanged. |
+| BLOCKED | Ordinary RP access | The authorized local administrator could read this input. A scoped ordinary reader remains untested. No R4 investigation, protected run or model call. |
