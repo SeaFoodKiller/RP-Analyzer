@@ -189,7 +189,7 @@ def execute_read(
     operation, target = route.get("operation"), route.get("itemId")
     if not valid_request(request, source) or not item_id(target) or route["action"] != "run":
         return Read("invalid")
-    if not any(check.matches(route) for check in applicable_checks(state)):
+    if not any(check.matches(route) for check in applicable_checks(state, source=source)):
         return Read("invalid")
     if min(state["remaining"].values()) < 1 or clock() >= deadline:
         return Read("timeout", gaps=("budget_exhausted",))

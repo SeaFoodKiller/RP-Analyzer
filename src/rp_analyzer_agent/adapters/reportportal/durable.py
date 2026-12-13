@@ -7,6 +7,7 @@ from rp_analyzer_agent.observation import span
 from rp_analyzer_agent.shared.skills.attempts import identifier
 
 from .access import PAGE_SIZE, Reader, Transport, Unreadable, require, unpack_page
+from .lineage import require_root
 from .logs import status_assertion
 
 
@@ -72,7 +73,15 @@ def retain_response(operation: str, body: dict) -> dict:
                 require(identifier(value), "invalid_scope")
                 launch["attributes"].append({"key": key, "value": value if key == "pf.env" else "present"})
         return launch
-    if operation in ("item", "suite"):
+    if operation == "suite":
+        # Check the wire type before any lossy projection. Only our own marker
+        # can attest that an explicit null was actually null on the wire.
+        require_root(body)
+        item = item_record(body)
+        if "parent" in body:
+            item["rootVerified"] = True
+        return item
+    if operation == "item":
         return item_record(body)
     require(operation in ("logs", "children", "retries"), "invalid")
     project = log_record if operation == "logs" else item_record
@@ -116,10 +125,18 @@ class DurableReader(Reader):
 
     def get(self, operation: str, suffix: str, target: int, *, page: int | None = None,
             size: int = PAGE_SIZE) -> dict:
+        cached = self.cached_response(operation, suffix, target, page=page, size=size)
+        if cached is not None:
+            return cached
+        return super().get(operation, suffix, target, page=page, size=size)
+
+    def cached_response(self, operation: str, suffix: str, target: int, *, page: int | None = None,
+                        size: int = PAGE_SIZE) -> dict | None:
+        """Verify a stored business response without falling back to a physical GET."""
         require(not self.revoked and target not in self.denied_owners, "denied")
         saved = self.ledger.cached(self.root + suffix)
-        if saved is None:
-            return super().get(operation, suffix, target, page=page, size=size)
+        if saved is None or saved[0] == "not_sent":
+            return None
         outcome, response = saved
         if outcome != "ok":
             if outcome == "denied":
@@ -129,6 +146,9 @@ class DurableReader(Reader):
                     self.access_failure = "denied"
             raise Unreadable(outcome)
         require(isinstance(response, dict), "invalid")
+        if operation == "suite":
+            require_root(response)
+            require("parent" not in response or response.get("rootVerified") is True)
         if page is not None:
             unpack_page(response, page, size)
         return replay_response(operation, response)
@@ -136,12 +156,18 @@ class DurableReader(Reader):
     def _attempt(self, operation: str, path: str, *, target: int | None = None, page: int | None = None,
                  size: int = PAGE_SIZE, transport: Transport | None = None) -> dict:
         # Budget checks may stop before reserving a slot. Only the sender can save its outcome.
-        reserved = False
+        reserved = dispatched = False
 
         def send(path: str, timeout: float) -> dict:
-            nonlocal reserved
+            nonlocal reserved, dispatched
             self.ledger.reserve(operation, path, target, page)
             reserved = True
+            # The reservation may have waited. Recheck ownership and both clocks.
+            # The current slot is already paid for, even when the new balance is zero.
+            _, seconds = self.ledger.left()
+            timeout = min(timeout, seconds, self.deadline - self.clock())
+            require(timeout > 0, "timeout")
+            dispatched = True
             reply = (transport or self._transport)(path, timeout)
             self.ledger.sent()
             return reply
@@ -150,7 +176,9 @@ class DurableReader(Reader):
             body = super()._attempt(operation, path, target=target, page=page, size=size, transport=send)
             retained = None if operation == "identity" else retain_response(operation, body)
         except Unreadable as error:
-            if reserved:
+            if reserved and not dispatched:
+                self.ledger.save("not_sent")
+            elif dispatched:
                 scoped = operation == "logs" and target in self.denied_owners
                 self.ledger.save(error.reason, {"status": 403} if scoped else None)
             raise

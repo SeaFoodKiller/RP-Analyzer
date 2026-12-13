@@ -1,7 +1,7 @@
 """The report addresses only the selected subject and independently checked claims."""
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from rp_analyzer_agent.contracts import (
@@ -53,7 +53,7 @@ def cites_exactly(step: Step, expected: list[str]) -> bool:
     )
 
 
-def verified_binding(state: Investigation) -> Binding:
+def verified_binding(state: Investigation, *, source: EvidenceSource | None = None) -> Binding:
     """Every finding starts with the executed inventory, even when old decisions survive."""
     steps, request = state["steps"], state["request"]
     items = [row for row in state["evidence"] if row["source"] == "items"]
@@ -65,7 +65,6 @@ def verified_binding(state: Investigation) -> Binding:
         executed_read(state, inventory, "items", request["attemptId"], "bind_failed_attempt", "obtain_attempt")
         and inventory["step"] == 1 and inventory.get("outcome") == "complete"
         and not any(s.get("operation") == "items" and s.get("skill") == "bind_failed_attempt" for s in steps[1:])
-        and all(item_id(row.get("itemId")) and row.get("id") == f"item:{row['itemId']}" for row in items)
         and cites_exactly(inventory, [row["id"] for row in items])
         and not any(row.get("id") in inventory["refs"] and row.get("source") != "items"
                     for row in state["evidence"])
@@ -74,6 +73,20 @@ def verified_binding(state: Investigation) -> Binding:
     ):
         return Binding(gaps=("invalid_binding",))
 
+    if request["authority"] == "rp-reader":
+        # The count describes the executed inventory. A failed child check can remove
+        # its citation without changing the original read or invalidating a sibling.
+        if (not valid_request(request, source) or coverage["total"] != source.inventory_size
+                or len(items) > coverage["total"]):
+            return Binding(gaps=("invalid_binding",))
+        confirmed = [item for item in items if source.matches_item(item)]
+        binding = bind_failed_attempt(request, confirmed)
+        if binding.support and len(confirmed) != coverage["total"]:
+            return replace(binding, gaps=(*binding.gaps, "invalid_child"))
+        return binding
+
+    if not all(item_id(row.get("itemId")) and row.get("id") == f"item:{row['itemId']}" for row in items):
+        return Binding(gaps=("invalid_binding",))
     # The offline reader counts raw rows, but drops every crossed launch before
     # retaining references. Only this documented exclusion can explain fewer rows.
     excluded = "crossed_launch" in state.get("gaps", []) or (
@@ -132,7 +145,9 @@ def log_coverage_matches(coverage: Coverage | None, outcome: str | None, *, allo
     return complete_log_coverage(coverage) and outcome == ("complete" if coverage["total"] else "empty")
 
 
-def verified_log_read(state: Investigation, owner: int, *, allow_partial: bool = False) -> bool:
+def verified_log_read(
+    state: Investigation, owner: int, *, allow_partial: bool = False, source: EvidenceSource | None = None,
+) -> bool:
     """Reconcile one executed query and its retained events. Only an observation can use a partial page."""
     request = state["request"]
     ref = f"logs:{owner}"
@@ -142,8 +157,12 @@ def verified_log_read(state: Investigation, owner: int, *, allow_partial: bool =
         return False
     query, read = queries[0], reads[0]
     coverage, outcome = query.get("coverage"), query.get("outcome")
-    events = [row for row in state["evidence"] if row["source"] == "logs"
-              and row.get("itemId") == owner and "assertion" in row]
+    if not isinstance(read.get("refs"), list):
+        return False
+    # RP can corroborate the original page independently. A misattributed event
+    # invalidates its cited search without contaminating the other owner's query.
+    events = [row for row in state["evidence"] if row["source"] == "logs" and "assertion" in row
+              and (row["id"] in read["refs"] if request["authority"] == "rp-reader" else row.get("itemId") == owner)]
     return (
         executed_read(state, read, "logs", owner, "read_attempt_logs", "obtain_assertion")
         and read["step"] > 1
@@ -158,10 +177,14 @@ def verified_log_read(state: Investigation, owner: int, *, allow_partial: bool =
         ))
         and all(event.get("capturedAt") == query.get("capturedAt") for event in events)
         and cites_exactly(read, [ref, *(event["id"] for event in events)])
+        and (request["authority"] != "rp-reader"
+             or valid_request(request, source) and source.matches_query(query, events))
     )
 
 
-def assertion_context(state: Investigation, binding: Binding, gaps: list[str]) -> list[Evidence]:
+def assertion_context(
+    state: Investigation, binding: Binding, gaps: list[str], *, source: EvidenceSource | None = None,
+) -> list[Evidence]:
     """Keep contrary assertions in view. Never join a retry's log to the first run."""
     request, evidence = state["request"], state["evidence"]
     if request.get("rule") == AMOUNT_RULE and not searched_all_targets(state, binding):
@@ -191,7 +214,7 @@ def assertion_context(state: Investigation, binding: Binding, gaps: list[str]) -
         gaps.append("conflict")
         return []
     if assertions and request.get("rule") != AMOUNT_RULE:
-        if not verified_log_read(state, assertions[0]["itemId"], allow_partial=True):
+        if not verified_log_read(state, assertions[0]["itemId"], allow_partial=True, source=source):
             gaps.append("unsupported_claim")
             return []
     return assertions
@@ -282,12 +305,12 @@ def excluded_cases(
     return values, [ref for _, ref in others]
 
 
-def propose_findings(state: Investigation) -> Review:
+def propose_findings(state: Investigation, *, source: EvidenceSource | None = None) -> Review:
     request, evidence = state["request"], state["evidence"]
     review = Review()
     if not evidence:
         return review
-    binding = verified_binding(state)
+    binding = verified_binding(state, source=source)
     review.gaps.extend(binding.gaps)
     if not binding.support:
         return review
@@ -313,12 +336,12 @@ def propose_findings(state: Investigation) -> Review:
         if row.get("outcome") == "empty" and row["source"] == "logs":
             target = row["itemId"]
             if target == request["attemptId"] and target in binding.targets:
-                if verified_log_read(state, target) and verify_log_absence(row):
+                if verified_log_read(state, target, source=source) and verify_log_absence(row):
                     record("logs_empty", {"itemId": target}, [*support, row["id"]])
                 else:
                     review.gaps.append("unsupported_claim")
 
-    for log in assertion_context(state, binding, review.gaps):
+    for log in assertion_context(state, binding, review.gaps, source=source):
         item = log["itemId"]
         refs = list(support)
         if item != request["attemptId"]:
@@ -343,6 +366,7 @@ def propose_findings(state: Investigation) -> Review:
 
 def check_proposition(
     state: Investigation, binding: Binding, claim: Claim, records: dict[str, Evidence],
+    *, source: EvidenceSource | None = None,
 ) -> str | None:
     """Reconstruct the required joins for this particular claim, independent of proposal order."""
     request = state["request"]
@@ -371,19 +395,20 @@ def check_proposition(
             refs == [*support, f"logs:{request['attemptId']}"]
             and query["source"] == "logs" and query["itemId"] == request["attemptId"]
             and query["itemId"] in binding.targets and values == {"itemId": query["itemId"]}
-            and verified_log_read(state, query["itemId"]) and verify_log_absence(query)
+            and verified_log_read(state, query["itemId"], source=source) and verify_log_absence(query)
         ):
             return "complete_empty"
     else:
-        return check_assertion_claim(state, binding, claim, records)
+        return check_assertion_claim(state, binding, claim, records, source=source)
     return None
 
 
 def check_assertion_claim(
     state: Investigation, binding: Binding, claim: Claim, records: dict[str, Evidence],
+    *, source: EvidenceSource | None = None,
 ) -> str | None:
     request = state["request"]
-    logs = assertion_context(state, binding, [])
+    logs = assertion_context(state, binding, [], source=source)
     if len(logs) != 1:
         return None
     log = logs[0]
@@ -459,7 +484,7 @@ def verify_claims(
 ) -> list[Decision]:
     """Check subject, provenance and support again after every material change."""
     request = state["request"]
-    binding = verified_binding(state)
+    binding = verified_binding(state, source=source)
     records = {row["id"]: row for row in state["evidence"]}
     decisions = []
     claim_ids = [claim["id"] for claim in state["claims"]]
@@ -469,6 +494,7 @@ def verify_claims(
         missing = [ref for ref in refs if ref not in records]
         eligible = (
             valid_request(request, source) and not missing and bool(checked) and claim_ids.count(claim["id"]) == 1
+            and (not publishing or request["authority"] != "rp-reader" or source.publication_authorized)
             and (source is None or all(source.permitted(records[ref]["source"]) is True for ref in checked))
             and claim["attemptId"] == request["attemptId"]
             and claim["rule"] in (VERSION, request.get("rule", VERSION))
@@ -477,7 +503,7 @@ def verify_claims(
                     and records[ref].get("attemptId") == request["attemptId"]
                     and records[ref].get("version") == VERSION for ref in checked)
         )
-        reason = check_proposition(state, binding, claim, records) if eligible else None
+        reason = check_proposition(state, binding, claim, records, source=source) if eligible else None
         status = "open" if claim["kind"] == "possible_input_error" else "verified"
         decision = Decision(
             claimId=claim["id"], disposition=status if reason else "rejected",
@@ -496,7 +522,7 @@ STOP_REASONS = {
     "invalid_scope", "budget_exhausted", "partial", "conflict", "repeated_check", "no_skill", "not_found",
 }
 LIMITATIONS = STOP_REASONS - {"complete"} | {
-    "ambiguous_retry", "crossed_launch", "invalid_time", "after_cutoff", "invalid_assertion",
+    "ambiguous_retry", "crossed_launch", "invalid_child", "invalid_time", "after_cutoff", "invalid_assertion",
     "invalid_currency", "missing_expected", "missing_actual", "null_expected", "null_actual",
     "invalid_amount", "invalid_reference", "invalid_trace", "invalid_snapshot", "dependent_reference",
     "stale_rule", "mechanism_unverified", "unsupported_claim", "invalid_decision",
@@ -516,7 +542,10 @@ def publish_report(
         "conflict": "Obtain evidence that resolves the contradictory observations.",
         "invalid_scope": "Confirm the source project, environment and launch.",
         "crossed_launch": "Confirm the step belongs to the original launch.",
+        "invalid_child": "Verify the nested step against the selected attempt before using its logs.",
     }
+    if state["request"].get("authority") == "rp-reader":
+        actions["invalid_time"] = "Verify the log time against the start and end of its owning item."
     if state["request"].get("authority") == "rp-reader" and getattr(source, "access_failure", None):
         actions.update(
             unavailable="Restore the identity service before repeating the membership check.",
@@ -531,10 +560,10 @@ def publish_report(
     if stop not in STOP_REASONS:
         stop, gaps = "evidence_gap", ["unsupported_claim"]
     gaps = [gap if gap in LIMITATIONS else "unsupported_claim" for gap in gaps]
-    if state["claims"] and not verified_binding(state).support:
+    if state["claims"] and not verified_binding(state, source=source).support:
         # Once the inventory is gone, even the prior advice about logs or a calculation has expired.
         gaps, stop = ["invalid_binding"], "invalid_binding"
-    gaps = list(dict.fromkeys([*gaps, *propose_findings(state).gaps]))
+    gaps = list(dict.fromkeys([*gaps, *propose_findings(state, source=source).gaps]))
     for decision in decisions:
         if not decision["published"] and decision["reason"] not in gaps:
             gaps.append(decision["reason"])

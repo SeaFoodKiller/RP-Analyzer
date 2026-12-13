@@ -1,9 +1,27 @@
 """Translate the local RP STEP roles only after verifying the owning hierarchy."""
 
+from typing import Protocol
+
 from rp_analyzer_agent.contracts import Request
 from rp_analyzer_agent.shared.skills.attempts import consistent_ownership, identifier, item_id
 
-from .access import Reader, instant, require
+from .access import PAGE_SIZE, Target, instant, require
+
+
+class RPReads(Protocol):
+    """The same binding and page rules apply to a GET and to a recorded response."""
+
+    target: Target
+
+    @property
+    def revoked(self) -> bool: ...
+
+    def get(self, operation: str, suffix: str, target: int, *, page: int | None = None,
+            size: int = PAGE_SIZE) -> dict: ...
+
+
+def require_root(suite: dict) -> None:
+    require(suite.get("parent") is None)
 
 
 def within(row: dict, owner: dict) -> None:
@@ -42,7 +60,7 @@ def domain_item(row: dict, mapping: str, *, nested: bool = False) -> dict:
     )
 
 
-def corroborate_retry(reader: Reader, request: Request, failed: dict) -> dict:
+def corroborate_retry(reader: RPReads, request: Request, failed: dict) -> dict:
     """A missing launch on a prior attempt needs a single corroborating final and suite."""
     launch = request["launchId"]
     response = reader.get("retries", f"/item?filter.eq.launchId={launch}&filter.eq.hasRetries=true"
@@ -73,7 +91,7 @@ def corroborate_retry(reader: Reader, request: Request, failed: dict) -> dict:
     return final
 
 
-def nested_steps(reader: Reader, request: Request, failed: dict, suite: dict) -> list[dict]:
+def nested_steps(reader: RPReads, request: Request, failed: dict, suite: dict) -> list[dict]:
     launch = request["launchId"]
     response = reader.get("children", f"/item?filter.eq.launchId={launch}&page.page=1&page.size=20"
                           "&filter.eq.hasStats=false", launch, page=1)
@@ -103,7 +121,7 @@ def nested_steps(reader: Reader, request: Request, failed: dict, suite: dict) ->
     return children
 
 
-def resolve_items(reader: Reader, request: Request) -> list[dict]:
+def resolve_items(reader: RPReads, request: Request) -> list[dict]:
     target = reader.target
     launch = reader.get("launch", f"/launch/{target.launch}", target.launch)
     require(item_id(launch["id"]) and launch["id"] == target.launch and launch["uuid"] == target.launch_uuid
@@ -126,8 +144,9 @@ def resolve_items(reader: Reader, request: Request) -> list[dict]:
     parent = failed["parent"]
     suite = reader.get("suite", f"/item/{parent}", parent)
     check_item(suite, request)
+    require_root(suite)
     require(suite["id"] == parent and suite["uuid"] != failed["uuid"] and suite["type"] == "SUITE"
-            and suite.get("parent") is None and suite["hasStats"] is True and suite["hasChildren"] is True
+            and suite["hasStats"] is True and suite["hasChildren"] is True
             and suite["hasNestedSteps"] is False)
     within(suite, launch)
     within(failed, suite)

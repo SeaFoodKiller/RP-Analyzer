@@ -1,5 +1,6 @@
 """Read one owner's log stream in descending time order without borrowing retry rows."""
 
+from datetime import datetime
 from hashlib import sha256
 import json
 import re
@@ -8,7 +9,8 @@ from rp_analyzer_agent.contracts import Request
 from rp_analyzer_agent.observation import span
 from rp_analyzer_agent.shared.skills.attempts import consistent_ownership, item_id
 
-from .access import PAGE_SIZE, Reader, Unreadable, instant, require, unique_fields
+from .access import PAGE_SIZE, Unreadable, instant, require, unique_fields
+from .lineage import RPReads
 
 
 def status_assertion(row: dict) -> dict | None:
@@ -32,10 +34,14 @@ def status_assertion(row: dict) -> dict | None:
     return fields
 
 
-def read_pages(reader: Reader, request: Request, item: dict, digests: dict[str, str],
+def within_owner(item: dict, when: datetime) -> bool:
+    """An event at either endpoint still belongs to its direct owner."""
+    return instant(item["eventTime"]) <= when <= instant(item["endTime"])
+
+
+def read_pages(reader: RPReads, request: Request, item: dict, digests: dict[str, str],
                owners: dict[int, int]) -> dict:
     owner = item["id"]
-    start, end = instant(item["eventTime"]), instant(item["endTime"])
     logs, pages, ordered = [], [], []
     previous = total = None
     gaps = []
@@ -60,7 +66,7 @@ def read_pages(reader: Reader, request: Request, item: dict, digests: dict[str, 
             for row in body["content"]:
                 require(item_id(row.get("id")) and "itemId" in row and consistent_ownership(row, request, owner))
                 when = instant(row["time"])
-                require(start <= when <= end, "invalid_time")
+                require(within_owner(item, when), "invalid_time")
                 # An observed owner survives later paging errors. A repeat within this
                 # query invalidates only this query, unlike a second owner for the ID.
                 if row["id"] in owners:

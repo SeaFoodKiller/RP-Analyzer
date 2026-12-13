@@ -1,6 +1,7 @@
 """One read-only ReportPortal investigation. Keep the credential and raw bodies out of graph state."""
 
 from collections.abc import Callable
+from copy import deepcopy
 from datetime import UTC, datetime
 from hashlib import sha256
 import json
@@ -8,12 +9,31 @@ import re
 from time import monotonic
 from uuid import uuid4
 
-from rp_analyzer_agent.contracts import VERSION, Limits, Operation, Request
-from rp_analyzer_agent.shared.skills.attempts import identifier, item_id
+from rp_analyzer_agent.contracts import VERSION, Evidence, Limits, Operation, Request
+from rp_analyzer_agent.shared.skills.attempts import complete_item, event_gap, identifier, item_id, utc_time
 
-from .access import HOST, Reader, Target, Transport, Unreadable, instant, require
+from .access import HOST, PAGE_SIZE, Reader, Target, Transport, Unreadable, instant, require
+from .durable import DurableReader
 from .lineage import resolve_items
-from .logs import read_pages
+from .logs import read_pages, within_owner
+
+
+class RecordedReads:
+    """Reapply the normal hierarchy and page rules without a transport or a new charge."""
+
+    def __init__(self, reader: DurableReader):
+        self.reader = reader
+        self.target = reader.target
+
+    @property
+    def revoked(self) -> bool:
+        return self.reader.revoked
+
+    def get(self, operation: str, suffix: str, target: int, *, page: int | None = None,
+            size: int = PAGE_SIZE) -> dict:
+        saved = self.reader.cached_response(operation, suffix, target, page=page, size=size)
+        require(saved is not None, "unavailable")
+        return saved
 
 
 class RPSource:
@@ -38,6 +58,8 @@ class RPSource:
         self._scope = sha256(json.dumps([self._request, target], sort_keys=True).encode()).hexdigest()
         # One binding and up to two log owners in this local profile.
         self.limits = Limits(actions=3, reads=3, seconds=seconds)
+        self._items: dict[int, dict] = {}
+        self._queries: dict[int, dict] = {}
         self._pending: dict[int, dict] = {}
         self._digests: dict[str, str] = {}
         self._log_owners: dict[int, int] = {}
@@ -48,7 +70,7 @@ class RPSource:
     def snapshot(self) -> dict:
         """Record only the state needed between logical reads. Access is never a saved grant."""
         return {
-            "scope": self._scope, "started": self._started,
+            "scope": self._scope, "started": self._started, "bound": bool(self._items),
             "pending": [{key: row[key] for key in ("id", "eventTime", "endTime")}
                         for row in self._pending.values()],
             "log_owners": [[log, owner] for log, owner in self._log_owners.items()],
@@ -60,6 +82,7 @@ class RPSource:
         """Restore verified progress into a new reader after the worker rechecks current access."""
         require(not self._started and not self._closed and not self._reader.revoked, "denied")
         require(snapshot["scope"] == self._scope, "invalid_scope")
+        require(type(snapshot.get("bound")) is bool, "incompatible")
         require(type(snapshot["started"]) is bool and type(snapshot["log_conflict"]) is bool)
         pending = {}
         for row in snapshot["pending"]:
@@ -84,8 +107,86 @@ class RPSource:
         self._log_owners = owners
         self._digests = digests.copy()
         self.log_conflict = snapshot["log_conflict"]
-        self._reader.denied_owners.update(snapshot["denied_owners"])
         self._reader.access_failure = snapshot["access_failure"]
+        if snapshot["bound"] and not self.access_failure:
+            self._restore_reads(snapshot["denied_owners"])
+        else:
+            self._reader.denied_owners.update(snapshot["denied_owners"])
+            require(self.access_failure or not (self._pending or self._digests), "invalid_binding")
+
+    def _restore_reads(self, denied_owners: list[int]) -> None:
+        """Trust the revision's recorded responses, never a second copy of the graph evidence."""
+        require(self._started and isinstance(self._reader, DurableReader), "invalid_binding")
+        recorded = RecordedReads(self._reader)
+        # A log-only 403 leaves the authorized hierarchy intact. Reinstate every
+        # scoped denial before consulting even the first recorded log page.
+        try:
+            items = resolve_items(recorded, self._request)
+        finally:
+            self._reader.denied_owners.update(denied_owners)
+        self._items = {item["id"]: item for item in items}
+        targets = {item["id"] for item in items if item["type"] == "STEP"} or {items[0]["id"]}
+        for owner, row in self._pending.items():
+            require(owner in targets and all(self._items[owner][key] == value for key, value in row.items()))
+        # Revisit only successful or partial queries. A later page may be ahead of the
+        # graph. It stays in the ledger until the corresponding logical read runs.
+        digests, owners = {}, {}
+        for key, digest in self._digests.items():
+            owner = int(key)
+            require(owner in targets and owner not in self.denied_owners)
+            query = read_pages(recorded, self._request, self._items[owner], digests, owners)
+            require(digests[key] == digest)
+            self._queries[owner] = query
+        require(all(self._log_owners.get(log) == owner for log, owner in owners.items()))
+
+    @property
+    def inventory_size(self) -> int:
+        return len(self._items)
+
+    def matches_item(self, row: Evidence) -> bool:
+        """Compare all translated fields, including the raw role flags, with the resolved detail."""
+        owner = row.get("itemId")
+        target = self._reader.target
+        if owner == target.original and row.get("uuid") != target.original_uuid:
+            return False
+        if not item_id(owner) or owner not in self._items or not complete_item(self._request, row):
+            return False
+        envelope = {"source", "version", "attemptId", "scope", "complete", "redacted", "capturedAt", "itemId"}
+        item = {key: value for key, value in row.items() if key not in envelope}
+        item["id"] = owner
+        # JSON equality distinguishes false from 0, including nested retry links.
+        return json.dumps(item, sort_keys=True) == json.dumps(self._items[owner], sort_keys=True)
+
+    def valid_event_time(self, event: Evidence) -> bool:
+        item = self._items.get(event["itemId"])
+        when = utc_time(event.get("eventTime"))
+        return bool(item and when and within_owner(item, when) and not event_gap(
+            event["eventTime"], event.get("capturedAt"), self._request["cutoff"],
+        ))
+
+    def matches_query(self, query: Evidence, events: list[Evidence]) -> bool:
+        """The owner's page coverage and every retained assertion must match the authorized read."""
+        owner = query["itemId"]
+        read = self._queries.get(owner)
+        if not read or owner in self.denied_owners or self.log_conflict:
+            return False
+        coverage = dict(total=read["total"], returned=len(read["logs"]),
+                        pages=read["pages"], pageSize=read["pageSize"])
+        assertions = {f"log:{row['id']}": row for row in read["logs"] if "assertion" in row}
+        outcome = "partial" if read["outcome"] == "partial" else "complete" if read["logs"] else "empty"
+        if query.get("outcome") != outcome or query.get("coverage") != coverage or len(events) != len(assertions):
+            return False
+        for event in events:
+            row = assertions.get(event["id"])
+            if not (row and self.valid_event_time(event)
+                    and row["time"] == event["eventTime"] and row["page"] == event["page"]
+                    and row["assertion"] == event["assertion"]):
+                return False
+        return True
+
+    @property
+    def publication_authorized(self) -> bool:
+        return self._closed and not self._reader.revoked
 
     @property
     def request(self) -> Request:
@@ -128,11 +229,13 @@ class RPSource:
             if operation == "items" and not self._started and target == request["attemptId"]:
                 self._started = True
                 items = resolve_items(self._reader, request)
+                self._items = {item["id"]: deepcopy(item) for item in items}
                 owners = [item for item in items if item["type"] == "STEP"] or items[:1]
                 self._pending = {item["id"]: item.copy() for item in owners}
                 result = dict(outcome="ok", items=items)
             elif operation == "logs" and target in self._pending:
                 result = read_pages(self._reader, request, self._pending.pop(target), self._digests, self._log_owners)
+                self._queries[target] = deepcopy(result)
             else:
                 raise PermissionError
         except Unreadable as error:
@@ -140,6 +243,7 @@ class RPSource:
                 self.log_conflict = True
                 self._pending.clear()
                 self._digests.clear()
+                self._queries.clear()
             outcome = {"not_found": "unavailable", "budget_exhausted": "timeout"}.get(error.reason, error.reason)
             if outcome not in ("timeout", "unavailable", "denied"):
                 outcome = "invalid"

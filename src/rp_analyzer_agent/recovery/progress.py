@@ -2,6 +2,8 @@
 
 from langgraph.checkpoint.postgres import PostgresSaver
 
+from rp_analyzer_agent.investigation import revalidate_progress
+
 from .database import VERSION, digest, ensure
 
 
@@ -66,8 +68,12 @@ class Progress(PostgresSaver):
         prior = saved.checkpoint if saved else None
         if prior:
             values = prior["channel_values"]
+            # Before the first read there is no source state to restore.
+            ensure("reader_state" in values or not (values.get("steps") or values.get("evidence")))
             if "reader_state" in values:
                 source.restore(values["reader_state"])
+                if "report" not in values:
+                    revalidate_progress(values, source=source)
             # Fork only the verified committed state. Drop pending writes of the previous
             # generation. A completed page ahead of the graph is replayed by the ledger.
             self.put(self.config, prior, saved.metadata, prior["channel_versions"])

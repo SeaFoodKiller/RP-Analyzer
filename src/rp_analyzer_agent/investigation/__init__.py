@@ -61,6 +61,15 @@ def current_access(state: State, source: EvidenceSource, *, withdrawn: str | Non
     }
 
 
+def revalidate_progress(state: Investigation, *, source: EvidenceSource) -> None:
+    """Quarantine a stale subject before another graph action can be charged or issued."""
+    if not valid_request(state["request"], source) or state["version"] != VERSION:
+        raise ValueError("Incompatible investigation scope")
+    has_inventory = bool(state["evidence"]) or bool(state["steps"] and state["steps"][0].get("outcome") == "complete")
+    if has_inventory and not verified_binding(state, source=source).support:
+        raise ValueError("Invalid original attempt")
+
+
 def revalidate_report(state: Investigation, *, source: EvidenceSource) -> Investigation:
     """Recheck a pending report after fresh worker authorization, without issuing another read.
 
@@ -73,6 +82,8 @@ def revalidate_report(state: Investigation, *, source: EvidenceSource) -> Invest
         failure = getattr(source, "access_failure", None)
         if not failure and not valid_request(state["request"], source):
             raise ValueError("Incompatible report scope")
+        if not failure and state["request"]["authority"] == "rp-reader" and not source.publication_authorized:
+            raise ValueError("Missing publication authorization")
         stop_step = state["steps"][-1]
         stop = failure or stop_step["reason"]
         gaps = list(state.get("gaps", stop_step["missing"]))
@@ -83,7 +94,8 @@ def revalidate_report(state: Investigation, *, source: EvidenceSource) -> Invest
         if stop not in ("complete", "evidence_gap") and stop not in gaps:
             gaps.append(stop)
 
-        if visible["evidence"] and not verified_binding(visible).support:
+        bound = bool(visible["evidence"]) or visible["steps"][0].get("outcome") == "complete"
+        if bound and not verified_binding(visible, source=source).support:
             visible.update(current_access(visible, source, withdrawn="invalid_binding"))
             stop, gaps = "invalid_binding", ["invalid_binding"]
         elif visible["evidence"]:
@@ -91,7 +103,7 @@ def revalidate_report(state: Investigation, *, source: EvidenceSource) -> Invest
 
         reviewed = verify_claims(visible, publishing=True, source=source)
         approved = {d["claimId"] for d in reviewed if d["published"]}
-        proposals = propose_findings(visible)
+        proposals = propose_findings(visible, source=source)
         for decision in reviewed:
             if not decision["published"]:
                 gaps.append(decision["reason"])
@@ -117,25 +129,47 @@ def revalidate_report(state: Investigation, *, source: EvidenceSource) -> Invest
 
 def withdraw_unverified_queries(state: Investigation, source: EvidenceSource, gaps: list[str]) -> Investigation:
     """A lost citation invalidates that owner's search. Preserve independent sibling evidence."""
-    binding = verified_binding(state)
+    binding = verified_binding(state, source=source)
+    rp = state["request"]["authority"] == "rp-reader"
+    invalid = set()
+    if rp and binding.support:
+        invalid = {row["id"] for row in state["evidence"]
+                   if row["source"] == "items" and not source.matches_item(row)}
     owners = {row["itemId"] for row in state["evidence"] if row["source"] == "logs"}
     owners.update(step["itemId"] for step in state["steps"]
                   if step.get("operation") == "logs" and step.get("outcome") in ("complete", "empty"))
     denied = getattr(source, "denied_owners", ())
     lost = {owner for owner in owners if owner not in binding.targets or owner in denied
-            or not verified_log_read(state, owner, allow_partial=True)}
-    if not lost:
+            or not verified_log_read(state, owner, allow_partial=True, source=source)}
+    if rp:
+        cited = {ref for step in state["steps"] if step.get("operation") == "logs"
+                 and step.get("itemId") not in lost for ref in step.get("refs", [])}
+        if any(row["source"] == "logs" and "assertion" in row and row["id"] not in cited
+               and not source.valid_event_time(row) for row in state["evidence"]):
+            gaps.append("invalid_time")
+        orphaned = {row["id"] for row in state["evidence"] if row["source"] == "logs" and row["id"] not in cited}
+    else:
+        orphaned = set()
+    if not lost and not invalid and not orphaned:
         return state
-    gaps.append("unsupported_claim")
+    if invalid:
+        gaps.append("invalid_child")
+    if lost or orphaned:
+        gaps.append("unsupported_claim")
 
     def affected(operation: str, owner: int) -> bool:
         return operation in ("reference", "trace") or operation == "logs" and owner in lost
 
     hidden = dict(refs=[], coverage=unknown_coverage(), outcome="invalid")
+    steps = [step | hidden if affected(step.get("operation"), step.get("itemId")) else step
+             for step in state["steps"]]
+    if invalid:
+        steps[0] = steps[0] | {"refs": [ref for ref in steps[0]["refs"] if ref not in invalid]}
     return state | {
-        "evidence": [row for row in state["evidence"] if not affected(row["source"], row["itemId"])],
-        "steps": [step | hidden if affected(step.get("operation"), step.get("itemId")) else step
-                  for step in state["steps"]],
+        "evidence": [row for row in state["evidence"]
+                     if row["id"] not in invalid and row["id"] not in orphaned
+                     and not affected(row["source"], row["itemId"])],
+        "steps": steps,
     }
 
 
@@ -225,7 +259,13 @@ def build_graph(
         with span("review_before_report" if final else "verify_claims") as detail:
             access = current_access(state, evidence_source, withdrawn=rp.access_failure if rp else None)
             visible = state | access
-            review = propose_findings(visible)
+            if rp and visible["evidence"]:
+                gaps = list(visible["gaps"])
+                retained = withdraw_unverified_queries(visible, rp, gaps)
+                if retained is not visible:
+                    visible = retained | {"gaps": gaps}
+                    access.update(steps=visible["steps"], evidence=visible["evidence"])
+            review = propose_findings(visible, **authority)
             decisions = verify_claims(visible | {"claims": review.claims}, **authority)
             for decision in decisions:
                 record_decision(decision)

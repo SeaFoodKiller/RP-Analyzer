@@ -73,6 +73,16 @@ class Ledger:
                and row["snapshot"] == self.snapshot)
         return row
 
+    def check_suite_projection(self) -> None:
+        """An old null can also mean an object was discarded. Even a later
+        checkpoint or a stored report cannot resolve that uncertainty.
+        """
+        ambiguous = self.db.execute("""
+            SELECT 1 FROM attempts WHERE job=%s AND revision=%s AND operation='suite' AND outcome='ok'
+              AND response @> '{"parent": null}' AND NOT response @> '{"rootVerified": true}'
+        """, self.ids).fetchone()
+        ensure(not ambiguous)
+
     def claim(self, takeover: int | None) -> dict:
         with self.db.transaction():
             ensure(self.settings()["enabled"], "paused")
@@ -81,6 +91,8 @@ class Ledger:
                 return row
             ensure(row["state"] in ("ready", "running"))
             ensure(row["state"] == "ready" or takeover == row["generation"], "busy")
+            if row["generation"]:
+                self.check_suite_projection()
             ensure(row["seconds_left"] > 0, "expired")
             n = self.db.execute("""
                 SELECT count(*) AS n, coalesce(max(seq),0) AS last FROM attempts WHERE job=%s AND revision=%s
@@ -95,18 +107,24 @@ class Ledger:
         return row
 
     @contextmanager
-    def owned(self):
+    def owned(self, *, allow_expired: bool = False):
         with self.db.transaction():
             ensure(self.settings()["enabled"], "paused")
             row = self.locked()
             ensure(row["state"] == "running" and row["execution"] == self.execution
                    and row["generation"] == self.generation, "stale")
-            ensure(row["seconds_left"] > 0, "expired")
+            ensure(allow_expired or row["seconds_left"] > 0, "expired")
             yield row
 
     def left(self) -> tuple[int, float]:
-        with self.owned() as row:
-            return self.spec["http_limit"] - row["used"], float(row["seconds_left"])
+        with self.owned(allow_expired=True) as row:
+            # Sample the deadline after acquiring the lock. A SELECT FOR UPDATE
+            # can evaluate its projection before it finishes waiting for a writer.
+            remaining = self.db.execute(
+                "SELECT extract(epoch FROM %s::timestamptz-clock_timestamp()) AS seconds",
+                (row["deadline"],),
+            ).fetchone()
+            return self.spec["http_limit"] - row["used"], float(remaining["seconds"])
 
     def action(self, step, operation, target):
         with self.owned():
@@ -132,8 +150,6 @@ class Ledger:
         self.attempt = dict(seq=seq, operation=operation, path=path, target=target, page=page,
                             remaining=self.spec["http_limit"] - seq)
         self.event("reserved", **self.attempt)
-        # A paused worker may have lost ownership between reservation and transport.
-        self.left()
 
     def sent(self):
         self.event("sent", **self.attempt)
@@ -141,7 +157,9 @@ class Ledger:
     def save(self, outcome, response=None):
         seq = self.attempt["seq"]
         checksum = digest([*self.ids, seq, self.snapshot, self.attempt["path"], outcome, response])
-        with self.owned():
+        # The owner may record that time ran out before dispatch. Never refund
+        # the slot or let a superseded execution settle its old reservations.
+        with self.owned(allow_expired=outcome == "not_sent"):
             written = self.db.execute("""
                 UPDATE attempts SET outcome=%s,response=%s,checksum=%s,saved_at=clock_timestamp()
                 WHERE job=%s AND revision=%s AND seq=%s AND execution=%s AND outcome='unknown'
@@ -156,7 +174,7 @@ class Ledger:
     def cached(self, path: str) -> tuple[str, dict | None] | None:
         with self.owned():
             saved = self.db.execute("""
-                SELECT * FROM attempts WHERE job=%s AND revision=%s AND path=%s AND outcome<>'unknown'
+                SELECT * FROM attempts WHERE job=%s AND revision=%s AND path=%s AND outcome NOT IN ('unknown','not_sent')
                 ORDER BY seq DESC LIMIT 1
             """, (*self.ids, path)).fetchone()
         if saved:
@@ -199,6 +217,7 @@ class Ledger:
         ensure(outcome == "ok", outcome)
         with self.db.transaction():
             ensure(self.locked()["state"] == "committed")
+            self.check_suite_projection()
             saved = self.db.execute("SELECT * FROM reports WHERE job=%s AND revision=%s", self.ids).fetchone()
             ensure(saved and saved["checksum"] == digest(
                 [*self.ids, self.spec, self.snapshot, saved["report_id"], saved["result"]]))
