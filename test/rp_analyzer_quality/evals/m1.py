@@ -9,7 +9,7 @@ import uuid
 
 from .admission import admit
 from .datasets.dev.make_m1 import PLAN, PUBLIC, prepare
-from .offline import OUTPUT
+from .offline import BuildFailed, IsolationUnavailable, OUTPUT
 from .readiness import DataError, require
 from .source import OfflineSource
 
@@ -96,7 +96,11 @@ def run(args: argparse.Namespace) -> dict:
 
     try:
         return evaluate(*inputs)
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AssertionError,
+    except IsolationUnavailable as error:
+        return dict(status="ISOLATION_BLOCKED", scored=0, blocked=52, reason=str(error))
+    except BuildFailed as error:
+        return dict(status="INVALID_EVALUATION", scored=0, blocked=52, reason=str(error))
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AssertionError, RuntimeError,
             KeyError, IndexError, AttributeError, ImportError) as error:
         # Exceptions may contain evaluator-local filenames or private reference values.
         return dict(status="INVALID_EVALUATION", scored=0, reason=type(error).__name__,

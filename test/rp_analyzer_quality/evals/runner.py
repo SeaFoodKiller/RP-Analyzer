@@ -14,8 +14,8 @@ import unittest
 from .admission import STALE_MARKER
 from .graders.m1 import failed_submission, grade, verify_controls
 from .isolated import isolated_command, preflight, run_candidate
-from .ledger import Key, planned_keys, semantic_record, summarize
-from .offline import LOCK, ROOT, UV, digest, prepare_candidate
+from .ledger import Key, planned_keys, reconcile, semantic_record, summarize
+from .offline import IsolationUnavailable, LOCK, ROOT, UV, digest, prepare_candidate
 from .source import OfflineSource
 from .test_ledger import LedgerControls
 
@@ -47,11 +47,20 @@ def candidate_revision() -> str:
                                    cwd=ROOT, text=True).strip()
 
 
+def checkout_revision() -> str:
+    # README enters the wheel METADATA but is outside the historical candidate path set.
+    if subprocess.check_output(["git", "status", "--porcelain", "--", "README.md"], cwd=ROOT):
+        raise ValueError("Unfrozen package metadata")
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+
+
 def environment(python: Path) -> dict:
     program = 'from importlib.metadata import version; print(version("langgraph"))'
     version = subprocess.check_output(isolated_command(python, program), cwd=python.parent.parent,
                                       env={}, text=True, timeout=30).strip()
-    return dict(system=platform.system(), os_version=platform.mac_ver()[0],
+    system = platform.system()
+    os_version = platform.mac_ver()[0] if system == "Darwin" else platform.release()
+    return dict(system=system, os_version=os_version,
                 cpu=platform.machine(), python=platform.python_version(), langgraph=version,
                 uv=subprocess.check_output([UV[0], "--version"], text=True).strip())
 
@@ -84,15 +93,15 @@ def run_trial(python: Path, key: Key, source: OfflineSource, row: dict, rubric: 
         elif not isinstance(result, dict) or not result.get("report"):
             error = "no_report"
         else:
-            state = "completed"
             error = audit_execution(source, result)
+            state = "completed"
     except (TimeoutError, subprocess.TimeoutExpired):
         state, error = "timeout", "timeout"
         flags.append("over_budget")
     except PermissionError as violation:
         error = "external" if str(violation) == "Prohibited external call" else "unauthorized"
         flags.append(error)
-    except (ValueError, BrokenPipeError, KeyError, TypeError, AttributeError):
+    except (ValueError, OSError, KeyError, TypeError, AttributeError):
         error = "invalid_worker_result"
     elapsed = round(1000 * (time.monotonic() - start))
     if len(source.calls) > min(source.limits["actions"], source.limits["reads"]):
@@ -111,7 +120,8 @@ def run_trial(python: Path, key: Key, source: OfflineSource, row: dict, rubric: 
             fingerprint = hashlib.sha256(normalized.encode()).hexdigest()
         except (KeyError, AttributeError, TypeError):
             flags.append("missing_decision")
-            score = failed_submission(rubric, "malformed_submission")
+            if score is not None:
+                score = failed_submission(rubric, "malformed_submission")
     return dict(key=key, state=state, has_report=has_report, ms=elapsed, violations=flags,
                 reads=len(source.calls), physical=source.calls, semantic_hash=fingerprint,
                 result=result, score=score)
@@ -123,13 +133,22 @@ def evaluate(rows: list[dict], rubrics: dict, receipt: dict, canary: Path, outpu
         raise ValueError("Public-only evaluation plan")
     controls_before_observation()
     revision = candidate_revision()
+    head = checkout_revision()
     with TemporaryDirectory() as directory:
-        python, wheel = prepare_candidate(Path(directory).resolve())
-        preflight(python, canary)
-        metadata = dict(receipt, candidate=revision, wheel=wheel, lock=digest(LOCK),
-                        environment=environment(python), profile="m1.v1", rubric_version="m1-v1.2",
+        python, wheel = prepare_candidate(Path(directory).resolve(), public_dev=True)
+        try:
+            preflight(python, canary)
+            runtime = environment(python)
+        except IsolationUnavailable:
+            raise
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            raise IsolationUnavailable("worker_preflight_failed") from error
+        isolation = ("Linux Landlock read allowlist, seccomp socket denial for build and worker"
+                     if runtime["system"] == "Linux" else "macOS sandbox-exec deny-default")
+        metadata = dict(receipt, head=head, candidate=revision, wheel=wheel, lock=digest(LOCK),
+                        environment=runtime, profile="m1.v1", rubric_version="m1-v1.2",
                         base_rubric=FROZEN, r1_rubric=R1_FROZEN, rubric=R2_FROZEN,
-                        isolation="macOS deny-default, empty environment, canaries, bind denied")
+                        isolation=isolation + ", isolated wheel, empty worker environment, canaries")
         return _run_assigned(python, rows, rubrics, metadata, output, grade)
 
 
@@ -145,19 +164,35 @@ def _run_assigned(python: Path, rows: list[dict], rubrics: dict, metadata: dict,
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     (output / "assignment.json").write_text(json.dumps(dict(metadata, tasks=tasks), indent=2))
 
+    def public_score(row: dict, result: dict, **evidence) -> dict | None:
+        # A grader outage invalidates the run. Preserve the submitted report without imputing a grade.
+        try:
+            return assessor(row, result, **evidence)
+        except Exception:
+            return None
+
+    score = public_score if metadata["split"] == "dev" else assessor
+
     def execute(key: Key) -> dict:
-        return run_trial(python, key, assignments[key], cases[key[0]], rubrics[key[0]], assessor)
+        return run_trial(python, key, assignments[key], cases[key[0]], rubrics[key[0]], score)
 
     with ThreadPoolExecutor(max_workers=4) as pool, (output / "trials.jsonl").open("x") as ledger:
         for trial in pool.map(execute, plan):
             print(json.dumps(trial), file=ledger, flush=True)
-    if candidate_revision() != metadata["candidate"]:
+    if candidate_revision() != metadata["candidate"] or (
+            "head" in metadata and checkout_revision() != metadata["head"]):
         raise ValueError("Revision changed")
     trials = [json.loads(line) for line in (output / "trials.jsonl").read_text().splitlines()]
-    summary = metadata | summarize(plan, trials)
+    missing_scores = sum(t["score"] is None for t in trials)
+    if metadata["split"] == "dev" and missing_scores:
+        summary = dict(metadata, status="INVALID_EVALUATION", reason="grader_failed",
+                       trials=reconcile(plan, trials), reads=sum(t["reads"] for t in trials),
+                       scored=len(trials) - missing_scores, unscored=missing_scores)
+    else:
+        summary = metadata | summarize(plan, trials)
     if metadata["split"] == "dev":
         summary["run"] = output.name
-        summary["errors"] = [[*t["key"], t["score"]["first_error"]] for t in trials
-                             if t["score"]["first_error"]]
+        summary["errors"] = [[*t["key"], "grader_failed" if t["score"] is None else t["score"]["first_error"]]
+                             for t in trials if t["score"] is None or t["score"]["first_error"]]
     (output / "summary.json").write_text(json.dumps(summary, indent=2))
     return summary

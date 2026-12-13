@@ -74,7 +74,7 @@ class ExportBoundary(unittest.TestCase):
 
     def test_raw_fields_do_not_reach_the_batch_or_inherited_cloud_exporters(self):
         step = dict(SENTINELS, step=1, action="run", operation="logs", skill="read_attempt_logs",
-                    reason="obtain_assertion", outcome="empty", coverage=dict(total=0, returned=0))
+                    reason="obtain_assertion", outcome="empty", coverage=dict(total=0, returned=0, pages=[1], pageSize=20))
         decision = dict(SENTINELS, claimId="logs_empty", disposition="verified", reason="complete_empty",
                         checked=[SENTINELS["restricted"]])
         result = dict(SENTINELS, steps=[step, dict(action="stop", step=2)], decisions=[decision],

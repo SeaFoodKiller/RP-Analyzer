@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from .offline import ROOT, SANDBOX
+from .offline import IsolationUnavailable, LINUX_LAUNCHER, ROOT, SANDBOX
 from .source import OfflineSource
 
 BRIDGE = Path(__file__).with_name("worker.py")
@@ -19,6 +19,10 @@ def isolated_command(python: Path, program: str) -> list[str]:
     interpreter = Path(sys.base_prefix).resolve()
     if ROOT in runtime.parents or runtime == ROOT or not (runtime / "pyvenv.cfg").is_file():
         raise ValueError("An installed wheel outside the checkout is required")
+    if sys.platform == "linux":
+        return [str(python), "-I", "-B", "-S", "-u", "-c", LINUX_LAUNCHER.read_text(), "worker", program]
+    if sys.platform != "darwin" or not Path(SANDBOX).is_file():
+        raise IsolationUnavailable("worker_isolation_unavailable")
     profile = f"""
     (version 1)
     (deny default)
@@ -62,12 +66,14 @@ print("isolated")
 def preflight(python: Path, evaluator_canary: Path) -> None:
     markers = [ROOT / "AGENTS.md", BRIDGE, evaluator_canary]
     if any(not path.is_file() or path.stat().st_size == 0 for path in markers):
-        raise ValueError("Missing isolation canary")
+        raise IsolationUnavailable("missing_isolation_canary")
     run = subprocess.run(isolated_command(python, PREFLIGHT), cwd=python.parent.parent,
                          env={}, input=json.dumps([str(p.resolve()) for p in markers]),
                          text=True, capture_output=True, timeout=30)
     if run.returncode or run.stdout.strip() != "isolated":
-        raise ValueError(f"Candidate isolation unproven (exit {run.returncode})")
+        failures = {11: "worker_file_readable", 12: "worker_socket_allowed",
+                    20: "worker_seccomp_unavailable", 21: "worker_landlock_unavailable"}
+        raise IsolationUnavailable(failures.get(run.returncode, "worker_preflight_failed"))
 
 
 def run_candidate(python: Path, source: OfflineSource) -> dict:
