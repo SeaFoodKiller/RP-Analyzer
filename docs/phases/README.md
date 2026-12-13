@@ -6,8 +6,8 @@ Five delivery milestones share one evidence contract. The research track runs in
 
 | Milestone and HLD | Delivery status | Outcome to demonstrate | Next decision |
 | --- | --- | --- | --- |
-| [M0 · Technical Feasibility](M0.md) | Awaiting Acceptance | [Second-line review of 1170b2c](M0_REVIEW.md) | Owner decision on the offline subset only. Live and provider gaps remain open. |
-| [M1 · Investigation Foundation](M1.md) | Planned | An offline LangGraph baseline with traceable claim decisions, deterministic replay and independent blind grading | Can a reviewer reconstruct a finding and its grade without a model or trace service? |
+| [M0 · Technical Feasibility](M0.md) | [Offline subset accepted](M1_HANDOFF.md#scope-and-revisions) | [Second-line review of 1170b2c](M0_REVIEW.md) | Live and provider gaps remain open. |
+| [M1 · Investigation Foundation](M1.md) | In Progress | [M1-FIX-01 handoff](M1_FIX_01_HANDOFF.md) and [independent evaluation](../evaluation/M1_FIX_01_INDEPENDENT.md) | Core awaits second-line review. Public 52/52, same-group P.2-R1 8/8. Paired research remains inconclusive. |
 | [M2 · Read-only Pilot](M2.md) | Planned | Authorized RP evidence, recoverable processing, CI and a rollback drill | Can a bounded model be compared safely? |
 | [M3 · Production Agent](M3.md) | Planned | A measured comparison, an operating decision and a reversible rollout plan | Enable for a defined scope, revise, or keep the workflow |
 | [M4 · Domain Expansion](M4.md) | Planned | Versioned knowledge and isolated project and domain extensions | Which bindings and rules may be reused? |

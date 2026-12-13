@@ -6,7 +6,8 @@ from ..rubrics.public import PUBLIC
 from .examples import EVENT, UNKNOWN, claim, denied_example, evidence, mechanism_example, record, step
 from .m1 import grade
 
-BROAD = PUBLIC["K08"] | {"gaps": ["invalid_assertion"]}
+# Pin the witness for the source-substitution control independently of its mutable rows.
+BROAD = PUBLIC["K08"] | {"gaps": ["invalid_assertion"], "assertion_source": "assertion"}
 BETWEEN = "2026-12-01T10:00:45Z"
 
 

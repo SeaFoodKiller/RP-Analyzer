@@ -5,6 +5,15 @@ from typing import Literal, NotRequired, Protocol, TypedDict
 
 VERSION = "m1.v1"
 AMOUNT_RULE = "synthetic-amount-v1"
+# Only a calculation's read step reports coverage. A returned batch has one shape.
+CALCULATION_BATCH_FIELDS = {
+    "id", "source", "version", "scope", "attemptId", "itemId", "eventTime", "capturedAt",
+    "complete", "redacted", "outcome", "rows",
+}
+CALCULATION_ROW_FIELDS = (
+    "id", "attemptId", "assertionId", "time", "currency", "snapshot", "source", "version",
+    "rule", "quantity", "unit", "validFrom", "validUntil", "side",
+)
 type Operation = Literal["items", "logs", "reference", "trace"]
 type Outcome = Literal["complete", "empty", "partial", "denied", "unavailable", "timeout", "invalid"]
 
