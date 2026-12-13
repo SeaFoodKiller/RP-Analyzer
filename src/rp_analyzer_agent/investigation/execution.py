@@ -206,6 +206,10 @@ def execute_read(
     if clock() >= deadline:
         return Read("timeout")
     if source.permitted(operation) is not True:
+        if request["authority"] == "rp-reader":
+            failure = getattr(source, "access_failure", None)
+            if failure in ("timeout", "unavailable", "invalid"):
+                return Read(failure)
         return Read("denied")
     if not isinstance(payload, dict):
         return Read("invalid")

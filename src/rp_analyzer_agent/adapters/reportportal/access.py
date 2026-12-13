@@ -115,9 +115,13 @@ class Reader:
         self.deadline = clock() + seconds
         self.limit = http_limit
         self.requests: list[dict] = []
-        self.revoked = False
+        self.access_failure: str | None = None
         self.denied_owners: set[int] = set()
         self.root = f"/api/v1/{target.project}"
+
+    @property
+    def revoked(self) -> bool:
+        return self.access_failure is not None
 
     @property
     def remaining(self) -> int:
@@ -147,7 +151,7 @@ class Reader:
                     if status == 403 and operation == "logs":
                         self.denied_owners.add(target)
                     elif operation != "bff":
-                        self.revoked = True
+                        self.access_failure = "denied"
                     raise Unreadable("denied")
                 require(self.clock() < self.deadline and status is not None, "timeout")
                 require(status != 404, "not_found")
@@ -182,11 +186,13 @@ class Reader:
         raise Unreadable(record["outcome"])
 
     def check_membership(self) -> None:
-        require(not self.revoked, "denied")
+        if self.access_failure:
+            raise Unreadable(self.access_failure)
         try:
             self._attempt("identity", "/api/users")
-        except Unreadable:
-            self.revoked = True
+        except Unreadable as error:
+            # Fail closed on an unreachable identity service without inventing a denial.
+            self.access_failure = error.reason
             raise
 
     def get(self, operation: str, suffix: str, target: int, *, page: int | None = None,

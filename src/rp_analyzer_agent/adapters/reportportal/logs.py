@@ -32,11 +32,11 @@ def status_assertion(row: dict) -> dict | None:
     return fields
 
 
-def read_pages(reader: Reader, request: Request, item: dict, digests: dict[str, str]) -> dict:
+def read_pages(reader: Reader, request: Request, item: dict, digests: dict[str, str],
+               owners: dict[int, int]) -> dict:
     owner = item["id"]
     start, end = instant(item["eventTime"]), instant(item["endTime"])
     logs, pages, ordered = [], [], []
-    seen = set()
     previous = total = None
     gaps = []
     while total is None or len(logs) < total:
@@ -46,7 +46,9 @@ def read_pages(reader: Reader, request: Request, item: dict, digests: dict[str, 
             body = reader.get("logs", path, owner, page=page)
         except Unreadable as error:
             # A transport failure preserves earlier pages. Denial withdraws the whole query.
-            if not pages or error.reason not in ("timeout", "not_found", "unavailable", "budget_exhausted"):
+            if reader.revoked or not pages or error.reason not in (
+                "timeout", "not_found", "unavailable", "budget_exhausted",
+            ):
                 raise
             gaps.extend((error.reason, "partial"))
             break
@@ -56,12 +58,18 @@ def read_pages(reader: Reader, request: Request, item: dict, digests: dict[str, 
             require(total is None or total == reported, "invalid")
             total = reported
             for row in body["content"]:
-                require(item_id(row.get("id")) and row["id"] not in seen
-                        and "itemId" in row and consistent_ownership(row, request, owner))
+                require(item_id(row.get("id")) and "itemId" in row and consistent_ownership(row, request, owner))
                 when = instant(row["time"])
-                require(start <= when <= end and (previous is None or when < previous), "invalid_time")
+                require(start <= when <= end, "invalid_time")
+                # An observed owner survives later paging errors. A repeat within this
+                # query invalidates only this query, unlike a second owner for the ID.
+                if row["id"] in owners:
+                    if owners[row["id"]] != owner:
+                        raise Unreadable("conflict")
+                    raise Unreadable("invalid_binding")
+                owners[row["id"]] = owner
+                require(previous is None or when < previous, "invalid_time")
                 previous = when
-                seen.add(row["id"])
                 ordered.append([row["id"], owner, row["time"]])
                 log = dict(id=row["id"], itemId=owner, time=when.isoformat(), page=page)
                 try:

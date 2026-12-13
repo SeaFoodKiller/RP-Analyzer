@@ -460,6 +460,11 @@ def publish_report(
         "invalid_scope": "Confirm the source project, environment and launch.",
         "crossed_launch": "Confirm the step belongs to the original launch.",
     }
+    if state["request"].get("authority") == "rp-reader" and getattr(source, "access_failure", None):
+        actions.update(
+            unavailable="Restore the identity service before repeating the membership check.",
+            timeout="Check identity service response time and the timeout before retrying.",
+        )
     from rp_analyzer_agent.observation import record_decision, span
 
     with span("verify_publication"):

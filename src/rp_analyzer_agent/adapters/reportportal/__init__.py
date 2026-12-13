@@ -33,7 +33,7 @@ class RPSource:
         self.limits = Limits(actions=3, reads=3, seconds=seconds)
         self._pending: dict[int, dict] = {}
         self._digests: dict[str, str] = {}
-        self._seen_log_ids: set[int] = set()
+        self._log_owners: dict[int, int] = {}
         self.log_conflict = False
         self._started = False
         self._closed = False
@@ -42,6 +42,10 @@ class RPSource:
     def request(self) -> Request:
         return self._request.copy()
 
+    @property
+    def access_failure(self) -> str | None:
+        return self._reader.access_failure
+
     def is_authorized(self, request: Request) -> bool:
         return (not self._reader.revoked and request == self._request
                 and all(type(request[k]) is type(v) for k, v in self._request.items()))
@@ -49,15 +53,15 @@ class RPSource:
     def permitted(self, operation: Operation) -> bool:
         return operation in ("items", "logs") and not self._reader.revoked
 
-    def authorize_publication(self) -> bool:
+    def recheck_publication_access(self) -> None:
+        """Close the reader and retain any failure for the final evidence review."""
         self._closed = True
         try:
             if self._bff is not None:
                 self._reader.navigation(self._bff)
             self._reader.check_membership()
-            return True
-        except Unreadable:
-            return False
+        except Unreadable as error:
+            self._reader.access_failure = self.access_failure or error.reason
 
     def read(self, operation: Operation, target: int) -> dict:
         if self._closed or not self.permitted(operation) or not item_id(target):
@@ -71,18 +75,14 @@ class RPSource:
                 self._pending = {item["id"]: item.copy() for item in owners}
                 result = dict(outcome="ok", items=items)
             elif operation == "logs" and target in self._pending:
-                result = read_pages(self._reader, request, self._pending.pop(target), self._digests)
-                # Log IDs are global. A collision makes both owners' observations unusable.
-                ids = {row["id"] for row in result["logs"]}
-                if not ids.isdisjoint(self._seen_log_ids):
-                    self.log_conflict = True
-                    self._pending.clear()
-                    self._digests.clear()
-                    raise Unreadable("conflict")
-                self._seen_log_ids.update(ids)
+                result = read_pages(self._reader, request, self._pending.pop(target), self._digests, self._log_owners)
             else:
                 raise PermissionError
         except Unreadable as error:
+            if error.reason == "conflict":
+                self.log_conflict = True
+                self._pending.clear()
+                self._digests.clear()
             outcome = {"not_found": "unavailable", "budget_exhausted": "timeout"}.get(error.reason, error.reason)
             if outcome not in ("timeout", "unavailable", "denied"):
                 outcome = "invalid"

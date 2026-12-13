@@ -22,7 +22,7 @@ class State(Investigation):
     repeat: bool
 
 
-def current_access(state: State, source: EvidenceSource, *, withdrawn: bool = False) -> dict:
+def current_access(state: State, source: EvidenceSource, *, withdrawn: str | None = None) -> dict:
     """On revocation withdraw the affected evidence before any further review."""
     used = {row["source"] for row in state["evidence"]}
     revoked = {op for op in sorted(used) if source.permitted(op) is not True}
@@ -43,9 +43,9 @@ def current_access(state: State, source: EvidenceSource, *, withdrawn: bool = Fa
         revoked.add("trace")
     hidden = {"refs": [], "coverage": unknown_coverage()}
     if state["request"].get("authority") == "rp-reader":
-        hidden["outcome"] = "invalid" if conflict else "denied"
+        hidden["outcome"] = withdrawn if withdrawn in ("denied", "timeout", "unavailable") else "invalid"
     return {
-        "gaps": [*state["gaps"], "conflict" if conflict else "denied"],
+        "gaps": [withdrawn] if withdrawn else [*state["gaps"], "conflict" if conflict else "denied"],
         "evidence": [row for row in state["evidence"] if row["source"] not in revoked],
         "steps": [
             step | hidden if step.get("operation") in revoked else step
@@ -66,11 +66,20 @@ def investigate(
         raise ValueError("Invalid investigation limits")
     deadline = clock() + limits["seconds"]
     # Keep the offline verification boundary independent of connected adapters.
-    authority = {"source": evidence_source} if request.get("authority") == "rp-reader" else {}
+    rp = None
+    if request.get("authority") == "rp-reader":
+        from rp_analyzer_agent.adapters.reportportal import RPSource
+
+        if isinstance(evidence_source, RPSource):
+            rp = evidence_source
+    authority = {"source": rp} if rp else {}
 
     def choose_check(state: State) -> dict:
         with span("choose_check", **state["remaining"]) as detail:
-            checks, gaps = resolve_checks(state, evidence_source)
+            if rp and rp.access_failure:
+                checks, gaps = [], [rp.access_failure]
+            else:
+                checks, gaps = resolve_checks(state, evidence_source)
             gaps = list(dict.fromkeys(state["gaps"] + gaps))
             if checks and clock() >= deadline:
                 gaps.append("budget_exhausted")
@@ -102,9 +111,9 @@ def investigate(
         return {"evidence": state["evidence"] + read.evidence, "remaining": remaining,
                 "steps": state["steps"] + [step], "gaps": state["gaps"] + gaps, "repeat": read.retry}
 
-    def review_findings(state: State, *, final: bool = False, withdrawn: bool = False) -> dict:
+    def review_findings(state: State, *, final: bool = False) -> dict:
         with span("review_before_report" if final else "verify_claims") as detail:
-            access = current_access(state, evidence_source, withdrawn=withdrawn)
+            access = current_access(state, evidence_source, withdrawn=rp.access_failure if rp else None)
             visible = state | access
             review = propose_findings(visible)
             decisions = verify_claims(visible | {"claims": review.claims}, **authority)
@@ -118,18 +127,16 @@ def investigate(
 
     def report(state: State) -> dict:
         # Permissions may have changed after the last verification.
-        withdrawn = False
-        if request.get("authority") == "rp-reader":
-            from rp_analyzer_agent.adapters.reportportal import RPSource
-
-            if isinstance(evidence_source, RPSource) and state["steps"]:
-                with span("recheck_access") as detail:
-                    withdrawn = not evidence_source.authorize_publication()
-                    detail["outcome"] = "denied" if withdrawn else "ok"
-        updates = review_findings(state, final=True, withdrawn=withdrawn)
+        if rp and state["steps"] and not rp.access_failure:
+            with span("recheck_access") as detail:
+                rp.recheck_publication_access()
+                detail["outcome"] = rp.access_failure or "ok"
+        updates = review_findings(state, final=True)
         state = state | updates
         route = state["route"]
-        if "denied" in state["gaps"]:
+        if rp and rp.access_failure:
+            route = route | {"reason": rp.access_failure, "missing": [rp.access_failure]}
+        elif "denied" in state["gaps"]:
             route = route | {"reason": "denied"}
         stop = route["reason"]
         gaps = list(dict.fromkeys(state["gaps"]))
