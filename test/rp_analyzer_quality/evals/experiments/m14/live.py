@@ -1,4 +1,4 @@
-"""M1-CLOSE-02 only. The offline study and historical releases grant no live permission."""
+"""Guarded transport and journal. The offline study and historical releases grant no live permission."""
 
 import argparse
 from collections import Counter
@@ -53,11 +53,11 @@ def records(path: Path) -> list[dict]:
     return [strict_json(line) for line in raw.splitlines()]
 
 
-def execution_plan(root: Path) -> dict:
+def execution_plan(root: Path, *, series: str = 'm1-close-02') -> dict:
     candidate = candidate_revision()
     hashes, wheels = {}, set()
     for field, label in (("baseline", "base"), ("mock", "mock")):
-        folder = root / (label + "-m1-close-02")
+        folder = root / (label + "-" + series)
         plan = strict_json((folder / "plan.json").read_bytes())
         require(plan["candidate"] == candidate and plan["mode"] == field
                 and summary(folder)["status"] == "RECONCILED", "offline prerequisite")
@@ -72,10 +72,10 @@ def execution_plan(root: Path) -> dict:
                 research_exception=True, **LIMITS, **hashes)
 
 
-def released(folder: Path, manifest: str) -> None:
+def released(folder: Path, manifest: str, *, run: str = RUN, study: str = STUDY) -> None:
     """Separate, exact-plan records from the reviewer and the authorized executor."""
-    require(folder.name == RUN and digest(folder / "plan.json") == manifest, "unbound plan")
-    common = dict(study=STUDY, manifest=manifest)
+    require(folder.name == run and digest(folder / "plan.json") == manifest, "unbound plan")
+    common = dict(study=study, manifest=manifest)
     for name in ("admission", "release"):
         path = folder / (name + ".json")
         private_file(path)
@@ -85,7 +85,7 @@ def released(folder: Path, manifest: str) -> None:
             require(type(wins) is int and 0 <= wins < 16, "NO_HEADROOM")
             expected = dict(**common, reviewer="m14_eval", admitted=True, baseline=wins)
         else:
-            expected = dict(**common, executor="delivery-lead", run=RUN, owner_authorized=True)
+            expected = dict(**common, executor="delivery-lead", run=run, owner_authorized=True)
         require(trials.fingerprint(decision) == trials.fingerprint(expected), "release mismatch")
 
 
@@ -103,15 +103,21 @@ def same_investigation(actual: dict, admitted: dict) -> bool:
 class Journal:
     """The exclusive lock covers recovery, fresh investigations, dispatch and durable display."""
 
-    def __init__(self, folder: Path, manifest: str):
+    def __init__(self, folder: Path, manifest: str, *, suffix: list | None = None, dry: bool = False):
         self.folder, self.manifest = folder, manifest
-        self.queue = list(ORDER)
+        self.suffix = suffix is not None
+        self.dry = dry
+        self.queue = list(ORDER if suffix is None else suffix)
+        self.planned = Counter(k[2] for k in self.queue)
+        self.started, self.permitted = set(), set()
+        self.stop_reason = None
         self.pending = None
         self.stopped = set()
         self.counts = {arm: Counter() for arm in ["A", *PROFILES]}
         self.outages = 0
         self.delay = 0
-        self.lock = (folder / "reservations.jsonl").open("a")
+        reservation = folder / "reservations.jsonl"
+        self.lock = reservation.open("rb" if reservation.exists() else "a")
         try:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.recover()
@@ -122,53 +128,168 @@ class Journal:
     def close(self):
         self.lock.close()
 
+    def halt(self, reason: str) -> None:
+        """Keep the first delivery stop. An authorized fallback does not lift it."""
+        if self.stop_reason is None:
+            self.stop_reason = reason
+        self.stopped.update(PROFILES)
+        self.queue.clear()
+
+    def start(self, key: tuple) -> None:
+        require(self.queue and key == self.queue[0] and key not in self.started, "duplicate start")
+        append(self.folder / "starts.jsonl", dict(key=key, manifest=self.manifest))
+        self.started.add(key)
+
+    def record_permit(self, key: tuple, request: str) -> None:
+        require(self.pending == key and key not in self.permitted, "duplicate permit")
+        append(self.folder / "permits.jsonl", dict(key=key, manifest=self.manifest, request_sha256=request))
+        self.permitted.add(key)
+
+    def record_unsent(self, key: tuple, reason: str) -> dict:
+        require(key not in self.permitted, "permit already consumed")
+        append(self.folder / "not_sent.jsonl", dict(key=key, manifest=self.manifest, reason=reason))
+        return dict(status="BLOCKED", reason=reason, live_sends=0, mock_sends=0, usage=None)
+
+    def _index(self, name: str) -> dict:
+        entries = records(self.folder / (name + ".jsonl"))
+        indexed = {tuple(row.get("key", [])): row for row in entries}
+        require(len(indexed) == len(entries) and list(indexed) == [k for k in self.queue if k in indexed],
+                "duplicate, unassigned or out of order " + name)
+        if name != "receipts":
+            require(all(row.get("manifest") == self.manifest for row in entries), "changed plan")
+        return indexed
+
     def recover(self) -> None:
-        holds = iter(records(self.folder / "reservations.jsonl"))
-        receipts = iter(records(self.folder / "receipts.jsonl"))
+        """Reconcile append-only evidence. A reservation alone never proves zero dispatches."""
+        holds = self._index("reservations")
+        receipts = self._index("receipts")
+        permits = self._index("permits")
+        starts = self._index("starts")
+        unsent = self._index("not_sent")
+        self.started.update(starts)
+        self.permitted.update(permits)
+        if self.suffix:
+            require(set(holds) <= self.started and set(receipts) <= self.permitted,
+                    "missing start or permit")
+        require(self.permitted <= set(holds) and not self.permitted.intersection(unsent),
+                "unbound permit")
+        for key, permit in permits.items():
+            require(permit.get("request_sha256") and
+                    permit["request_sha256"] == holds[key].get("request_sha256"), "permit drift")
+        finished = set()
         for trial in records(self.folder / "trials.jsonl"):
             key = key_of(trial)
+            require(key not in finished and (not self.suffix or key in starts), "invalid terminal")
+            finished.add(key)
+            if self.stop_reason and key[2] == "A":
+                # The historical offline A suffix does not resume the model study.
+                self.counts["A"]["terminal"] += 1
+                continue
             require(self.queue and key == self.queue[0], "assignment drift")
             if key[2] != "A":
-                hold = next(holds, {})
-                receipt = next(receipts, {})
-                require(hold.get("manifest") == self.manifest and hold.get("key") == list(key)
-                        and hold["request_sha256"] == trial["proposal"]["request_sha256"]
-                        and receipt == dict(key=list(key), proposal=trial["proposal"],
-                                            transport=trial["transport"]), "uncertain delivery")
+                receipt = receipts.get(key)
+                if key in unsent:
+                    require(receipt is None and (trial.get("proposal") or {}).get("reason")
+                            == unsent[key].get("reason"), "conflicting delivery")
+                elif not receipt:
+                    # Preserve a displayed fallback without inferring any transport fields.
+                    self.advance(trial | dict(transport=None, proposal={"status": "DELIVERY_UNKNOWN"}))
+                    continue
+                else:
+                    request = (trial.get("proposal") or {}).get("request_sha256")
+                    if not (request and request == holds.get(key, {}).get("request_sha256")
+                            and receipt == dict(key=list(key), proposal=trial.get("proposal"),
+                                                transport=trial.get("transport"))):
+                        self.halt("RECEIPT_MISMATCH")
+                        return
             self.advance(trial)
-        require(next(holds, None) is None and next(receipts, None) is None, "pending dispatch")
+
+        unfinished = (set(starts) | set(holds) | set(receipts) | set(unsent)) - finished
+        if not unfinished:
+            return
+        require(len(unfinished) == 1 and self.queue and self.queue[0] in unfinished,
+                "unresolved prior dispatch")
+        key, = unfinished
+        hold, reply = holds.get(key, {}), receipts.get(key)
+        if reply:
+            # A sender receipt can establish an attempted request but never a displayed answer.
+            proposal = reply.get("proposal") or {}
+            request = hold.get("request_sha256")
+            if (request and proposal.get("request_sha256") == request
+                    and proposal.get("config_sha256") == hold.get("config_sha256")
+                    and proposal.get("model") == PROFILES[key[2]][0]
+                    and proposal.get("level") == PROFILES[key[2]][1]
+                    and proposal.get("prompt_version") == "m14-v1"
+                    and self.account_delivery(key[2], proposal, reply.get("transport"))):
+                self.halt("RECEIPT_ONLY")
+            else:
+                self.halt("RECEIPT_MISMATCH")
+        elif key in unsent or (key in starts and key not in permits):
+            self.counts[key[2]]["unsent"] += 1
+            self.halt("NOT_SENT")
+        elif not hold.get("request_sha256"):
+            raise ValueError("ambiguous legacy reservation without wire proof")
+        else:
+            self.counts[key[2]]["unknown"] += 1
+            self.halt("DELIVERY_UNKNOWN")
 
     def reserve(self, key: tuple, proof: dict) -> None:
         require(self.pending is None and self.queue and self.queue[0] == key
-                and key[2] in PROFILES, "unassigned or repeated key")
+                and key[2] in PROFILES and (not self.suffix or key in self.started),
+                "unassigned or repeated key")
         append(self.folder / "reservations.jsonl", dict(key=key, manifest=self.manifest, **proof))
         self.pending = key
 
+    def account_delivery(self, arm: str, p: dict, network: dict | None) -> bool:
+        counts = self.counts[arm]
+        if network is None or network.get("stage") == "delivery_unknown":
+            counts["unknown"] += 1
+            self.halt("DELIVERY_UNKNOWN")
+            return False
+        sends = p.get("live_sends"), p.get("mock_sends")
+        if sends == (0, 0):
+            counts["unsent"] += 1
+            self.halt("NOT_SENT")
+            return False
+        if sends != ((0, 1) if self.dry else (1, 0)):
+            self.halt("UNVERIFIED_DISPATCH")
+            return False
+        http = network.get("http_status")
+        counts.update(sent=1, http=int(http is not None))
+        self.delay = network.get("retry_after") or 0
+        outage = http in (502, 503, 504) or network.get("stage") == "connection"
+        self.outages = self.outages + 1 if outage else 0
+        if http in (401, 403):
+            self.halt("CREDENTIAL_REJECTED")
+        elif self.outages >= 3:
+            self.halt("SERVICE_UNAVAILABLE")
+        elif p.get("status") == "IDENTITY" or (http == 200 and p.get("returned_model") != PROFILES[arm][0]):
+            self.stopped.add(arm)
+            self.queue = [k for k in self.queue if k[2] != arm]
+        return True
+
     def advance(self, trial: dict) -> None:
         key = key_of(trial)
-        require(self.queue.pop(0) == key and trial["state"] == "completed", "incomplete trial")
+        require(self.queue and self.queue[0] == key, "out of order terminal")
+        self.queue.pop(0)
         self.pending = None
         arm = key[2]
         counts = self.counts[arm]
         counts["terminal"] += 1
-        if arm == "A":
-            return
-        p, network = trial["proposal"], trial["transport"]
-        require(p["live_sends"] == 1 and p["mock_sends"] == 0, "unproven dispatch")
-        http = network["http_status"]
-        counts.update(sent=1, http=int(http is not None), valid=int(p["status"] == "OK" and
-                      trial["navigation"]["reference"] == "passed"),
-                      fallback=int(trial["navigation"]["origin"] == "fallback"))
-        self.delay = network["retry_after"] or 0
-        if p["status"] == "IDENTITY" or (http == 200 and p["returned_model"] != PROFILES[arm][0]):
-            self.stopped.add(arm)
-            self.queue = [k for k in self.queue if k[2] != arm]
-        self.outages = self.outages + 1 if http in (502, 503, 504) or network["stage"] == "connection" else 0
-        require(http not in (401, 403) and network["stage"] != "delivery_unknown"
-                and self.outages < 3, "global dispatch stop")
+        if arm != "A":
+            p, nav = trial.get("proposal") or {}, trial.get("navigation") or {}
+            counts.update(valid=int(p.get("status") == "OK" and nav.get("reference") == "passed"),
+                          fallback=int(nav.get("origin") == "fallback"))
+            if p.get("status") == "BLOCKED" and p.get("live_sends") == p.get("mock_sends") == 0:
+                counts["unsent"] += 1
+                self.halt("NOT_SENT")
+            else:
+                self.account_delivery(arm, p, trial.get("transport"))
+        if trial["state"] != "completed":
+            self.halt("INCOMPLETE_INVESTIGATION")
 
     def progress(self) -> None:
-        print(json.dumps({arm: dict(planned=48, **counts) for arm, counts in self.counts.items()}), flush=True)
+        print(json.dumps({arm: dict(planned=self.planned[arm], **counts) for arm, counts in self.counts.items()}), flush=True)
 
 
 def sender_command(python: Path, *, connected: bool) -> list[str]:
@@ -195,7 +316,7 @@ class Sender:
     def __init__(self, python: Path, journal: Journal, admitted: dict, *, connected: bool = False):
         self.journal, self.admitted, self.connected = journal, admitted, connected
         if connected:
-            released(journal.folder, journal.manifest)
+            self.verify_release()
         self.child = subprocess.Popen(sender_command(python, connected=connected), env={}, text=True,
                                       cwd=python.parent.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.DEVNULL)
@@ -205,37 +326,66 @@ class Sender:
             self.close()
             raise
 
+    def verify_release(self) -> None:
+        released(self.journal.folder, self.journal.manifest)
+
     def submit(self, key: tuple, view: dict, deadline: float, permitted) -> dict:
-        admitted = self.admitted[key]
-        require(permitted() and trials.fingerprint(view) == admitted["view_sha256"], "view drift")
+        book, admitted = self.journal, self.admitted[key]
+        require(trials.fingerprint(view) == admitted["view_sha256"], "view drift")
+        if not permitted():
+            return book.record_unsent(key, "REVOKED")
         wire = admitted["proposal"]
-        proof = json.loads(self.exchange([key[2], view, deadline], deadline))
-        require(set(proof) == {"request_sha256", "config_sha256", "view_sha256", "wire_bytes"}
+        try:
+            proof = json.loads(self.exchange([key[2], view, deadline], deadline))
+        except (OSError, ValueError):
+            return book.record_unsent(key, "DEADLINE" if monotonic() >= deadline else "SENDER_UNAVAILABLE")
+        if not (isinstance(proof, dict)
+                and set(proof) == {"request_sha256", "config_sha256", "view_sha256", "wire_bytes"}
                 and proof["view_sha256"] == admitted["view_sha256"]
                 and proof["request_sha256"] == wire["request_sha256"]
-                and proof["config_sha256"] == wire["config_sha256"], "wire drift")
-        book = self.journal
+                and proof["config_sha256"] == wire["config_sha256"]):
+            return book.record_unsent(key, "WIRE_DRIFT")
         if self.connected:
-            released(book.folder, book.manifest)
-        require(permitted() and monotonic() < deadline, "revoked before reservation")
+            self.verify_release()
+        if monotonic() >= deadline:
+            return book.record_unsent(key, "DEADLINE")
         book.reserve(key, proof)
-        require(permitted() and monotonic() < deadline, "revoked before dispatch")
-        reply = json.loads(self.exchange({"permit": proof["request_sha256"]}, deadline))
+        if not permitted() or monotonic() >= deadline:
+            return book.record_unsent(key, "DEADLINE" if monotonic() >= deadline else "REVOKED")
+
+        # Sync intent first. A lost pipe after this point cannot prove a zero or a send.
+        book.record_permit(key, proof["request_sha256"])
+        try:
+            reply = strict_json(self.exchange({"permit": proof["request_sha256"]}, deadline).encode())
+            require(isinstance(reply, dict) and isinstance(reply.get("proposal"), dict)
+                    and isinstance(reply.get("transport"), dict)
+                    and reply["proposal"].get("request_sha256") == proof["request_sha256"]
+                    and reply["proposal"].get("config_sha256") == proof["config_sha256"]
+                    and (reply["proposal"].get("model"), reply["proposal"].get("level")) == PROFILES[key[2]],
+                    "unbound receipt")
+        except (ValueError, OSError):
+            self.transport = None
+            return dict(status="DELIVERY_UNKNOWN", reason="DELIVERY_UNKNOWN", live_sends=None,
+                        mock_sends=0, usage=None, request_sha256=proof["request_sha256"])
         append(book.folder / "receipts.jsonl", dict(key=key, **reply))
         self.transport = reply["transport"]
         return reply["proposal"]
 
 
-def investigate(python: Path, plan: dict, rows: dict, admitted: dict, book: Journal) -> None:
+def investigate(python: Path, plan: dict, rows: dict, admitted: dict, book: Journal,
+                *, sender_type=Sender) -> None:
     identity = {name: plan[name] for name in ("candidate", "run", "mode", "suite")}
-    with closing(Sender(python, book, admitted, connected=True)) as sender:
+    with closing(sender_type(python, book, admitted, connected=not book.dry)) as sender:
         while book.queue:
             if book.delay:
                 sleep(book.delay)
                 book.delay = 0
             key = book.queue[0]
             case, rep, arm = key
-            released(book.folder, book.manifest)
+            if not book.dry:
+                sender.verify_release()
+            if book.suffix:
+                book.start(key)
             investigation = trials.investigate_once(python, rows[case], key)
             record, source, view, _, _ = investigation
             require(view is not None and source.limits == LIMITS and source.authorized()
@@ -245,6 +395,8 @@ def investigate(python: Path, plan: dict, rows: dict, admitted: dict, book: Jour
             trial.update(**identity, case_no=case, rep=rep, arm=arm, transport=sender.transport)
             append(book.folder / "trials.jsonl", trial)
             book.advance(trial)
+            if book.stop_reason:
+                print("GLOBAL STOP", book.stop_reason, flush=True)
             if len(book.queue) % 10 == 0:
                 book.progress()
 

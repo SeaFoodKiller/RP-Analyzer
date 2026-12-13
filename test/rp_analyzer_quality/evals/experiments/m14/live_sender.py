@@ -12,6 +12,23 @@ if __name__ != "__main__":
     from .provider import BASE, PROFILES, propose, unique_fields
 
 
+def post_before_deadline(client: httpx.Client, endpoint: str, content: bytes, headers: dict,
+                         seconds: float) -> httpx.Response:
+    """HTTPX timeouts apply per phase. Give this child a total deadline before the parent watchdog."""
+    import signal
+
+    def expire(*_):
+        raise httpx.ReadTimeout("sender deadline")
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        return client.post(endpoint, content=content, timeout=seconds, headers=headers)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 def send_once(arm: str, view: dict, cutoff: float, permit, *, source: Path | None = None, substitute=None) -> dict:
     """The SDK checks the full body before this transport sees a wire. A substitute has no key."""
     model, level = PROFILES[arm]
@@ -33,6 +50,7 @@ def send_once(arm: str, view: dict, cutoff: float, permit, *, source: Path | Non
         headers = {"Content-Type": "application/json"}
         if source is not None:
             require_release(substitute is None)
+            network["stage"] = "credential"
             headers["x-goog-api-key"] = read_key(source)
             transport = httpx.HTTPTransport(retries=0, trust_env=False)
         else:
@@ -44,7 +62,7 @@ def send_once(arm: str, view: dict, cutoff: float, permit, *, source: Path | Non
             attempts += 1
             network["stage"] = "delivery_unknown"
             try:
-                response = client.post(endpoint, content=wire.content, timeout=remaining, headers=headers)
+                response = post_before_deadline(client, endpoint, wire.content, headers, remaining)
             except httpx.TimeoutException:
                 network["stage"] = "timeout"
                 raise

@@ -10,7 +10,7 @@ import re
 from . import score
 from .admission import INPUT_SHA, REFERENCE_SHA, ROOT, admit, canonical, digest, require, strict_json
 from .canary_review import disposition
-from .live_metrics import execution, paired_results, token_counts
+from .live_metrics import dispatch_policy, execution, paired_results, token_counts
 
 RUN = "live-m1-close-02"
 PLAN = score.assignments("mock")  # Shared seed and rotation. No simulated choices in the live path.
@@ -70,10 +70,11 @@ def signature(t: dict) -> tuple:
     return t["view_sha256"], t["reads_sha256"], t["core_sha256"], t["baseline"]
 
 
-def prerequisites(root: Path, rows: dict, refs: dict, candidate: str) -> tuple[dict, set, str]:
+def prerequisites(root: Path, rows: dict, refs: dict, candidate: str, *,
+                  study: str = "m1-close-02") -> tuple[dict, set, str]:
     """Regrade both earlier ledgers, including the mock-only mechanical choice assertion."""
     seen, baselines, blocks, wheels = set(), {}, {}, set()
-    for mode, name in (("baseline", "base-m1-close-02"), ("mock", "mock-m1-close-02")):
+    for mode, name in (("baseline", f"base-{study}"), ("mock", f"mock-{study}")):
         folder = root / name
         trials = ledger(folder / "trials.jsonl")
         score.verify_allocation(folder, mode, candidate, trials)
@@ -198,6 +199,7 @@ def reconcile(trials: list[dict], reservations: list[dict], receipts: list[dict]
     submitted = index_rows(trials, trial=True)
     book = index_rows(reservations)
     replies = index_rows(receipts)
+    policy = dispatch_policy(PLAN, submitted, book, replies)
     physical = execution(trials, reservations, receipts)
     all_keys = set(submitted) | set(book) | set(replies)
     duplicate = sum(len(values) - 1 for group in (submitted, book, replies) for values in group.values())
@@ -236,11 +238,12 @@ def reconcile(trials: list[dict], reservations: list[dict], receipts: list[dict]
         except INVALID:
             invalid[arm] += 1
     counts.update(verified=len(grades), invalid=dict(invalid))
-    complete = (not duplicate and ordered and len(grades) == 240 and len(book) == len(replies) == 192
+    complete = (policy["status"] == "OK" and not duplicate and ordered and len(grades) == 240
+                and len(book) == len(replies) == 192
                 and not any(s["identity_gap"] or s["withheld"] or s["unknown_delivery"]
                             for s in physical.values()))
     arms = paired_results(rows, refs, grades, shown, usage, complete)
-    return dict(status="COMPLETE" if complete else "INCONCLUSIVE", inventory=counts,
+    return dict(status="COMPLETE" if complete else "INCONCLUSIVE", inventory=counts, policy=policy,
                 execution=physical, arms=arms, candidate=candidate, manifest=manifest)
 
 
