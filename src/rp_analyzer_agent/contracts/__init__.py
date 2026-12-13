@@ -46,7 +46,7 @@ class Limits(Budget):
 
 
 class EvidenceSource(Protocol):
-    """A single scoped offline reader. Permissions may change during a run."""
+    """A single scoped reader. Permissions may change during a run."""
 
     def permitted(self, operation: Operation) -> bool: ...
 
@@ -79,6 +79,12 @@ class Evidence(TypedDict):
     parent: NotRequired[int]
     status: NotRequired[str]
     hasChildren: NotRequired[bool]
+    rawType: NotRequired[str]
+    hasNestedSteps: NotRequired[bool]
+    hasStats: NotRequired[bool]
+    endTime: NotRequired[str]
+    mapping: NotRequired[str]
+    page: NotRequired[int]
     retries: NotRequired[list[dict]]
     sameName: NotRequired[bool]
     outcome: NotRequired[Outcome]

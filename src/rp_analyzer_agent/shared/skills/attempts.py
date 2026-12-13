@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from rp_analyzer_agent.contracts import AMOUNT_RULE, VERSION, Coverage, Evidence, Request
+from rp_analyzer_agent.contracts import AMOUNT_RULE, VERSION, Coverage, Evidence, EvidenceSource, Request
 
 
 def utc_time(value: object) -> datetime | None:
@@ -24,13 +24,20 @@ def item_id(value: object) -> bool:
     return type(value) is int and value > 0
 
 
-def valid_request(request: Request) -> bool:
+def valid_request(request: Request, source: EvidenceSource | None = None) -> bool:
+    """A profile selects a contract. Only its bound adapter confers live access."""
+    if request.get("authority") == "rp-reader":
+        from rp_analyzer_agent.adapters.reportportal import RPSource
+
+        if not isinstance(source, RPSource) or "rule" in request or not source.is_authorized(request):
+            return False
+    elif request.get("authority") != "offline-reader" or hasattr(type(source), "is_authorized"):
+        return False
     return (
         all(identifier(request.get(key)) for key in ("investigationId", "instance", "project", "environment"))
         and item_id(request.get("launchId"))
         and item_id(request.get("attemptId"))
         and utc_time(request.get("cutoff")) is not None
-        and request.get("authority") == "offline-reader"
         and request.get("goal") == "investigate_failure"
         and request.get("profile") == VERSION
         and ("rule" not in request or request["rule"] == AMOUNT_RULE)

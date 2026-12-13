@@ -1,0 +1,4 @@
+# Local probe only, in addition to the locked runtime.
+langgraph-checkpoint-postgres==3.3.0
+psycopg[binary]==3.3.10
+psycopg-pool==3.3.4

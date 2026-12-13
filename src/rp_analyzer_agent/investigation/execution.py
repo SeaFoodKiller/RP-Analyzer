@@ -11,6 +11,8 @@ from rp_analyzer_agent.shared.skills.attempts import (
     utc_time, valid_request,
 )
 
+from rp_analyzer_agent.observation import span
+
 from .routing import applicable_checks
 from .verification import assertion_context
 
@@ -50,7 +52,7 @@ def selected_fields(row: dict, fields: tuple[str, ...]) -> dict:
     }
 
 
-def read_items(payload: dict, provenance: dict) -> Read:
+def read_items(payload: dict, provenance: dict, *, live: bool = False) -> Read:
     if payload["outcome"] != "ok":
         return Read("partial")
     items = payload.get("items")
@@ -74,13 +76,16 @@ def read_items(payload: dict, provenance: dict) -> Read:
         details = selected_fields(
             item, ("uuid", "launchId", "testCaseId", "type", "parent", "status", "hasChildren"),
         )
+        if live:
+            details.update(selected_fields(item, ("rawType", "hasNestedSteps", "hasStats", "endTime", "mapping")))
         if "retries" in item:
             links = item["retries"]
             if not isinstance(links, list) or not all(isinstance(link, dict) for link in links):
                 return Read("invalid", gaps=("invalid_binding",))
             details["retries"] = [selected_fields(link, ("id", "uuid", "status")) for link in links]
         evidence.append(Evidence(
-            **provenance, id=f"item:{item['id']}", itemId=item["id"], complete=True, **details,
+            **(provenance | {"eventTime": item.get("eventTime")} if live else provenance),
+            id=f"item:{item['id']}", itemId=item["id"], complete=True, **details,
         ))
     original = next((item for item in visible if item["id"] == provenance["attemptId"]), {})
     # A declared but missing step differs from one rejected above for its launch.
@@ -134,6 +139,7 @@ def read_logs(payload: dict, provenance: dict, target: int, request: Request) ->
         read.evidence.append(Evidence(
             **(provenance | {"eventTime": log["time"]}), id=f"log:{log['id']}",
             itemId=target, complete=complete, assertion=assertion,
+            **({"page": log["page"]} if request["authority"] == "rp-reader" and "page" in log else {}),
         ))
     return read
 
@@ -181,7 +187,7 @@ def execute_read(
     """Use only an applicable read with its bound target, even for a stale route."""
     request = state["request"]
     operation, target = route.get("operation"), route.get("itemId")
-    if not valid_request(request) or not item_id(target) or route["action"] != "run":
+    if not valid_request(request, source) or not item_id(target) or route["action"] != "run":
         return Read("invalid")
     if not any(check.matches(route) for check in applicable_checks(state)):
         return Read("invalid")
@@ -200,13 +206,22 @@ def execute_read(
     if clock() >= deadline:
         return Read("timeout")
     if source.permitted(operation) is not True:
+        if request["authority"] == "rp-reader":
+            failure = getattr(source, "access_failure", None)
+            if failure in ("timeout", "unavailable", "invalid"):
+                return Read(failure)
         return Read("denied")
     if not isinstance(payload, dict):
         return Read("invalid")
     outcome = payload.get("outcome")
     # Check failures before inspecting even a single field of a stale result.
-    if outcome in ("denied", "timeout", "unavailable"):
-        return Read(outcome)
+    gaps = ()
+    if request["authority"] == "rp-reader":
+        allowed = {"not_found", "invalid_binding", "invalid_assertion", "invalid_time",
+                   "invalid_scope", "partial", "timeout", "unavailable", "budget_exhausted"}
+        gaps = tuple(g for g in payload.get("limitations", []) if g in allowed)
+    if outcome in ("denied", "timeout", "unavailable", "invalid"):
+        return Read(outcome, gaps=tuple(dict.fromkeys((*gaps, outcome))) if gaps else ())
     if outcome not in ("ok", "partial") or payload.get("version") != VERSION:
         return Read("invalid")
     if not matches_scope(request, payload.get("scope"), owner=target):
@@ -220,9 +235,17 @@ def execute_read(
         capturedAt=payload["capturedAt"], attemptId=request["attemptId"], redacted=True,
     )
     if operation == "items":
-        return read_items(payload, provenance)
+        return read_items(payload, provenance, live=request["authority"] == "rp-reader")
     if operation == "logs":
-        return read_logs(payload, provenance, target, request)
+        with span("extract_assertion", target=target) as detail:
+            read = read_logs(payload, provenance, target, request)
+            read.gaps += gaps
+            assertions = [row for row in read.evidence if "assertion" in row]
+            detail.update(outcome=read.outcome, assertions=len(assertions),
+                          refs=[row["id"] for row in assertions])
+            if len(assertions) == 1:
+                detail["page"] = assertions[0].get("page")
+            return read
     if operation in ("reference", "trace"):
         assertion_id = request.get("assertionId")
         if "assertionId" not in request:

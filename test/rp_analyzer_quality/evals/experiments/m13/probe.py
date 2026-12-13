@@ -26,11 +26,26 @@ class MeasuredSource(OfflineSource):
         return payload
 
 
+def check_coverage(step: dict) -> None:
+    """An allowed field can still misrepresent a denied or incomplete observation."""
+    coverage = step["coverage"]
+    if step["outcome"] == "denied":
+        if (coverage["total"] is not None or coverage["pages"] != [] or step["refs"] != []
+                or type(coverage["returned"]) is not int or coverage["returned"] != 0):
+            raise ValueError("Contradictory denial")
+    if step["outcome"] == "empty":
+        if (coverage["pages"] != [1] or type(coverage["pages"][0]) is not int
+                or type(coverage["pageSize"]) is not int or coverage["pageSize"] <= 0
+                or coverage["total"] != 0 or coverage["returned"] != 0):
+            raise ValueError("Unconfirmed empty page")
+
+
 def recorded_events(result: dict) -> list[tuple[str, dict]]:
     """Only project decision codes and counts. Omit unknown totals instead of reporting zero."""
     events = []
     for step in result["steps"]:
         if step["action"] == "run":
+            check_coverage(step)
             fields = {key: step[key] for key in ("step", "operation", "skill", "reason", "outcome")}
             coverage = step["coverage"]
             if coverage["total"] is not None:
@@ -61,7 +76,7 @@ def run_trial(row: dict, mode: str) -> dict:
     from ...graders.m1 import grade
 
     # grade returns only fixed first_error codes, booleans and nulls.
-    score = grade(row, result)
+    score = grade(row, result, physical=source.calls)
     expected_calls = [(s["operation"], s["itemId"]) for s in result["steps"] if s["action"] == "run"]
     references = dict(evidence=[e["id"] for e in result["evidence"]],
                       steps=[s["refs"] for s in result["steps"]],

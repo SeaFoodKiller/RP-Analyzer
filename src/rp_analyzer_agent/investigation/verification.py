@@ -6,7 +6,7 @@ from typing import Literal
 
 from rp_analyzer_agent.contracts import (
     AMOUNT_RULE, CALCULATION_BATCH_FIELDS, CALCULATION_ROW_FIELDS, VERSION, Claim, Decision,
-    Coverage, Evidence, Investigation, Report, Request, Step,
+    Coverage, Evidence, EvidenceSource, Investigation, Report, Request, Step,
 )
 from rp_analyzer_agent.domains.clearing.synthetic import AmountReview, review_amount
 from rp_analyzer_agent.shared.skills.attempts import (
@@ -411,7 +411,9 @@ def check_recorded_decision(
                       "reason": "invalid_decision", "missing": ["valid_decision"]}
 
 
-def verify_claims(state: Investigation, *, publishing: bool = False) -> list[Decision]:
+def verify_claims(
+    state: Investigation, *, publishing: bool = False, source: EvidenceSource | None = None,
+) -> list[Decision]:
     """Check subject, provenance and support again after every material change."""
     request = state["request"]
     binding = bind_failed_attempt(request, state["evidence"])
@@ -423,7 +425,7 @@ def verify_claims(state: Investigation, *, publishing: bool = False) -> list[Dec
         checked = [ref for ref in refs if ref in records]
         missing = [ref for ref in refs if ref not in records]
         eligible = (
-            valid_request(request) and not missing and bool(checked) and claim_ids.count(claim["id"]) == 1
+            valid_request(request, source) and not missing and bool(checked) and claim_ids.count(claim["id"]) == 1
             and claim["attemptId"] == request["attemptId"]
             and claim["rule"] in (VERSION, request.get("rule", VERSION))
             and claim["versions"] == {ref: VERSION for ref in checked}
@@ -444,7 +446,9 @@ def verify_claims(state: Investigation, *, publishing: bool = False) -> list[Dec
     return decisions
 
 
-def publish_report(state: Investigation, gaps: list[str], stop: str) -> Report:
+def publish_report(
+    state: Investigation, gaps: list[str], stop: str, *, source: EvidenceSource | None = None,
+) -> Report:
     """Use references to approved claims for the whole report, including its summary."""
     actions = {
         "denied": "Recheck read permission before retrying this scope.",
@@ -456,7 +460,17 @@ def publish_report(state: Investigation, gaps: list[str], stop: str) -> Report:
         "invalid_scope": "Confirm the source project, environment and launch.",
         "crossed_launch": "Confirm the step belongs to the original launch.",
     }
-    decisions = verify_claims(state, publishing=True)
+    if state["request"].get("authority") == "rp-reader" and getattr(source, "access_failure", None):
+        actions.update(
+            unavailable="Restore the identity service before repeating the membership check.",
+            timeout="Check identity service response time and the timeout before retrying.",
+        )
+    from rp_analyzer_agent.observation import record_decision, span
+
+    with span("verify_publication"):
+        decisions = verify_claims(state, publishing=True, source=source)
+        for decision in decisions:
+            record_decision(decision)
     gaps = list(dict.fromkeys([*gaps, *propose_findings(state).gaps]))
     for decision in decisions:
         if not decision["published"] and decision["reason"] not in gaps:
