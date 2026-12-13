@@ -7,14 +7,14 @@ from rp_analyzer_agent.contracts import (
     CALCULATION_ROW_FIELDS, VERSION, Coverage, Evidence, EvidenceSource, Investigation, Outcome, Request, Route,
 )
 from rp_analyzer_agent.shared.skills.attempts import (
-    bind_failed_attempt, complete_log_coverage, consistent_ownership, event_gap, identifier, item_id, matches_scope,
+    complete_log_coverage, consistent_ownership, event_gap, identifier, item_id, matches_scope,
     utc_time, valid_request,
 )
 
 from rp_analyzer_agent.observation import span
 
 from .routing import applicable_checks
-from .verification import assertion_context
+from .verification import assertion_context, verified_binding
 
 
 def unknown_coverage() -> Coverage:
@@ -249,7 +249,7 @@ def execute_read(
     if operation in ("reference", "trace"):
         assertion_id = request.get("assertionId")
         if "assertionId" not in request:
-            binding = bind_failed_attempt(request, state["evidence"])
+            binding = verified_binding(state)
             logs = assertion_context(state, binding, [])
             if len(logs) == 1:
                 assertion_id = logs[0]["assertion"]["id"]

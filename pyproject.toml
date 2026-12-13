@@ -23,3 +23,10 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
 ]
+
+[project.optional-dependencies]
+recovery = [
+    "langgraph-checkpoint-postgres==3.3.0",
+    "psycopg[binary]==3.3.10",
+    "psycopg-pool==3.3.4",
+]

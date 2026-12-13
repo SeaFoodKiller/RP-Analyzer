@@ -97,11 +97,29 @@ class Binding:
     gaps: tuple[str, ...] = ()
 
 
+def complete_item(request: Request, item: Evidence) -> bool:
+    """Each binding needs its own intact row, including the owner of any child logs."""
+    owner = item.get("itemId")
+    if request.get("authority") == "rp-reader":
+        start, end = utc_time(item.get("eventTime")), utc_time(item.get("endTime"))
+        if not start or not end or start > end or event_gap(
+            item.get("endTime"), item.get("capturedAt"), request["cutoff"],
+        ):
+            return False
+    return (
+        item.get("source") == "items" and item_id(owner) and item.get("id") == f"item:{owner}"
+        and item.get("attemptId") == request["attemptId"] and "scope" in item
+        and item.get("version") == VERSION and item.get("redacted") is True
+        and item.get("complete") is True and consistent_ownership(item, request, owner)
+        and utc_time(item.get("capturedAt")) is not None
+        and "outcome" not in item
+    )
+
+
 def owns_retry(request: Request, failed: Evidence, final: Evidence, link: dict) -> bool:
     return (
-        final["itemId"] != failed["itemId"] and final.get("type") == "TEST"
+        complete_item(request, final) and final["itemId"] != failed["itemId"] and final.get("type") == "TEST"
         and final.get("launchId") == request["launchId"]
-        and matches_scope(request, final["scope"])
         and identifier(final.get("uuid")) and final["uuid"] != failed["uuid"]
         and identifier(final.get("status"))
         and final.get("testCaseId") == failed["testCaseId"]
@@ -121,7 +139,7 @@ def bind_failed_attempt(request: Request, evidence: list[Evidence]) -> Binding:
     if not (
         failed.get("type") == "TEST" and failed.get("status") == "FAILED"
         and identifier(failed.get("uuid")) and identifier(failed.get("testCaseId"))
-        and matches_scope(request, failed["scope"])
+        and complete_item(request, failed)
     ):
         return Binding(gaps=("invalid_binding",))
 
@@ -142,13 +160,13 @@ def bind_failed_attempt(request: Request, evidence: list[Evidence]) -> Binding:
         item for item in items
         if item.get("type") == "STEP" and item_id(item.get("parent")) and item["parent"] == failed["itemId"]
     ]
-    if not children and not failed.get("hasChildren"):
+    if not children and not failed.get("hasChildren") and not failed.get("hasNestedSteps"):
         return Binding(support, retry, (failed["itemId"],), gaps)
     targets = []
     for child in children:
         if child.get("launchId") != request["launchId"]:
             gaps += ("crossed_launch",)
-        elif not matches_scope(request, child["scope"]) or not identifier(child.get("uuid")):
+        elif not complete_item(request, child) or not identifier(child.get("uuid")):
             gaps += ("invalid_binding",)
         else:
             targets.append(child["itemId"])

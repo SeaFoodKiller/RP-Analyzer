@@ -2,11 +2,14 @@
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+from hashlib import sha256
+import json
+import re
 from time import monotonic
 from uuid import uuid4
 
 from rp_analyzer_agent.contracts import VERSION, Limits, Operation, Request
-from rp_analyzer_agent.shared.skills.attempts import item_id
+from rp_analyzer_agent.shared.skills.attempts import identifier, item_id
 
 from .access import HOST, Reader, Target, Transport, Unreadable, instant, require
 from .lineage import resolve_items
@@ -17,18 +20,22 @@ class RPSource:
     """A single selected failure. The first read verifies the actor before touching the project."""
 
     def __init__(self, target: dict, *, transport: Transport, http_limit: int, seconds: float = 20,
-                 bff: Transport | None = None, clock: Callable[[], float] = monotonic):
+                 bff: Transport | None = None, clock: Callable[[], float] = monotonic,
+                 investigation_id: str | None = None,
+                 reader_factory: Callable[[Target, Transport, int, float, Callable[[], float]], Reader] = Reader):
         pin = Target(**target)
-        self._reader = Reader(pin, transport, http_limit, seconds, clock)
+        require(investigation_id is None or identifier(investigation_id), "invalid_scope")
+        self._reader = reader_factory(pin, transport, http_limit, seconds, clock)
         live = self._reader.mode == "http"
         require(not live or bff is None, "invalid_scope")
         self._bff = bff
         self._request = Request(
-            investigationId=uuid4().hex, instance=f"http://{HOST}" if live else "simulated-rp",
+            investigationId=investigation_id or uuid4().hex, instance=f"http://{HOST}" if live else "simulated-rp",
             project=pin.project, environment=pin.environment, launchId=pin.launch,
             attemptId=pin.original, cutoff=instant(pin.cutoff).isoformat(),
             authority="rp-reader", goal="investigate_failure", profile=VERSION,
         )
+        self._scope = sha256(json.dumps([self._request, target], sort_keys=True).encode()).hexdigest()
         # One binding and up to two log owners in this local profile.
         self.limits = Limits(actions=3, reads=3, seconds=seconds)
         self._pending: dict[int, dict] = {}
@@ -38,6 +45,48 @@ class RPSource:
         self._started = False
         self._closed = False
 
+    def snapshot(self) -> dict:
+        """Record only the state needed between logical reads. Access is never a saved grant."""
+        return {
+            "scope": self._scope, "started": self._started,
+            "pending": [{key: row[key] for key in ("id", "eventTime", "endTime")}
+                        for row in self._pending.values()],
+            "log_owners": [[log, owner] for log, owner in self._log_owners.items()],
+            "digests": self._digests.copy(), "denied_owners": sorted(self._reader.denied_owners),
+            "log_conflict": self.log_conflict, "access_failure": self.access_failure,
+        }
+
+    def restore(self, snapshot: dict) -> None:
+        """Restore verified progress into a new reader after the worker rechecks current access."""
+        require(not self._started and not self._closed and not self._reader.revoked, "denied")
+        require(snapshot["scope"] == self._scope, "invalid_scope")
+        require(type(snapshot["started"]) is bool and type(snapshot["log_conflict"]) is bool)
+        pending = {}
+        for row in snapshot["pending"]:
+            owner = row["id"]
+            require(item_id(owner) and owner not in pending and row.keys() == {"id", "eventTime", "endTime"})
+            require(instant(self._reader.target.start) <= instant(row["eventTime"])
+                    <= instant(row["endTime"]) <= instant(self._request["cutoff"]), "invalid_time")
+            pending[owner] = row.copy()
+        owners = {}
+        for log, owner in snapshot["log_owners"]:
+            require(item_id(log) and item_id(owner) and log not in owners and owner not in pending)
+            owners[log] = owner
+        digests = snapshot["digests"]
+        require(all(item_id(int(key)) and int(key) not in pending and re.fullmatch("[0-9a-f]{64}", value)
+                    for key, value in digests.items()))
+        require(all(item_id(owner) and owner not in pending for owner in snapshot["denied_owners"]))
+        require(snapshot["access_failure"] in (None, "denied", "invalid", "timeout", "unavailable",
+                                                "budget_exhausted", "not_found"))
+        require(not snapshot["log_conflict"] or not (digests or pending))
+        self._started = snapshot["started"]
+        self._pending = pending
+        self._log_owners = owners
+        self._digests = digests.copy()
+        self.log_conflict = snapshot["log_conflict"]
+        self._reader.denied_owners.update(snapshot["denied_owners"])
+        self._reader.access_failure = snapshot["access_failure"]
+
     @property
     def request(self) -> Request:
         return self._request.copy()
@@ -46,12 +95,20 @@ class RPSource:
     def access_failure(self) -> str | None:
         return self._reader.access_failure
 
+    @property
+    def denied_owners(self) -> frozenset[int]:
+        return frozenset(self._reader.denied_owners)
+
     def is_authorized(self, request: Request) -> bool:
         return (not self._reader.revoked and request == self._request
                 and all(type(request[k]) is type(v) for k, v in self._request.items()))
 
     def permitted(self, operation: Operation) -> bool:
         return operation in ("items", "logs") and not self._reader.revoked
+
+    def recheck_resume_access(self) -> None:
+        """Verify the current actor before loading progress or reusing any saved business read."""
+        self._reader.check_membership()
 
     def recheck_publication_access(self) -> None:
         """Close the reader and retain any failure for the final evidence review."""

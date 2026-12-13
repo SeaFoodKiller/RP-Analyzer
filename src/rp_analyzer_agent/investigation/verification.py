@@ -10,8 +10,9 @@ from rp_analyzer_agent.contracts import (
 )
 from rp_analyzer_agent.domains.clearing.synthetic import AmountReview, review_amount
 from rp_analyzer_agent.shared.skills.attempts import (
-    Binding, assertion_matches_request, bind_failed_attempt, complete_log_coverage, consistent_ownership, event_gap,
-    identifier, item_id, matches_scope, utc_time, valid_request, verify_log_absence,
+    Binding, assertion_matches_request, bind_failed_attempt, complete_item, complete_log_coverage,
+    consistent_ownership, event_gap, identifier, item_id, matches_scope, utc_time, valid_request,
+    verify_log_absence,
 )
 
 
@@ -26,15 +27,21 @@ def executed_read(
 ) -> bool:
     """A restored route is evidence of a read only with its own execution and charge."""
     request, number, charge = state["request"], step.get("step"), step.get("charged")
+    remaining = step.get("remaining")
     return (
         item_id(number) and number <= len(state["steps"]) and state["steps"][number - 1] == step
         and step.get("requestId") == f"{request['investigationId']}-{number}"
+        and sum(row.get("requestId") == step["requestId"] for row in state["steps"]) == 1
+        and state.get("version") == VERSION and state["skills"].get(skill) == VERSION
         and step.get("action") == "run" and step.get("mode") == "deterministic"
         and step.get("policy") == VERSION and step.get("version") == VERSION
         and step.get("operation") == operation and step.get("skill") == skill and step.get("reason") == reason
         and item_id(step.get("itemId")) and step["itemId"] == owner
         and consistent_ownership(step, request, owner)
         and charge == {"actions": 1, "reads": 1} and all(type(value) is int for value in charge.values())
+        and isinstance(remaining, dict) and remaining.keys() == charge.keys()
+        and all(type(value) is int and value >= 0 and value + number == state["limits"][key]
+                for key, value in remaining.items())
     )
 
 
@@ -46,21 +53,47 @@ def cites_exactly(step: Step, expected: list[str]) -> bool:
     )
 
 
+def verified_binding(state: Investigation) -> Binding:
+    """Every finding starts with the executed inventory, even when old decisions survive."""
+    steps, request = state["steps"], state["request"]
+    items = [row for row in state["evidence"] if row["source"] == "items"]
+    if not steps or not items:
+        return Binding(gaps=("invalid_binding",))
+    inventory = steps[0]
+    coverage = inventory.get("coverage")
+    if not (
+        executed_read(state, inventory, "items", request["attemptId"], "bind_failed_attempt", "obtain_attempt")
+        and inventory["step"] == 1 and inventory.get("outcome") == "complete"
+        and not any(s.get("operation") == "items" and s.get("skill") == "bind_failed_attempt" for s in steps[1:])
+        and all(item_id(row.get("itemId")) and row.get("id") == f"item:{row['itemId']}" for row in items)
+        and cites_exactly(inventory, [row["id"] for row in items])
+        and not any(row.get("id") in inventory["refs"] and row.get("source") != "items"
+                    for row in state["evidence"])
+        and isinstance(coverage, dict) and item_id(coverage.get("total")) and item_id(coverage.get("returned"))
+        and coverage == dict(total=coverage["returned"], returned=coverage["returned"], pages=[], pageSize=None)
+    ):
+        return Binding(gaps=("invalid_binding",))
+
+    # The offline reader counts raw rows, but drops every crossed launch before
+    # retaining references. Only this documented exclusion can explain fewer rows.
+    excluded = "crossed_launch" in state.get("gaps", []) or (
+        steps[-1].get("action") == "stop" and "crossed_launch" in steps[-1].get("missing", [])
+    )
+    if coverage["total"] != len(items) and not (
+        request["authority"] == "offline-reader" and excluded and coverage["total"] > len(items)
+    ):
+        return Binding(gaps=("invalid_binding",))
+    return bind_failed_attempt(request, items)
+
+
 def searched_all_targets(state: Investigation, binding: Binding) -> bool:
-    """A dropped step or a crossed launch cannot turn an incomplete inventory into a unique hit."""
+    """Only the amount rule needs a complete search over every eligible log owner."""
     steps = state["steps"]
     if not steps or not binding.targets or len(set(binding.targets)) != len(binding.targets):
         return False
-    attempt = state["request"]["attemptId"]
-    items = [row for row in state["evidence"] if row["source"] == "items"]
-    inventory = steps[0]
-    coverage = inventory.get("coverage")
     reads = [step for step in steps if step.get("operation") == "logs" or step.get("skill") == "read_attempt_logs"]
     return (
-        executed_read(state, inventory, "items", attempt, "bind_failed_attempt", "obtain_attempt")
-        and inventory.get("outcome") == "complete" and cites_exactly(inventory, [row["id"] for row in items])
-        and isinstance(coverage, dict) and item_id(coverage.get("total")) and item_id(coverage.get("returned"))
-        and coverage["total"] == coverage["returned"] == len(items)
+        steps[0]["coverage"]["total"] == len(steps[0]["refs"]) and "invalid_binding" not in binding.gaps
         and len(reads) == len(binding.targets) and reads == steps[1:1 + len(reads)]
         and all(complete_amount_search(state, owner) for owner in binding.targets)
     )
@@ -92,7 +125,9 @@ def log_coverage_matches(coverage: Coverage | None, outcome: str | None, *, allo
         total, returned, pages = coverage.get("total"), coverage.get("returned"), coverage.get("pages")
         return (
             item_id(returned) and type(total) is int and total >= returned
-            and item_id(coverage.get("pageSize")) and isinstance(pages, list) and all(map(item_id, pages))
+            and item_id(coverage.get("pageSize")) and isinstance(pages, list)
+            and returned <= coverage["pageSize"] * len(pages)
+            and all(item_id(page) and page == i for i, page in enumerate(pages, 1))
         )
     return complete_log_coverage(coverage) and outcome == ("complete" if coverage["total"] else "empty")
 
@@ -111,12 +146,16 @@ def verified_log_read(state: Investigation, owner: int, *, allow_partial: bool =
               and row.get("itemId") == owner and "assertion" in row]
     return (
         executed_read(state, read, "logs", owner, "read_attempt_logs", "obtain_assertion")
+        and read["step"] > 1
         and query["source"] == "logs" and query.get("eventTime") is None
         and all(belongs_to_target(row, request, owner, complete=outcome != "partial") for row in (query, *events))
         and read.get("outcome") == outcome and read.get("coverage") == coverage
         and log_coverage_matches(coverage, outcome, allow_partial=allow_partial)
         and log_coverage_matches(read["coverage"], outcome, allow_partial=allow_partial)
         and len(events) <= coverage["returned"]
+        and (request["authority"] != "rp-reader" or all(
+            item_id(event.get("page")) and event["page"] in coverage["pages"] for event in events
+        ))
         and all(event.get("capturedAt") == query.get("capturedAt") for event in events)
         and cites_exactly(read, [ref, *(event["id"] for event in events)])
     )
@@ -153,6 +192,7 @@ def assertion_context(state: Investigation, binding: Binding, gaps: list[str]) -
         return []
     if assertions and request.get("rule") != AMOUNT_RULE:
         if not verified_log_read(state, assertions[0]["itemId"], allow_partial=True):
+            gaps.append("unsupported_claim")
             return []
     return assertions
 
@@ -233,7 +273,7 @@ def excluded_cases(
     """One finding cites every same-name item with a distinct test identity."""
     others = sorted(
         (row["itemId"], row["id"]) for row in evidence
-        if row["source"] == "items" and row.get("sameName") is True
+        if complete_item(request, row) and row.get("sameName") is True
         and row.get("launchId") == request["launchId"]
         and identifier(row.get("testCaseId")) and row["testCaseId"] != original["testCaseId"]
     )
@@ -247,7 +287,7 @@ def propose_findings(state: Investigation) -> Review:
     review = Review()
     if not evidence:
         return review
-    binding = bind_failed_attempt(request, evidence)
+    binding = verified_binding(state)
     review.gaps.extend(binding.gaps)
     if not binding.support:
         return review
@@ -273,7 +313,10 @@ def propose_findings(state: Investigation) -> Review:
         if row.get("outcome") == "empty" and row["source"] == "logs":
             target = row["itemId"]
             if target == request["attemptId"] and target in binding.targets:
-                record("logs_empty", {"itemId": target}, [*support, row["id"]])
+                if verified_log_read(state, target) and verify_log_absence(row):
+                    record("logs_empty", {"itemId": target}, [*support, row["id"]])
+                else:
+                    review.gaps.append("unsupported_claim")
 
     for log in assertion_context(state, binding, review.gaps):
         item = log["itemId"]
@@ -416,7 +459,7 @@ def verify_claims(
 ) -> list[Decision]:
     """Check subject, provenance and support again after every material change."""
     request = state["request"]
-    binding = bind_failed_attempt(request, state["evidence"])
+    binding = verified_binding(state)
     records = {row["id"]: row for row in state["evidence"]}
     decisions = []
     claim_ids = [claim["id"] for claim in state["claims"]]
@@ -426,6 +469,7 @@ def verify_claims(
         missing = [ref for ref in refs if ref not in records]
         eligible = (
             valid_request(request, source) and not missing and bool(checked) and claim_ids.count(claim["id"]) == 1
+            and (source is None or all(source.permitted(records[ref]["source"]) is True for ref in checked))
             and claim["attemptId"] == request["attemptId"]
             and claim["rule"] in (VERSION, request.get("rule", VERSION))
             and claim["versions"] == {ref: VERSION for ref in checked}
@@ -444,6 +488,19 @@ def verify_claims(
             decision = check_recorded_decision(state, decision, records, publishing=publishing)
         decisions.append(decision)
     return decisions
+
+
+# A saved diagnostic is a reason code, never a text field for a previous finding.
+STOP_REASONS = {
+    "complete", "evidence_gap", "denied", "unavailable", "timeout", "invalid", "invalid_binding",
+    "invalid_scope", "budget_exhausted", "partial", "conflict", "repeated_check", "no_skill", "not_found",
+}
+LIMITATIONS = STOP_REASONS - {"complete"} | {
+    "ambiguous_retry", "crossed_launch", "invalid_time", "after_cutoff", "invalid_assertion",
+    "invalid_currency", "missing_expected", "missing_actual", "null_expected", "null_actual",
+    "invalid_amount", "invalid_reference", "invalid_trace", "invalid_snapshot", "dependent_reference",
+    "stale_rule", "mechanism_unverified", "unsupported_claim", "invalid_decision",
+}
 
 
 def publish_report(
@@ -471,6 +528,12 @@ def publish_report(
         decisions = verify_claims(state, publishing=True, source=source)
         for decision in decisions:
             record_decision(decision)
+    if stop not in STOP_REASONS:
+        stop, gaps = "evidence_gap", ["unsupported_claim"]
+    gaps = [gap if gap in LIMITATIONS else "unsupported_claim" for gap in gaps]
+    if state["claims"] and not verified_binding(state).support:
+        # Once the inventory is gone, even the prior advice about logs or a calculation has expired.
+        gaps, stop = ["invalid_binding"], "invalid_binding"
     gaps = list(dict.fromkeys([*gaps, *propose_findings(state).gaps]))
     for decision in decisions:
         if not decision["published"] and decision["reason"] not in gaps:
