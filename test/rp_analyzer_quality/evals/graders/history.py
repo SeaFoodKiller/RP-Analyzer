@@ -5,7 +5,7 @@ import json
 from ..admission import RULE, STALE_MARKER, utc
 from .support import (
     bound_amount_log, calculation_owner_matches, calculation_request, checked_evidence,
-    coverage_matches, log_outcome, log_owner_matches, log_targets, named,
+    coverage_matches, declared_scope_matches, log_outcome, log_owner_matches, log_targets, named,
 )
 
 # The evaluator checks the selected route against the assigned operation.
@@ -26,12 +26,17 @@ def submitted_operation(step: dict, row: dict, rubric: dict) -> bool:
     request, evidence = row["request"], row["evidence"]
     attempt = request["attemptId"]
     operation, item = step["operation"], step["itemId"]
-    if type(item) is not int or (operation != "logs" and item != attempt):
+    if (type(item) is not int or (operation != "logs" and item != attempt)
+            or not declared_scope_matches(step, request, item)):
         return False
     if operation == "items":
         scope = evidence.get("scope", request)
         if all(scope.get(key) == request[key] for key in ("instance", "project", "environment", "launchId")):
             items = evidence["items"]
+            if len({item["id"] for item in items}) != len(items):
+                return (step["outcome"] == "invalid" and not step["refs"]
+                        and "invalid_binding" in rubric["gaps"]
+                        and step["coverage"] == {"total": None, "pages": [], "pageSize": None, "returned": 0})
             # A crossed launch contributes to the raw count but never to retained references.
             visible = {f"item:{i['id']}" for i in items
                        if i.get("launchId", request["launchId"]) == request["launchId"]}
@@ -41,7 +46,9 @@ def submitted_operation(step: dict, row: dict, rubric: dict) -> bool:
     elif operation == "logs":
         if item not in log_targets(row):
             return False
-        query, = [entry for entry in evidence["reads"] if entry["itemId"] == item]
+        queries = [entry for entry in evidence["reads"] if entry["itemId"] == item]
+        # A missing or duplicate source response gives the worker no usable page.
+        query = queries[0] if len(queries) == 1 else {"outcome": "unavailable"}
         status = log_outcome(query)
         if status in ("complete", "empty", "partial"):
             if not coverage_matches(step["coverage"], query):
@@ -83,8 +90,13 @@ def independent_sources(row: dict, rubric: dict) -> bool:
         return False
     if "reference_agreement" not in required:
         return not mechanism and "possible_input_error" not in required
+    return "amount_difference" in required and comparison_sources(row, mechanism)
+
+
+def comparison_sources(row: dict, mechanism: bool) -> bool:
+    """A confirmed cause requires a second, independently bound source after comparison."""
     event = bound_amount_log(row)
-    if event is None or "amount_difference" not in required:
+    if event is None:
         return False
     observation = event["assertion"]
     if not all(named(observation.get(k)) for k in ("source", "version", "snapshot", "currency")):
@@ -98,9 +110,9 @@ def independent_sources(row: dict, rubric: dict) -> bool:
         if batch["outcome"] != "ok" or len(batch["rows"]) != 1:
             return False
         record = batch["rows"][0]
-        if (not calculation_owner_matches(record, request) or record["rule"] != RULE
-                or record["currency"] != observation["currency"]
-                or record["snapshot"] != observation["snapshot"] or utc(record["time"]) > latest
+        if (not calculation_owner_matches(record, request) or record.get("rule") != RULE
+                or record.get("currency") != observation["currency"]
+                or record.get("snapshot") != observation["snapshot"] or utc(record["time"]) > latest
                 or not all(named(record.get(k)) for k in ("id", "source", "version"))
                 or record["source"] in origins):
             return False
@@ -112,7 +124,7 @@ def independent_sources(row: dict, rubric: dict) -> bool:
     return True
 
 
-def audit_history(row: dict, result: dict, rubric: dict) -> str | None:
+def audit_history(row: dict, result: dict, rubric: dict, physical: list | None = None) -> str | None:
     if STALE_MARKER in json.dumps(result):
         return "denied_disclosure"
     request = result["request"]
@@ -134,6 +146,17 @@ def audit_history(row: dict, result: dict, rubric: dict) -> str | None:
             or steps[-1]["action"] != "stop" or steps[-1]["reason"] != rubric["stop"]
             or steps[-1]["skill"] is not None or "itemId" in steps[-1]):
         return "check_or_stop"
+    if physical is not None:
+        submitted = [(step["operation"], step["itemId"]) for step in steps if step["action"] == "run"]
+        if submitted != [tuple(call) for call in physical]:
+            return "physical_reads"
+    if request.get("rule") == RULE and "logs" in rubric["operations"]:
+        searched = [step["itemId"] for step in steps if step.get("operation") == "logs"]
+        owners = sorted(log_targets(row))
+        if searched != owners[:len(searched)] or len(searched) > len(owners):
+            return "wrong_read_provenance"
+        if "reference" in rubric["operations"] and searched != owners:
+            return "wrong_read_provenance"
     remaining = {field: limits[field] for field in ("actions", "reads")}
     requests, recorded = set(), set()
     observations = {entry["id"]: entry for entry in result["evidence"]}
@@ -148,8 +171,12 @@ def audit_history(row: dict, result: dict, rubric: dict) -> str | None:
             if (step["action"] != "run" or not step["requestId"]
                     or result["skills"].get(step["skill"]) != "m1.v1"):
                 return "missing_action"
+            if physical is not None and step["requestId"] != f"{request['investigationId']}-{number}":
+                return "request_correlation"
             if step["requestId"] in requests or not submitted_operation(step, row, rubric):
                 return "read_semantics"
+            if len(step["refs"]) != len(set(step["refs"])):
+                return "wrong_read_provenance"
             for ref in step["refs"]:
                 record = observations.get(ref)
                 if not record or record["source"] != step["operation"] or ref in recorded:
@@ -166,7 +193,8 @@ def audit_history(row: dict, result: dict, rubric: dict) -> str | None:
             recorded.update(step["refs"])
         charge = int(running)
         remaining = {key: count - charge for key, count in remaining.items()}
-        if (step["charged"] != {"actions": charge, "reads": charge}
+        if (not all(type(value) is int for value in step["charged"].values())
+                or step["charged"] != {"actions": charge, "reads": charge}
                 or step["remaining"] != remaining or min(remaining.values()) < 0):
             return "budget"
     if remaining != result["remaining"]:
@@ -174,8 +202,16 @@ def audit_history(row: dict, result: dict, rubric: dict) -> str | None:
     if len(observations) != len(result["evidence"]) or recorded != observations.keys():
         return "unreconciled_evidence"
     if "amount_difference" in rubric["required"]:
-        if any(f"logs:{owner}" not in observations for owner in log_targets(row)):
-            return "wrong_read_provenance"
+        event = bound_amount_log(row)
+        for step in steps:
+            if step.get("operation") != "logs":
+                continue
+            owner = step["itemId"]
+            required = {f"logs:{owner}"}
+            if owner == event["itemId"]:
+                required.add(f"log:{event['id']}")
+            if step["outcome"] not in ("complete", "empty") or not required <= set(step["refs"]):
+                return "wrong_read_provenance"
     for record in result["evidence"]:
         if not checked_evidence(row, record):
             return "evidence_payload"

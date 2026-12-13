@@ -6,8 +6,8 @@ from pathlib import Path
 
 from .admission import DEV_SHA, RULE, admit_protected, utc
 from .graders.history import independent_sources
-from .graders.m1 import grade
-from .graders.support import assertion_witness, bound_amount_log, independent_findings, log_targets
+from .graders.m1 import grade, limitations_supported
+from .graders.support import independent_findings, log_targets
 from .ledger import planned_keys
 from .offline import LOCK, ROOT, digest
 from .readiness import DataError, require
@@ -23,7 +23,11 @@ SCOPE = {
     "limits": {"actions": 8, "reads": 16, "seconds": 30},
 }
 P2 = SCOPE | {"suite": "M1-CLOSE-02-P.2", "version": "P.2"}
-PROTOCOLS = {VERSION: SCOPE, "P.2": P2}
+P2_R1 = SCOPE | {"suite": "M1-FIX-01-P.2-R1", "version": "P.2-R1"}
+PROTOCOLS = {VERSION: SCOPE, "P.2": P2, "P.2-R1": P2_R1}
+FIX_FREEZE = ROOT / "docs/evaluation/M1_FIX_01_INDEPENDENT.md"
+FIX_T0_BYTES = 5633
+FIX_T0 = "54cd1a3f55f487735dd41ee13a209fbdbc6921d94cb61771dafc7a7a6ac59c36"
 P2_FREEZE = ROOT / "docs/evaluation/M1_CLOSE_02_INDEPENDENT.md"
 # Only the committed T0 prefix is normative. Later results are appended below it.
 P2_T0_BYTES = 5154
@@ -43,9 +47,12 @@ def contract_pins(candidate: str, wheel: str, protocol: str = VERSION) -> dict:
     require(digest(FREEZE) == T0, "changed closure contract")
     require(protocol in PROTOCOLS, "unknown protected protocol")
     contract = T0
-    if protocol == "P.2":
+    if protocol in ("P.2", "P.2-R1"):
         contract = sha256(P2_FREEZE.read_bytes()[:P2_T0_BYTES]).hexdigest()
         require(contract == P2_T0, "changed adjudication")
+    if protocol == "P.2-R1":
+        contract = sha256(FIX_FREEZE.read_bytes()[:FIX_T0_BYTES]).hexdigest()
+        require(contract == FIX_T0, "changed independent ruling")
     return dict(candidate=candidate, wheel=wheel, lock=digest(LOCK),
                 grader=evaluator_digest(), contract=contract, public_inputs=DEV_SHA)
 
@@ -126,9 +133,11 @@ def qualify_material(plan: dict, raw: bytes, references: bytes, pins: dict,
             operations = ["items"] + ["logs"] * len(log_targets(row))
             if "reference_agreement" in answer["required"]:
                 operations.append("reference")
-            if "input_error" in answer["required"]:
+            if {"input_error", "possible_input_error"}.intersection(answer["required"]):
                 operations.append("trace")
             require(answer["operations"][:len(operations)] == operations, "missing required read")
+            require(answer["operations"].count("logs") == len(log_targets(row)),
+                    "unexpected log target")
         try:
             require(independent_sources(row, answer), "unqualified comparison or mechanism")
             findings = independent_findings(row, answer)
@@ -142,30 +151,11 @@ def qualify_material(plan: dict, raw: bytes, references: bytes, pins: dict,
     return rows, answers
 
 
-def justified_limitations(row: dict, result: dict, rubric: dict) -> bool:
-    """One narrower code can discharge one outstanding obligation on the same observation."""
-    expected = list(rubric["gaps"])
-    extra = []
-    for reason in result["report"]["limitations"]:
-        if reason in expected:
-            expected.remove(reason)
-        else:
-            extra.append(reason)
-    if not expected and not extra:
-        return True
-    if expected != ["invalid_assertion"] or extra != ["missing_actual"]:
-        return False
-    event = bound_amount_log(row)
-    if not event or "actual" in event["assertion"]:
-        return False
-    return any(assertion_witness(event, entry, row["request"]["attemptId"])
-               for entry in result["evidence"])
+def justified_limitations(row: dict, result: dict, rubric: dict, physical: list | None = None) -> bool:
+    """The public repeated-page exception is unavailable on a protected assessment."""
+    return limitations_supported(row, result, rubric, physical, protected=True)
 
 
-def grade_protected(row: dict, result: dict, *, rubric: dict) -> dict:
-    """Inherit all independent evidence, claim and stop checks. Never promote a failed grade."""
-    score = grade(row, result, rubric=rubric)
-    if score["report"] and not justified_limitations(row, result, rubric):
-        score.update(report=False, justified_stop=False,
-                     first_error=score["first_error"] or "wrong_limitation")
-    return score
+def grade_protected(row: dict, result: dict, *, rubric: dict, physical: list | None = None) -> dict:
+    return grade(row, result, rubric=rubric, physical=physical,
+                 limitation_rule=justified_limitations, diagnostics=True)

@@ -98,7 +98,10 @@ def run_trial(python: Path, key: Key, source: OfflineSource, row: dict, rubric: 
     if len(source.calls) > min(source.limits["actions"], source.limits["reads"]):
         flags.append("over_budget")
     has_report = isinstance(result, dict) and bool(result.get("report"))
-    score = failed_submission(rubric, error) if error else assessor(row, result, rubric=rubric)
+    if error:
+        score = failed_submission(rubric, error)
+    else:
+        score = assessor(row, result, rubric=rubric, physical=source.calls)
     fingerprint = None
     if has_report:
         try:

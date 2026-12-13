@@ -88,12 +88,13 @@ def owner_release(root: Path, protocol: str = VERSION) -> dict:
     for name in ("plan_sha256", "inputs_sha256", "references_sha256"):
         if not re.fullmatch("[0-9a-f]{64}", release[name]):
             raise PendingAuthorization()
-    if protocol == "P.2":
-        # The new authority covers only the consumed P.1 population.
-        previous = custody_root()
+    # Reassessment reuses the original commitments. Each predecessor must still be consumed.
+    preceding = {"P.1": (), "P.2": ("P.1",), "P.2-R1": ("P.1", "P.2")}
+    for version in preceding[protocol]:
+        previous = custody_root(version)
         original = strict_json(guarded_file(previous / "owner-release.json", previous))
         if (guarded_file(previous / "consumed", previous) != original["plan_sha256"].encode()
-                or original["suite"] != PROTOCOLS[VERSION]["suite"] or original["version"] != VERSION
+                or original["suite"] != PROTOCOLS[version]["suite"] or original["version"] != version
                 or any(original[k] != release[k] for k in ("inputs_sha256", "references_sha256"))):
             raise PendingAuthorization()
     return release
@@ -190,7 +191,7 @@ def evaluate(files: Files, protocol: str = VERSION) -> dict:
         except (OSError, subprocess.SubprocessError) as error:
             raise IsolationBlocked() from error
         require(wheel == pins["wheel"], "wheel mismatch")
-        materials = (files.inputs, files.references) if protocol == "P.2" else ()
+        materials = (files.inputs, files.references) if protocol in ("P.2", "P.2-R1") else ()
         probe_isolation(python, files.canary, *materials)
         rows, rubrics = read_admitted_files(files, root, release, public)
         metadata = {

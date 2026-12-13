@@ -6,12 +6,12 @@ from typing import Literal
 
 from rp_analyzer_agent.contracts import (
     AMOUNT_RULE, CALCULATION_BATCH_FIELDS, CALCULATION_ROW_FIELDS, VERSION, Claim, Decision,
-    Evidence, Investigation, Report, Request,
+    Evidence, Investigation, Report, Request, Step,
 )
 from rp_analyzer_agent.domains.clearing.synthetic import AmountReview, review_amount
 from rp_analyzer_agent.shared.skills.attempts import (
     Binding, assertion_matches_request, bind_failed_attempt, complete_log_coverage, consistent_ownership, event_gap,
-    identifier, item_id, matches_scope, valid_request, verify_log_absence,
+    identifier, item_id, matches_scope, utc_time, valid_request, verify_log_absence,
 )
 
 
@@ -21,37 +21,95 @@ class Review:
     gaps: list[str] = field(default_factory=list)
 
 
+def executed_read(
+    state: Investigation, step: Step, operation: str, owner: int, skill: str, reason: str,
+) -> bool:
+    """A restored route is evidence of a read only with its own execution and charge."""
+    request, number, charge = state["request"], step.get("step"), step.get("charged")
+    return (
+        item_id(number) and number <= len(state["steps"]) and state["steps"][number - 1] == step
+        and step.get("requestId") == f"{request['investigationId']}-{number}"
+        and step.get("action") == "run" and step.get("mode") == "deterministic"
+        and step.get("policy") == VERSION and step.get("version") == VERSION
+        and step.get("operation") == operation and step.get("skill") == skill and step.get("reason") == reason
+        and item_id(step.get("itemId")) and step["itemId"] == owner
+        and consistent_ownership(step, request, owner)
+        and charge == {"actions": 1, "reads": 1} and all(type(value) is int for value in charge.values())
+    )
+
+
+def cites_exactly(step: Step, expected: list[str]) -> bool:
+    refs = step.get("refs")
+    return (
+        isinstance(refs, list) and all(identifier(ref) for ref in refs)
+        and len(refs) == len(expected) == len(set(expected)) and set(refs) == set(expected)
+    )
+
+
+def searched_all_targets(state: Investigation, binding: Binding) -> bool:
+    """A dropped step or a crossed launch cannot turn an incomplete inventory into a unique hit."""
+    steps = state["steps"]
+    if not steps or not binding.targets or len(set(binding.targets)) != len(binding.targets):
+        return False
+    attempt = state["request"]["attemptId"]
+    items = [row for row in state["evidence"] if row["source"] == "items"]
+    inventory = steps[0]
+    coverage = inventory.get("coverage")
+    reads = [step for step in steps if step.get("operation") == "logs" or step.get("skill") == "read_attempt_logs"]
+    return (
+        executed_read(state, inventory, "items", attempt, "bind_failed_attempt", "obtain_attempt")
+        and inventory.get("outcome") == "complete" and cites_exactly(inventory, [row["id"] for row in items])
+        and isinstance(coverage, dict) and item_id(coverage.get("total")) and item_id(coverage.get("returned"))
+        and coverage["total"] == coverage["returned"] == len(items)
+        and len(reads) == len(binding.targets) and reads == steps[1:1 + len(reads)]
+        and all(complete_amount_search(state, owner) for owner in binding.targets)
+    )
+
+
+def belongs_to_target(row: Evidence, request: Request, owner: int) -> bool:
+    """Even a complete empty query must belong to the same attempt and child."""
+    return (
+        row.get("complete") is True and row.get("redacted") is True and row.get("version") == VERSION
+        and row.get("itemId") == owner and row.get("attemptId") == request["attemptId"]
+        and "scope" in row and consistent_ownership(row, request, owner)
+        and utc_time(row.get("capturedAt")) is not None
+    )
+
+
 def complete_amount_search(state: Investigation, owner: int) -> bool:
-    """An unread child or a missing page could still contain a second matching assertion."""
+    """Reconcile the complete query and exactly its retained events, including zero for an empty sibling."""
+    request = state["request"]
     ref = f"logs:{owner}"
+    items = [row for row in state["evidence"] if row["id"] == f"item:{owner}"]
     queries = [row for row in state["evidence"] if row["id"] == ref]
     reads = [step for step in state["steps"] if step.get("operation") == "logs" and step.get("itemId") == owner]
-    if len(queries) != 1 or len(reads) != 1:
+    if len(items) != 1 or len(queries) != 1 or len(reads) != 1:
         return False
     query, read = queries[0], reads[0]
     coverage = query.get("coverage")
+    events = [row for row in state["evidence"] if row["source"] == "logs"
+              and row.get("itemId") == owner and "assertion" in row]
     return (
-        query["source"] == "logs" and query["itemId"] == owner and query.get("complete") is True
-        and matches_scope(state["request"], query.get("scope"), owner=owner)
+        executed_read(state, read, "logs", owner, "read_attempt_logs", "obtain_assertion")
+        and items[0]["source"] == "items" and query["source"] == "logs" and query.get("eventTime") is None
+        and all(belongs_to_target(row, request, owner) for row in (items[0], query, *events))
         and isinstance(coverage, dict) and complete_log_coverage(coverage)
         and query.get("outcome") == ("complete" if coverage["total"] else "empty")
         and read.get("outcome") == query["outcome"] and read.get("coverage") == coverage
-        and ref in read.get("refs", [])
+        and complete_log_coverage(read["coverage"]) and len(events) <= coverage["returned"]
+        and all(event.get("capturedAt") == query.get("capturedAt") for event in events)
+        and cites_exactly(read, [ref, *(event["id"] for event in events)])
     )
 
 
 def assertion_context(state: Investigation, binding: Binding, gaps: list[str]) -> list[Evidence]:
     """Keep contrary assertions in view. Never join a retry's log to the first run."""
     request, evidence = state["request"], state["evidence"]
-    if request.get("rule") == AMOUNT_RULE:
-        if not all(complete_amount_search(state, owner) for owner in binding.targets):
-            return []
+    if request.get("rule") == AMOUNT_RULE and not searched_all_targets(state, binding):
+        return []
     assertions = []
     for row in evidence:
         if "assertion" not in row or row["source"] != "logs":
-            continue
-        if request.get("rule") == AMOUNT_RULE and row.get("complete") is not True:
-            gaps.append("partial")
             continue
         if not (
             row.get("itemId") in binding.targets and isinstance(row["assertion"], dict)
@@ -111,9 +169,11 @@ def calculation_rows(
     ):
         return []
     coverage = read.get("coverage")
+    skill, reason = (("compare_reference", "obtain_comparison") if source == "reference"
+                     else ("trace_input", "obtain_mechanism"))
     if not (
-        read.get("action") == "run" and read.get("outcome") == "complete"
-        and item_id(read.get("itemId")) and read["itemId"] == attempt and read.get("refs") == [ref]
+        executed_read(state, read, source, attempt, skill, reason)
+        and read.get("outcome") == "complete" and read.get("refs") == [ref]
         and isinstance(coverage, dict) and item_id(coverage.get("total")) and item_id(coverage.get("returned"))
         and coverage == {"total": len(rows), "returned": len(rows), "pages": [], "pageSize": None}
     ):

@@ -111,7 +111,7 @@ def main() -> int:
     demo.add_argument("--case", nargs="+", default=["C02", "C03"])
     evaluate = commands.add_parser("evaluate")
     evaluate.add_argument("--split", choices=("dev", "protected"), required=True)
-    evaluate.add_argument("--protocol", choices=("P.1", "P.2"))
+    evaluate.add_argument("--protocol", choices=("P.1", "P.2", "P.2-R1"))
     for flag in ("plan", "inputs", "references", "canary", "output"):
         evaluate.add_argument("--" + flag, type=Path)
     result = run(parser.parse_args())

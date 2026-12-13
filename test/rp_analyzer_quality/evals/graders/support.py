@@ -36,7 +36,16 @@ def bound_amount_log(row: dict) -> dict | None:
     if "assertionId" in request and not named(request["assertionId"]):
         return None
     latest = min(utc(request["cutoff"]), utc(source["capturedAt"]))
+    ids = [item["id"] for item in source["items"]]
+    if len(ids) != len(set(ids)) or any(type(k) is not int or k <= 0 for k in ids):
+        return None
     owners = log_targets(row)
+    limits = request.get("limits")
+    if limits and len(owners) + 1 > min(limits["actions"], limits["reads"]):
+        return None
+    if any(item.get("type") == "STEP" and item.get("parent") == request["attemptId"]
+           and item.get("launchId") != request["launchId"] for item in source["items"]):
+        return None
     reads = [q for q in source["reads"] if q["itemId"] in owners]
     # An unread child or missing page could still carry another matching event.
     if len(reads) != len(owners) or {q["itemId"] for q in reads} != owners:
@@ -245,6 +254,8 @@ def checked_evidence(row: dict, evidence: dict) -> bool:
         return False
 
     key, item_id = evidence["id"], evidence["itemId"]
+    if type(item_id) is not int or not declared_scope_matches(evidence, request, item_id):
+        return False
     family = key.split(":", 1)[0]
     if family == "item":
         item, = [entry for entry in source["items"] if entry["id"] == item_id]
@@ -262,7 +273,7 @@ def checked_evidence(row: dict, evidence: dict) -> bool:
             return (key == f"logs:{item_id}" and coverage_matches(evidence["coverage"], query)
                     and evidence["outcome"] == log_outcome(query))
         event, = [entry for entry in query["logs"] if key == f"log:{entry['id']}"]
-        return (log_owner_matches(event, item_id, request) and declared_scope_matches(evidence, request, item_id)
+        return (log_owner_matches(event, item_id, request)
                 and utc(event["time"]) <= min(utc(request["cutoff"]), utc(source["capturedAt"]))
                 and assertion_witness(event, evidence, request["attemptId"]))
     if family in ("reference", "trace"):
@@ -284,6 +295,7 @@ def log_outcome(read: dict) -> str:
 
 
 def coverage_matches(coverage: dict, query: dict) -> bool:
-    return all(coverage[key] == query[key] for key in ("pages", "total", "pageSize")) and (
-        coverage["returned"] == len(query["logs"])
-    )
+    return (all(type(coverage[key]) is int for key in ("total", "pageSize", "returned"))
+            and all(type(page) is int for page in coverage["pages"])
+            and all(coverage[key] == query[key] for key in ("pages", "total", "pageSize"))
+            and coverage["returned"] == len(query["logs"]))
