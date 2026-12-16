@@ -9,7 +9,7 @@ from ..graders.m21 import expected_returns
 from .fix01_grades import observed_at
 from .grades import GAPS, business_paths, check, same
 
-VERSION = "m22-fix02-code-1"
+VERSION = "m22-fix02-code-2"
 OFFLINE = {"C02", "C03", "H7X4"}
 PAIRS = ("C02", "C03", "B1_complete", "B1_timeout", "review1_intact", "review1_wrong",
          "review2_intact", "review2_wrong", "retry_passed_early", "page2_missing_stats")
@@ -71,13 +71,16 @@ def expected_findings(key: str, case: dict) -> Obligations:
     refs = [f"item:{item['id']}" for item in items]
     reads = [(original, "complete", dict(total=prior, returned=prior, pages=[], pageSize=None), refs)]
     retry = offline or original == 101
-    support = refs if retry else refs[:1]
+    # Only the original without a launch needs the retry as its scope witness.
+    if "launchId" in items[0]:
+        same(items[0]["launchId"], request["launchId"], "inconsistent original launch")
+    support = refs if retry and "launchId" not in items[0] else refs[:1]
     findings = {"attempt_failed": (dict(status="FAILED"), support, "bound_attempt")}
     gaps, advice = GAPS[outcome]
     event = None
     if retry:
         last = items[1]
-        findings["retry_status"] = (dict(itemId=last["id"], status=last["status"]), support, "unique_retry")
+        findings["retry_status"] = (dict(itemId=last["id"], status=last["status"]), refs, "unique_retry")
         if key.endswith("_early"):
             reads.append((original, "invalid", UNKNOWN, []))
             outcome, gaps, advice = "evidence_gap", ["invalid_query_time", "unsupported_claim"], TIME_ADVICE

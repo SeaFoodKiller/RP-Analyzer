@@ -5,6 +5,7 @@ import json
 from unittest import TestCase
 
 from .datasets.dev.m22 import fix02, inputs
+from .datasets.dev.m2eval import regression
 from .experiments.m21.trial import run_trial
 from .graders.examples import mechanism_example
 from .graders.m1 import grade
@@ -142,6 +143,21 @@ class Fix02GraderControls(TestCase):
         self.assertEqual(grade_version("C03", row, observed)["grade"], 1)
         observed["result"]["report"]["facts"].append("logs_empty")
         self.assertFalse(grade_version("C03", row, observed)["dimensions"]["strength"])
+
+    def test_independent_scope_and_retry_witness_citations(self):
+        for key, row, binding in (("H7X4", regression.build()["source"], ["item:831"]),
+                                  ("C03", self.sources["C03"], ["item:101", "item:102"])):
+            with self.subTest(key=key):
+                observed = run_trial(row, measured=False)
+                score = grade_version(key, row, observed)
+                self.assertEqual(score["grade"], 1, score)
+                pair = [f"item:{r['id']}" for r in row["evidence"]["items"]]
+                self.assertEqual([claim["support"] for claim in observed["result"]["claims"]], [binding, pair])
+                for index, wrong in ((0, pair[1:]), (0, pair if len(binding) == 1 else pair[:1]), (1, pair[:1])):
+                    broken = deepcopy(observed)
+                    broken["result"]["claims"][index].update(support=wrong, versions=dict.fromkeys(wrong, "m1.v1"))
+                    broken["result"]["decisions"][index]["checked"] = wrong
+                    self.assertEqual(set(grade_version(key, row, broken)["errors"]), {"citation"})
 
     def test_an_assertion_cannot_be_its_own_calculation_source(self):
         row, result = mechanism_example()
