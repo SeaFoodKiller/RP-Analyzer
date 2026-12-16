@@ -55,7 +55,7 @@ Produce three inventories. Record the generator or locator, revision, expected f
 | --- | --- | --- |
 | Recovery replay | Failure followed by success, exhausted retry, colliding names, two eligible children, child-owned assertion, second log page, complete empty, denied with stale rows, duplicate trigger, late revision and the [seven recovery scenarios](M2.md#recovery-and-independent-evaluation) | Rebuild from a clean checkout and compare the event sequence and cutoff. Remove a required case to prove the suite blocks. Admit a deliberately partial case alongside its complete control. |
 | Restricted RP sample | Stable authorized records for both retry outcomes, child evidence and a real second page. Several records may cover the set. | Validate IDs, scope, expected counts, page boundaries, retention and readback digest independently. A generic failure proves binding only. Record how to find the sample after rotation. |
-| Judge calibration | Public synthetic evidence and report variants for the [eight families](../evaluation/M2_PHOENIX.md#judge-calibration) | Independently label before model output. Keep related variants together when splitting data. Verify no answers or case names enter the model input. |
+| Judge calibration | Public synthetic evidence and report variants for the [eight families](../evaluation/M2_PHOENIX.md#judge-calibration) | Keep humans blind to all outputs. Follow the [two-stage study](../evaluation/M2_PHOENIX.md#two-stage-study) for this run. Keep related variants together when splitting data. Verify no answers or case names enter the model input. |
 
 Inspect existing Dashboard provisioning scripts for reuse. If records are missing, follow [live provisioning](../evaluation/TEST_DATA_PRODUCER.md#live-data-provisioning) with a separate authorized writer in a designated test project. Do not rely on the latest launches or inject faults into business RP.
 
@@ -94,7 +94,9 @@ Run every [recovery scenario](M2.md#recovery-and-independent-evaluation) with a 
 
 **Show in Phoenix** two executions linked to the same job after a forced restart. Reconcile the span sequence against actual reads, remaining budget and committed report count in the database. A missing span cannot prove a read never happened.
 
-**M2.2-FIX-01 · In review.** [First-line handoff](M2_2_FIX_01_HANDOFF.md) and [independent evaluation](../evaluation/M2_2_FIX_01_INDEPENDENT.md) cover `7fd66c94fb72fde7c65a5ef0ed86366cb069d378`. Verify the admitted RP subject, nested owner and log window again on recovery. Validate Suite roots before projection and recheck ownership and time after reservation. Keep the 45 original assignments separate from 32 added worker trials and 24 direct checks. [M22-R1 through R3](TECHNICAL_DEBT.md#open-engineering-items) await Architecture Review and the Owner decision.
+**M2.2-FIX-01 · Changes requested.** [First-line handoff](M2_2_FIX_01_HANDOFF.md) and [independent evaluation](../evaluation/M2_2_FIX_01_INDEPENDENT.md) cover `7fd66c94fb72fde7c65a5ef0ed86366cb069d378`. Verify the admitted RP subject, nested owner and log window again on recovery. Validate Suite roots before projection and recheck ownership and time after reservation. Keep the 45 original assignments separate from 32 added worker trials and 24 direct checks. [M22-R1 through R3](TECHNICAL_DEBT.md#open-engineering-items) remain subject to joint review and the Owner decision.
+
+**FIX-02 · Local candidate.** The [new run](M2_2_FIX_02_M2_EVAL_HANDOFF.md) adds post-review restarts, capture-time checks, independent withdrawal of failed reads, post-sampling delay and a separate scorer audit. Keep the 21 new native assignments separate. Six also serve the ten-pair version comparison. Review is blocked while M2-EVAL is incomplete.
 
 ## M2-EVAL Observe and evaluate
 
@@ -106,6 +108,8 @@ Follow the [M2 evaluation protocol](../evaluation/M2_PHOENIX.md). Keep the appro
 4. Test unavailable Phoenix, judge timeout, malformed response, wrong provider identity and external fallback denial. Preserve the deterministic submission and independent score.
 
 **Show in Phoenix** one disagreement between a code rule, model or human. If none occurred, use a labeled teaching control, separate from measured results. Trace it back to the observation, annotate it and demonstrate a reviewed regression case in a new dataset revision.
+
+The Owner amended [this study](../evaluation/M2_PHOENIX.md#two-stage-study) on 2026-12-16. Keep the two confirmation runs separate. The exploratory proxy stays outside both runs. The joint request waits for the independent human benchmark, second confirmation run, blinded adjudication and final accounting.
 
 ## M2.3 GitLab and pilot exit
 

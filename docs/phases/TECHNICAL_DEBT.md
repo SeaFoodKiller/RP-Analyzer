@@ -17,6 +17,18 @@ At the start of a work order, check the trigger for each open item. In the hando
 
 [M2.1-FIX-01](M2_1_FIX_01_HANDOFF.md#open-risks-and-rollback) records the two deferred faults. The offline follow-up controls passed 3/5 at `6b32496`, separate from the 23/23 core checks. The older **M1 R4** concerned reading a second child and [passed in M2.1](M2_1_FIX_01_HANDOFF.md#before-and-after). Keep that regression in place.
 
+## FIX-02 local evidence
+
+The [joint record](M2_2_FIX_02_M2_EVAL_HANDOFF.md) at `90d614eed02f07e40a092db24cc6b41c28662e53` supersedes the prior evidence for testing. The entries above retain the earlier revisions. The fixes remain **In review** for tracking purposes. Joint review has not been requested. [Independent results](../evaluation/M2_2_FIX_02_M2_EVAL_INDEPENDENT.md) and [original inputs](../evaluation/M2_EVAL_DATA.md) distinguish the denominators.
+
+| Item | Local check and remaining boundary |
+| --- | --- |
+| REC-01 and M22-R1 | 38/38 retained. [Progress and publication](../../src/rp_analyzer_agent/investigation/__init__.py) rebuild review obligations, withdraw untrusted empty reads and retain sibling failures. [Direct checks](../../test/rp_analyzer_quality/evals/test_m22_fix02_claims.py), native checkpoints and 39 supplemental cases cover both barriers. Concurrent mutation of a real RP view is outside the study. |
+| M22-R2 | All eight Suite projections retained. The legacy projection stays quarantined on ambiguous provenance. Five compatibility checks preserve reports and charges. |
+| M22-R3 | [Delayed dispatch](../../src/rp_analyzer_agent/adapters/reportportal/durable.py) passed five deterministic windows plus three [database barriers](../../test/rp_analyzer_quality/integration/m22_fix02.py). The final ownership sample and a remote GET cannot be atomic. Preserve unresolved charges. |
+| Independent evidence | [Scorer controls](../../test/rp_analyzer_quality/evals/test_m22_fix02_grades.py) and [recount](../../test/rp_analyzer_quality/evals/m22/fix02_recount.py) reject substituted provenance and a coordinated omission of A despite internally balanced charges. |
+| M21-R4 and R5 | Deferred under the original triggers. Both follow-up failures reproduced. Keep the passing 23-item Core separate. |
+
 ## Site checks and limits
 
 | Area | Current evidence | Next owner and decision |

@@ -87,7 +87,7 @@ regression:
 
 **Question.** Can this judge detect when an explanation is misleading or an action is unhelpful, while accepting precise, well-supported wording? Use the same frozen judgments to calibrate each model separately. This small study informs reviewer use only.
 
-The proposed starting inventory is **40 public synthetic reports** across eight families, five each. Assign two per family to prompt development and three to independent confirmation. Use independent underlying examples across splits. Keep related variants in one split. Freeze the inventory, human decisions, prompt, model settings and trial keys before confirmation. Keep human answers private even for public inputs.
+The proposed starting inventory is **40 public synthetic reports** across eight families, five each. Assign two per family to prompt development and three to independent confirmation. Use independent underlying examples across splits. Keep related variants in one split. Normally freeze the inventory, human decisions, prompt, model settings and trial keys before confirmation. Apply the [dated exception](#two-stage-study) only to the current local study. Keep human answers private even for public inputs.
 
 | Family | Contrast to test |
 | --- | --- |
@@ -114,6 +114,18 @@ The proposed starting inventory is **40 public synthetic reports** across eight 
 | Stability and cost | Equal verdicts over valid repeated pairs, number of unmatched pairs, latency distribution, known input/output/thinking usage and cost where known. Report unavailable denominators as N/A. |
 
 Review false acceptance of unsupported diagnoses first. Use a blinded reviewer to resolve disputed semantics. Preserve the original score and any later adjudication independently. Poor performance, low coverage or instability can justify leaving the judge disabled. No automatic promotion threshold applies in M2.
+
+## Two-stage study
+
+**Owner amendment · 2026-12-16, before the first request.** Only the timing of human labels and the cap change. Both confirmation schedules use the same 24 reports twice. The independent sample size remains 24. Use the [frozen inputs](M2_EVAL_DATA.md) and [single-executor procedure](../../test/rp_analyzer_quality/evals/experiments/m2judge/README.md). The [independent evaluation](M2_2_FIX_02_M2_EVAL_INDEPENDENT.md) records the hashes.
+
+1. After independent input admission, run 16 development assignments and 48 initial confirmation assignments without access to human labels. Seal this pre-human snapshot. This study fixes the prompt before development and forbids tuning on either confirmation run.
+2. The Owner plans to complete all 40 reviews independently on December 17. No model opinion, model aggregate, proxy opinion, author, reference, assignment key or family mapping goes to the reviewer. The evaluator verifies the original final export, individual attribution, independent work, timestamps, material digest, all 160 ratings and evidence references. Freeze the original bytes. An early export or exposure to a prior opinion must be investigated before any release.
+3. Only the evaluator's new final receipt may unlock the additional 48 confirmations. Keep reports, keys except study identity, rubric, prompt, model, parameters, software and dependencies fixed. The executor receives the receipt without judgments. Count all requests across sessions, including prior consumption and retries. Hold ambiguous attempts. No automatic retries, extra probes, alternate model or quota transfers. Separate limits are 16, 48 and 48, with an absolute ceiling of 112.
+4. Compare each run separately against the same frozen human decisions. Use first scheduled answers for agreement, confusion matrices, macro-F1, false acceptance and false rejection. Use second answers for within-run stability. Compare corresponding repeats across runs in two separate stability tables. Preserve NA, absent classes, invalid, uncertain and missing outcomes and common-applicability denominators. No best-of selection. Repeat measures cannot establish a causal effect of label timing.
+5. Send semantic disputes for human adjudication without model opinions. Keep the original final and subsequent adjudication separate. Only after blind work ends may eligible, independently checked anonymous model categories be presented in a separate local project. No human blind table, raw response, rationale, private join key or proxy material may be published.
+
+The Owner's separate GPT-6 Pro proxy is exploratory. Its return archive stays sealed outside the workflow. It supplies no labels, calibration inputs, publication records, adjudication, denominator or eligibility decisions. Any later exploratory comparison must remain independent of this study.
 
 ## Walkthrough format
 
