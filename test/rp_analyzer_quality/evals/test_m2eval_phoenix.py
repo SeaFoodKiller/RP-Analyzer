@@ -8,7 +8,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from .experiments.m2eval import registration
-from .experiments.m2eval.annotations import public_review, shadow_projection
+from .experiments.m2eval.annotations import annotations, public_review, shadow_projection
 from .experiments.m2eval.projection import CANARY, DIMENSIONS, Trial, assessment, recorded_decisions, timed, window
 from .experiments.m2eval.readback import check_result
 from .experiments.m2judge.contract import DIMENSIONS as SHADOW
@@ -85,6 +85,29 @@ class PublicMeasurements(TestCase):
                 with self.assertRaises(error):
                     registration.register(path.with_name("other.json"), "runs", {})
             self.assertEqual(client.call_count, 2)
+
+    def test_annotation_readback_accepts_exact_numeric_scores_without_coercing_opinions(self):
+        note = dict(span_id="example", name="audit", annotator_kind="CODE", result=dict(score=1, label="pass"))
+        with TemporaryDirectory() as tmp, patch(annotations.__module__ + ".phoenix") as client:
+            path = Path(tmp) / "receipt"
+            path.write_text('[{"id": "one"}]')
+
+            def read(expected, score):
+                returned = dict(expected, id="one", metadata={},
+                                result=dict(expected["result"], explanation=None, score=score))
+                client.return_value = dict(data=[returned])
+                annotations(path, "project", [expected], False)
+
+            for value in (1.0, 1):
+                read(note, value)
+            for value in (True, "1", 0, 0.999, None):
+                with self.assertRaises(ValueError):
+                    read(note, value)
+            for kind in ("HUMAN", "LLM"):
+                category = dict(note, annotator_kind=kind, result=dict(label="UNCERTAIN"))
+                read(category, None)
+                with self.assertRaises(ValueError):
+                    read(category, 0.0)
 
     def test_human_annotation_requires_explicit_public_consent_and_no_comment(self):
         for review in (dict(authorized=False), dict(authorized=1), dict(authorized=True, notes=CANARY)):

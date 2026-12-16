@@ -29,14 +29,23 @@ def publish_or_verify(folder: Path, project: str, name: str, row: Measurement, p
 def annotations(path: Path, project: str, notes: list[dict], publish: bool) -> None:
     if publish:
         register(path, "span_annotations?sync=true", dict(data=notes))
-    rows = phoenix(f"projects/{project}/span_annotations?span_ids={notes[0]['span_id']}")["data"]
+    response = phoenix(f"projects/{project}/span_annotations?span_ids={notes[0]['span_id']}")
+    check(not response.get("next_cursor"), "unexpected extra annotations")
+    rows = response["data"]
     same(sorted(r["id"] for r in rows), sorted(r["id"] for r in load(path)), "annotation receipts")
     same(len(rows), len(notes), "annotation count")
     for note in notes:
         row, = [r for r in rows if r["name"] == note["name"]]
         check(not row["metadata"] and all(row[k] == v for k, v in note.items() if k != "result"), "source")
-        for field in ("score", "label", "explanation"):
-            same(row["result"].get(field), note["result"].get(field), "category")
+        expected, actual = note["result"], row["result"]
+        check(set(actual) == {"score", "label", "explanation"}, "annotation fields")
+        for field in ("label", "explanation"):
+            same(actual[field], expected.get(field), "category")
+        # Phoenix returns CODE scores as floats. Never coerce booleans, text or absent human scores.
+        if note["annotator_kind"] == "CODE":
+            check(type(actual["score"]) in (int, float) and actual["score"] == expected["score"], "CODE score")
+        else:
+            check(actual["score"] is None, "unexpected numeric opinion")
 
 
 def public_review(review: dict, recorded_ns: int) -> Measurement:
