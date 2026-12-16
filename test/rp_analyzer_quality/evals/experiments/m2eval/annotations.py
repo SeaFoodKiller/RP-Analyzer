@@ -1,16 +1,17 @@
 """Explicit, isolated opt-ins. Neither blind labels nor the application experiment receive model opinions."""
 
 from collections import Counter
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-import json
 from pathlib import Path
 import re
 
 from ...m22.grades import check, same
 from ..m13.observation import Measurement
 from ..m21.public import digest, phoenix
-from .projection import load, read_lines, submission
+from ..m2judge.contract import DIMENSIONS, LOCAL, SHA256, parse
+from ..m2judge.study import LIMITS, PUBLIC_DIGESTS, SECOND, STUDY, TOTAL, Study, human_release, receipt_time
+from .projection import load, submission
 from .registration import audit_note, dataset_name, examples, export, inspect_trace, pin, register
 
 
@@ -99,17 +100,16 @@ def teach(args, plan: dict, arms: dict, *, publish: bool) -> dict:
 
 def shadow_projection(row: dict, revision: str) -> tuple[Measurement, dict]:
     """Record the actual dispatch-to-settlement interval, distinct from SDK latency."""
-    from ..m2judge.contract import DIMENSIONS, LOCAL
-
     check(row["status"] == "valid" and row["sent"] is True and row["identity_verified"] is True
-          and row["transport_entries"] == 1 and row["provider"] == LOCAL.provider and row["model"] == LOCAL.model
-          and row["study"] == "m22-shadow-v1" and row["profile"] == LOCAL.profile
+          and type(row["transport_entries"]) is int and row["transport_entries"] == 1
+          and row["provider"] == LOCAL.provider and row["model"] == LOCAL.model
+          and row["study"] in (STUDY, SECOND) and row["profile"] == LOCAL.profile
           and re.fullmatch("[0-9a-f]{64}", row["prompt_sha256"]) and re.fullmatch("[0-9a-f]{40}", revision)
           and set(row["ratings"]) == set(DIMENSIONS), "unverified shadow source")
     labels = {k: row["ratings"][k]["verdict"] for k in DIMENSIONS}
     check(set(labels.values()) <= CATEGORIES, "invalid category")
     fields = dict(source="recorded", evaluator="LLM", status="valid", provider=LOCAL.provider, model=LOCAL.model,
-                  revision_sha=revision, prompt_sha256=row["prompt_sha256"],
+                  study=row["study"], revision_sha=revision, prompt_sha256=row["prompt_sha256"],
                   example=digest(["report", row["sha256"]])[:12], execution=digest(["call", row["call_id"]])[:24])
     for key in ("input_tokens", "output_tokens", "thinking_tokens", "latency_ms"):
         if row.get(key) is not None:
@@ -120,25 +120,83 @@ def shadow_projection(row: dict, revision: str) -> tuple[Measurement, dict]:
     return Measurement("Shadow dispatch to settlement", int(start.timestamp()*1e9), int(end.timestamp()*1e9), fields), labels
 
 
-def shadow(args, *, publish: bool) -> dict:
-    """Only after admission. Non-results remain in the ledger and the coverage counts."""
-    admission = load(args.admission)
-    check(admission["kind"] == "blind-final-admitted-v1" and admission["public_synthetic"] is True
-          and admission["count"] == 40, "human admission")
-    manifest = args.manifest.read_bytes()
-    same(sha256(manifest).hexdigest(), admission["manifest_sha256"], "wrong study")
-    rows = read_lines(args.judge_rows)
-    for assigned, received in zip(json.loads(manifest), rows, strict=True):
+def utc_time(value: str) -> datetime:
+    check(isinstance(value, str), "missing receipt time")
+    stamp = datetime.fromisoformat(value)
+    check(stamp.utcoffset() == timedelta(0), "receipt timezone")
+    return stamp
+
+
+def check_stage(rows: list[dict], stage: str, summary: dict, start: datetime, end: datetime) -> None:
+    """Require the first study to settle before admission, including its failed calls."""
+    attempts = [r for r in rows if r["status"] != "missing"]
+    check(len(rows) == LIMITS[stage], "stage size")
+    if stage != "second_confirm":
+        check(all(r["status"] not in ("missing", "reserved") for r in rows), "unfinished first study")
+    same(summary[stage], dict(planned=len(rows), reserved=len(attempts), remaining=len(rows) - len(attempts),
+                              confirmed=sum(r["sent"] is True for r in attempts),
+                              unknown=sum(r["sent"] is None for r in attempts),
+                              unsent=sum(r["sent"] is False for r in attempts),
+                              valid=sum(r["status"] == "valid" for r in attempts)), "ledger coverage")
+    for row in attempts:
+        reserved = utc_time(row["reserved_at"])
+        sent = utc_time(row["dispatched_at"]) if row["dispatched_at"] is not None else reserved
+        check(start < reserved <= sent < end, "dispatch outside stage")
+        if row["completed_at"] is None:
+            check(stage == "second_confirm" and row["status"] in ("unknown", "reserved"), "unsettled")
+        else:
+            check(sent <= utc_time(row["completed_at"]) < end, "settlement outside stage")
+
+
+def admitted_rows(args, summary: dict) -> list[dict]:
+    """Check the independent final receipt before opening either study's private export."""
+    original = parse(args.input_admission.read_bytes())
+    same(original, dict(kind="blind-input-admitted-v1", public_synthetic=True, count=40,
+                        admitted_at=original["admitted_at"], **PUBLIC_DIGESTS), "input admission")
+    plan = []
+    for path, key in ((args.manifest, "manifest_sha256"), (args.second_manifest, "second_manifest_sha256")):
+        data = path.read_bytes()
+        same(sha256(data).hexdigest(), original[key], "wrong study")
+        plan.extend(parse(data))
+    # Reuse the executor's receipt checks with the public plan alone. No reports or human labels.
+    study = Study(plan, {}, dict(admission=original))
+    proof = human_release(study, args.admission.resolve(), args.admission_sha256)
+    same(parse(args.release_proof.read_bytes()), dict(proof, released_at=summary["released_at"]), "release proof")
+    admitted, final = receipt_time(original), receipt_time(proof)
+    frozen, released = utc_time(summary["frozen_at"]), utc_time(summary["released_at"])
+    now = datetime.now(UTC)
+    check(SHA256.fullmatch(summary["after"]) and admitted < frozen < final <= released <= now, "study chronology")
+    rows = [parse(line) for line in args.judge_rows.read_bytes().splitlines()]
+    check(len({(r["study"], r["case"], r["repeat"]) for r in rows}) == len(rows) == TOTAL, "study coverage")
+    calls = [r["call_id"] for r in rows if r["status"] != "missing"]
+    check(len(set(calls)) == len(calls), "duplicate call")
+    for assigned, received in zip(plan, rows, strict=True):
         same({field: received[field] for field in assigned}, assigned, "wrong assignment")
+        check(received["reason"] != "awaiting_human_release", "unreleased export")
+    windows = {"dev": (admitted, frozen), "confirm": (frozen, final), "second_confirm": (released, now)}
+    for stage, (start, end) in windows.items():
+        group = [r for r in rows if ("second_confirm" if r["study"] == SECOND else r["split"]) == stage]
+        check_stage(group, stage, summary, start, end)
+    totals = {key: sum(summary[s][key] for s in windows) for key in summary["dev"]}
+    same(summary["total"], totals, "ledger totals")
+    return rows
+
+
+def shadow(args, *, publish: bool) -> dict:
+    """Publish both studies together after human release. Keep non-results in coverage only."""
+    summary = parse(args.judge_summary.read_bytes())
+    rows = admitted_rows(args, summary)
     counts = Counter(r["status"] for r in rows)
-    check(set(counts) <= {"valid", "unknown", "invalid", "missing", "error", "timeout", "reserved"}
-          and len({(r["case"], r["repeat"]) for r in rows}) == len(rows) == 64, "study coverage")
+    check(set(counts) <= {"valid", "unknown", "invalid", "missing", "error", "timeout", "reserved"}, "status")
     ready = [shadow_projection(r, args.revision) for r in rows if r["status"] == "valid"]
     check(ready and len({m.fields["execution"] for m, _ in ready}) == len(ready), "missing or duplicate judgments")
-    project = "Experiment-" + digest(["shadow", args.revision, admission["manifest_sha256"]])[:24]
+    project = "Experiment-" + digest(["shadow", args.revision, PUBLIC_DIGESTS])[:24]
     folder = args.receipts / "shadow"
+    snapshot = digest([args.revision, args.admission_sha256, summary, rows])
     if publish:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        pin(folder / "snapshot.json", snapshot)
+    same(load(folder / "snapshot.json"), snapshot, "shadow export changed")
     for row, labels in ready:
         name = row.fields["execution"]
         span = publish_or_verify(folder, project, name, row, publish)

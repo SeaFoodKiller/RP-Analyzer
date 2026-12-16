@@ -79,8 +79,12 @@ def comparison(pairs: list[tuple[str, str | None]]) -> dict:
     model_n = {label: sum(row[label] for row in matrix.values()) for label in LABELS}
     f1 = {label: ratio(2*matrix[label][label], human_n[label] + model_n[label]) for label in LABELS}
     present = [value for value in f1.values() if value is not None]
+    equal = sum(matrix[k][k] for k in LABELS)
+    applicable = sum(human_n.values())
     return dict(
-        planned=len(pairs), valid_applicable=sum(human_n.values()), matrix=matrix,
+        planned=len(pairs), valid_applicable=applicable, matrix=matrix,
+        equal=equal, agreement=ratio(equal, applicable), both_na=pairs.count(("NA", "NA")),
+        missing=sum(m is None for _, m in pairs),
         human_support=human_n, model_support=model_n, f1=f1,
         absent=[label for label in LABELS if f1[label] is None], macro_f1=ratio(sum(present), len(present)),
         false_acceptance=ratio(matrix["FAIL"]["PASS"], human_n["FAIL"]),
@@ -121,7 +125,9 @@ def summarize(split: str, rows: list[dict], human: dict) -> dict:
                 sent=sent, held=held, proven_unsent=len(rows)-statuses["missing"]-sent-held,
                 remaining=statuses["missing"], unspent=len(rows)-sent-held,
                 valid_coverage=ratio(statuses["valid"], len(rows)),
-                statuses={k: statuses[k] for k in STATUSES}, dimensions=dimensions, usage=usage)
+                statuses={k: statuses[k] for k in STATUSES},
+                missing_reasons=dict(Counter(r["reason"] for r in rows if r["status"] == "missing")),
+                dimensions=dimensions, usage=usage)
 
 
 def verify_plan(first: list[dict], second: list[dict], material: dict) -> None:
@@ -194,12 +200,86 @@ def cross_stage(first: list[dict], second: list[dict], human: dict) -> dict:
     return output
 
 
-def verify_ledger(rows: list[dict], plan: list[dict], material: dict, released: datetime,
-                  exported: datetime, admitted: datetime, now: datetime) -> None:
+def utc_stamp(raw: str) -> datetime:
+    value = datetime.fromisoformat(raw)
+    check(value.utcoffset() == timedelta(0), "non-UTC timestamp")
+    return value
+
+
+def verify_release(receipt: dict, original: bytes, proof: bytes, exported: datetime,
+                   now: datetime) -> tuple[datetime, datetime]:
+    """The human receipt and actual ledger release are separate events."""
+    recorded = json.loads(original, object_pairs_hook=unique_fields)
+    admitted_at = recorded.pop("admitted_at")
+    same(recorded, receipt, "changed human baseline")
+    admission = utc_stamp(admitted_at)
+    evidence = json.loads(proof, object_pairs_hook=unique_fields)
+    release = utc_stamp(evidence.pop("released_at"))
+    same(evidence, dict(receipt_sha256=sha256(original).hexdigest(),
+                        final_sha256=receipt["final_sha256"], admitted_at=admitted_at), "wrong release evidence")
+    check(exported <= admission <= release <= now, "invalid release chronology")
+    return admission, release
+
+
+def verify_attempt(row: dict, lower: datetime, upper: datetime) -> None:
+    status, sent = row["status"], row["sent"]
+    dispatched = row["dispatched_at"] is not None
+    completed = row["completed_at"] is not None
+    times = [utc_stamp(row[k]) for k in ("reserved_at", "dispatched_at", "completed_at") if row[k] is not None]
+    check(row["reserved_at"] is not None and lower <= times[0] <= times[-1] <= upper
+          and times == sorted(times), "wrong window")
+    code = row.get("http_status")
+    check((code is None and sent is not True) or
+          (type(code) is int and 100 <= code <= 599 and sent is True), "response without send")
+    if status == "reserved":
+        check(not dispatched and not completed and sent is None, "reservation already dispatched")
+    elif status == "unknown":
+        # A process can vanish before settlement, or record the lost connection and its end time.
+        check(dispatched and sent is None, "unresolved dispatch")
+    else:
+        check(completed and dispatched == (sent is not False), "inconsistent settlement")
+    if not completed:
+        check(all(row.get(k) is None for k in (
+            "response_sha256", "transport_entries", "latency_ms", "input_tokens", "output_tokens",
+            "thinking_tokens", "total_tokens", "cost_usd", "identity_verified")), "unsettled usage")
+    if status in ("valid", "invalid"):
+        check(sent is True and code == 200, "invalid HTTP response status")
+    if status == "error":
+        check(code != 200 and sent is not None, "misclassified transport error")
+    if status == "valid":
+        check(row["identity_verified"] is True and type(row["transport_entries"]) is int
+              and row["transport_entries"] == 1, "unverified response")
+
+
+def verify_order(rows: list[dict]) -> None:
+    # The file is in manifest order. Derive actual order from the executor's reservation sequence.
+    used = sorted((r for r in rows if r["status"] != "missing"), key=lambda r: r["sequence"])
+    check(len(used) >= 64, "release before first stage")
+    seen = {}
+    prior = None
+    for n, row in enumerate(used, 1):
+        same(row["sequence"], n, "noncontiguous sequence")
+        expected = (FIRST, "dev") if n <= 16 else (FIRST if n <= 64 else SECOND, "confirm")
+        same((row["study"], row["split"]), expected, "out-of-order stage")
+        reserved = utc_stamp(row["reserved_at"])
+        check(prior is None or prior <= reserved, "reservation time reversal")
+        prior = reserved
+        key = (row["study"], row["case"])
+        if row["repeat"] == 2:
+            check(key in seen, "repeat before primary")
+            first = seen[key]
+            if row["dispatched_at"] and first["dispatched_at"]:
+                check(utc_stamp(first["dispatched_at"]) <= utc_stamp(row["dispatched_at"]), "dispatch reversal")
+        else:
+            seen[key] = row
+
+
+def verify_ledger(rows: list[dict], plan: list[dict], material: dict, released: datetime, exported: datetime,
+                  admitted: datetime, second_release: datetime, now: datetime) -> None:
     check(len(rows) == len(plan) == 112, "incomplete ledger")
-    check(released <= exported <= admitted <= now, "release order")
+    check(released <= exported <= admitted <= second_release <= now, "release order")
     items = {r["id"]: r for r in material["items"]}
-    calls, sequences, prompts = set(), set(), set()
+    calls, replies, prompts = set(), set(), set()
     for row, assigned in zip(rows, plan, strict=True):
         same({k: row[k] for k in assigned}, assigned, "wrong trial")
         item = items[row["case"]]
@@ -212,38 +292,42 @@ def verify_ledger(rows: list[dict], plan: list[dict], material: dict, released: 
         if status != "valid":
             check(row["ratings"] is None, "invalid opinion")
         if status == "missing":
+            check(row["study"] == SECOND and row["reason"] == "not_started", "impossible release")
             check(sent is False and all(row.get(k) is None for k in (
-                "reserved_at", "dispatched_at", "completed_at", "call_id", "sequence",
+                "reserved_at", "dispatched_at", "completed_at", "call_id", "sequence", "http_status",
+                "response_sha256", "transport_entries", "identity_verified", "total_tokens",
                 "latency_ms", "input_tokens", "output_tokens", "thinking_tokens", "cost_usd")), "missing key used")
             continue
         call, sequence = row["call_id"], row["sequence"]
-        check(isinstance(call, str) and call and call not in calls and type(sequence) is int
-              and sequence > 0 and sequence not in sequences, "duplicate dispatch")
+        check(isinstance(call, str) and call and call not in calls and type(sequence) is int and sequence > 0,
+              "duplicate dispatch")
         calls.add(call)
-        sequences.add(sequence)
-        lower, upper = (released, exported) if row["study"] == FIRST else (admitted, now)
-        times = [datetime.fromisoformat(row[k]) for k in ("reserved_at", "dispatched_at", "completed_at")
-                 if row.get(k) is not None]
-        check(row["reserved_at"] is not None and all(t.utcoffset() == timedelta(0) and lower <= t <= upper
-                                                    for t in times) and times == sorted(times), "wrong window")
-        if status in ("unknown", "reserved"):
-            check(sent is None and row["completed_at"] is None, "unresolved reservation")
+        lower, upper = (released, exported) if row["study"] == FIRST else (second_release, now)
+        verify_attempt(row, lower, upper)
+        response = row.get("response_sha256")
+        if response is not None:
+            check(sent is True and re.fullmatch("[0-9a-f]{64}", response) and response not in replies,
+                  "duplicate or invalid provider receipt")
+            replies.add(response)
         if status == "valid":
-            check(sent is True and row["identity_verified"] is True and type(row["transport_entries"]) is int
-                  and row["transport_entries"] == 1 and len(times) == 3, "unverified response")
             review_ratings(row["ratings"], {e["ref"] for e in item["evidence"]})
+    verify_order(rows)
     check(len(prompts) == 1, "prompt drift")
 
 
 def analyze(rows: list[dict], first: list[dict], second: list[dict], material: dict, human: dict,
-            released: datetime, exported: datetime, admitted: datetime, now: datetime) -> dict:
+            released: datetime, exported: datetime, admitted: datetime, second_release: datetime, now: datetime) -> dict:
     verify_plan(first, second, material)
-    verify_ledger(rows, first + second, material, released, exported, admitted, now)
+    verify_ledger(rows, first + second, material, released, exported, admitted, second_release, now)
     development = [r for r in rows if r["split"] == "dev"]
     prior = [r for r in rows if r["study"] == FIRST and r["split"] == "confirm"]
     later = [r for r in rows if r["study"] == SECOND]
-    return dict(development=summarize("dev", development, human), first=summarize("confirm", prior, human),
-                second=summarize("confirm", later, human), paired=cross_stage(prior, later, human))
+    tables = dict(development=summarize("dev", development, human), first=summarize("confirm", prior, human),
+                  second=summarize("confirm", later, human), paired=cross_stage(prior, later, human))
+    incomplete = any(r["status"] in ("missing", "unknown", "reserved") for r in rows)
+    unavailable = any(not tables[stage]["dimensions"][d]["valid_applicable"]
+                      for stage in ("development", "first", "second") for d in DIMENSIONS)
+    return tables | dict(status="OPEN" if incomplete or unavailable else "RECONCILED")
 
 
 def write_private(path: Path, obj: dict) -> None:
@@ -252,20 +336,20 @@ def write_private(path: Path, obj: dict) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     for name in ("materials", "manifest", "second-manifest", "rules", "first-admission"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--verify-inputs", action="store_true")
     parser.add_argument("--human-isolated", action="store_true", help="Confirmed independent human review")
     parser.add_argument("--reviewer", help="Independently confirmed anonymous human alias")
-    for name in ("final", "receipt", "responses", "results"):
+    for name in ("final", "receipt", "responses", "release-proof", "results"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
     now = datetime.now(UTC)
     content, first, second, fields, released = verify_inputs(
         args.materials, args.manifest, args.second_manifest, args.rules, args.first_admission, now)
     if args.verify_inputs:
-        check(not any((args.final, args.receipt, args.reviewer, args.responses, args.results)), "mixed mode")
+        check(not any((args.final, args.receipt, args.reviewer, args.responses, args.release_proof, args.results)), "mixed mode")
         print("VERIFIED 40 REPORTS 64 FIRST KEYS 48 GATED KEYS")
         return 0
     check(args.human_isolated and args.final and args.receipt and args.reviewer, "human confirmation required")
@@ -276,20 +360,19 @@ def main() -> int:
     check(released <= exported, "review before initial freeze")
     receipt = fields | dict(kind="blind-final-admitted-v1", final_sha256=sha256(raw).hexdigest())
     if args.responses is None:
-        check(args.results is None, "results require a ledger")
+        check(args.results is None and args.release_proof is None, "results require a ledger")
         write_private(args.receipt, receipt | dict(admitted_at=now.isoformat()))
         print("ADMITTED 40 REPORTS")
         return 0
-    check(args.results is not None, "private destination required")
-    recorded = json.loads(args.receipt.read_bytes(), object_pairs_hook=unique_fields)
-    admitted = datetime.fromisoformat(recorded.pop("admitted_at"))
-    same(recorded, receipt, "changed human baseline")
-    check(exported <= admitted <= now, "admission time")
+    check(args.results and args.release_proof, "release evidence and private destination required")
+    proof = args.release_proof.read_bytes()
+    admitted, second_release = verify_release(receipt, args.receipt.read_bytes(), proof, exported, now)
     payload = args.responses.read_bytes()
     rows = [json.loads(line, object_pairs_hook=unique_fields) for line in payload.splitlines()]
-    scores = analyze(rows, first, second, content, human, released, exported, admitted, now)
-    write_private(args.results, scores | dict(ledger_sha256=sha256(payload).hexdigest(), **receipt))
-    print("RECONCILED 112 ASSIGNMENTS")
+    scores = analyze(rows, first, second, content, human, released, exported, admitted, second_release, now)
+    write_private(args.results, scores | dict(ledger_sha256=sha256(payload).hexdigest(),
+                                               release_proof_sha256=sha256(proof).hexdigest(), **receipt))
+    print(scores["status"], "112 ASSIGNMENTS")
     return 0
 
 

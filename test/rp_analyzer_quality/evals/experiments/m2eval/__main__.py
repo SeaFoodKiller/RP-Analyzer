@@ -15,10 +15,14 @@ def main() -> int:
     parser = ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("action", choices=("prepare", "publish", "readback", "faults", "verify-faults",
                                            "teach", "verify-teaching", "shadow", "verify-shadow"))
-    for name in ("folder", "receipts", "inventory", "controls", "teaching", "review", "rerun",
-                 "judge-rows", "admission", "manifest"):
+    for name in ("folder", "receipts", "inventory", "controls", "teaching", "review", "rerun"):
         parser.add_argument("--" + name, type=Path, required=name == "receipts")
-    parser.add_argument("--revision")
+    shadow_args = parser.add_argument_group("shadow and verify-shadow", "Use both plans after human release.")
+    for name in ("judge-rows", "judge-summary", "input-admission", "admission", "manifest", "second-manifest"):
+        shadow_args.add_argument("--" + name, type=Path)
+    shadow_args.add_argument("--release-proof", type=Path, help="Saved human_release JSON from the judge ledger")
+    shadow_args.add_argument("--admission-sha256", help="Independent evaluator's final receipt digest")
+    shadow_args.add_argument("--revision", help="Revision used for the model calls")
     args = parser.parse_args()
     stage = args.action
     try:
