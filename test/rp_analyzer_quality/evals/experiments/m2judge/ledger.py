@@ -10,7 +10,7 @@ import sqlite3
 from uuid import uuid4
 
 from .contract import Blocked, LOCAL, canonical, digest, parse, require
-from .study import LIMITS, TOTAL, Study
+from .study import LIMITS, SECOND, TOTAL, Study, human_release
 
 
 def now() -> str:
@@ -23,17 +23,17 @@ def initialize(path: Path, study: Study) -> None:
     for file in (path.with_suffix(".initialized"), path):
         os.close(os.open(file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
     with closing(sqlite3.connect(path)) as db, db:
-        db.execute("CREATE TABLE study(versions TEXT NOT NULL, frozen_at TEXT)")
+        db.execute("CREATE TABLE study(versions TEXT NOT NULL, frozen_at TEXT, human_release TEXT)")
         db.execute("INSERT INTO study(versions) VALUES (?)", (canonical(study.versions),))
         db.execute("""CREATE TABLE attempts(
-            split TEXT, case_id TEXT, repeat INTEGER,
+            study TEXT NOT NULL, split TEXT, case_id TEXT, repeat INTEGER,
             call_id TEXT UNIQUE NOT NULL, reserved_at TEXT NOT NULL, dispatched_at TEXT,
             completed_at TEXT, result TEXT,
-            UNIQUE(split, case_id, repeat))""")
+            UNIQUE(study, split, case_id, repeat))""")
 
 
 def key(row: dict) -> tuple:
-    return row["split"], row["case"], row["repeat"]
+    return row["study"], row["split"], row["case"], row["repeat"]
 
 
 @contextmanager
@@ -80,11 +80,10 @@ class Ledger:
     def records(self) -> list[dict]:
         by_key = {}
         for seq, row in enumerate(self.db.execute("SELECT * FROM attempts ORDER BY rowid"), 1):
-            attempt = dict(row)
-            data = attempt.pop("result")
+            data = row["result"]
             status = "unknown" if row["dispatched_at"] else "reserved"
             result = parse(data) if data else dict(status=status, reason="interrupted", sent=None)
-            by_key[row["split"], row["case_id"], row["repeat"]] = dict(
+            by_key[row["study"], row["split"], row["case_id"], row["repeat"]] = dict(
                 sequence=seq, call_id=row["call_id"], reserved_at=row["reserved_at"],
                 dispatched_at=row["dispatched_at"], completed_at=row["completed_at"],
             ) | result
@@ -94,15 +93,21 @@ class Ledger:
                     prompt_sha256=self.study.versions["prompt_sha256"])
         rows = [trial | base | by_key.pop(key(trial), {}) for trial in self.study.plan]
         require(not by_key, "unknown_reservation")
+        if not self.db.execute("SELECT human_release FROM study").fetchone()[0]:
+            for row in rows:
+                if row["study"] == SECOND:
+                    require(row["status"] == "missing", "unreleased_record")
+                    row["reason"] = "awaiting_human_release"
         return rows
 
     def summary(self) -> dict:
         rows = self.records()
-        frozen = self.db.execute("SELECT frozen_at FROM study").fetchone()[0]
-        snapshot = digest(canonical([self.study.versions, frozen, rows]).encode())
-        summary = dict(after=snapshot, frozen_at=frozen)
+        frozen, release = self.db.execute("SELECT frozen_at, human_release FROM study").fetchone()
+        snapshot = digest(canonical([self.study.versions, frozen, release, rows]).encode())
+        summary = dict(after=snapshot, frozen_at=frozen, released_at=parse(release)["released_at"] if release else None)
         for scope, limit in {**LIMITS, "total": TOTAL}.items():
-            used = [r for r in rows if r["status"] != "missing" and scope in ("total", r["split"])]
+            used = [r for r in rows if r["status"] != "missing"
+                    and scope in ("total", "second_confirm" if r["study"] == SECOND else r["split"])]
             summary[scope] = dict(
                 planned=limit, reserved=len(used), confirmed=sum(r["sent"] is True for r in used),
                 unknown=sum(r["sent"] is None for r in used), unsent=sum(r["sent"] is False for r in used),
@@ -124,22 +129,34 @@ class Ledger:
             require(state["dev"]["remaining"] == 0 and not state["frozen_at"], "freeze_order")
             self.db.execute("UPDATE study SET frozen_at=?", (now(),))
 
+    def release(self, after: str, admission: Path, expected_sha256: str) -> None:
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            state = self._reconcile(after)
+            require(state["frozen_at"] and state["confirm"]["remaining"] == 0 and not state["released_at"],
+                    "release_order")
+            proof = human_release(self.study, admission, expected_sha256)
+            self.db.execute("UPDATE study SET human_release=?", (canonical(proof | dict(released_at=now())),))
+
     def reserve(self, trial: tuple, after: str) -> str:
-        split, case, repeat = trial
+        study, split, case, repeat = trial
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             state = self._reconcile(after)
             require(state["total"]["remaining"] > 0, "total_limit")
-            require(split in LIMITS and state[split]["remaining"] > 0, "split_limit")
+            scope = "second_confirm" if study == SECOND else split
+            require(scope in LIMITS and state[scope]["remaining"] > 0, "split_limit")
             require(type(repeat) is int and trial in map(key, self.study.plan), "unplanned_trial")
             require((split == "confirm") == bool(state["frozen_at"]), "freeze_required")
+            if study == SECOND:
+                require(state["released_at"], "human_release_required")
             if repeat == 2:
-                require(self.db.execute("SELECT 1 FROM attempts WHERE case_id=? AND repeat=1", (case,)).fetchone(),
-                        "repeat_order")
+                require(self.db.execute("SELECT 1 FROM attempts WHERE study=? AND case_id=? AND repeat=1",
+                                        (study, case)).fetchone(), "repeat_order")
             call_id = uuid4().hex
             try:
-                self.db.execute("INSERT INTO attempts(split,case_id,repeat,call_id,reserved_at) VALUES(?,?,?,?,?)",
-                                (*trial, call_id, now()))
+                self.db.execute("""INSERT INTO attempts(study,split,case_id,repeat,call_id,reserved_at)
+                                   VALUES(?,?,?,?,?,?)""", (*trial, call_id, now()))
             except sqlite3.IntegrityError:
                 raise Blocked("duplicate_trial") from None
         return call_id

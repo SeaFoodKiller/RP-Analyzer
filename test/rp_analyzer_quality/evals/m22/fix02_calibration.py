@@ -1,8 +1,9 @@
 """Evaluator-only aggregate comparison for a human review and a saved shadow ledger.
 
 Use the admission command only after a human independently confirms authorship, the
-anonymous alias, the frozen review rules and completion before any model opinion.
-A file hash alone proves none of those things. Keep every argument and output private.
+anonymous alias, the frozen review rules and isolation from all model or proxy opinions.
+The first 64 keys use the prior input-only release. The additional 48 remain unavailable
+until a separate human final is admitted. Never print a rating or model response.
 """
 
 import argparse
@@ -11,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import json
 from math import ceil, isfinite
+import os
 from pathlib import Path
 import re
 from statistics import median
@@ -23,6 +25,10 @@ STATUSES = ("missing", "reserved", "unknown", "valid", "invalid", "timeout", "er
 # Precommitted digests. No private reports, labels, identifiers or assignments are stored here.
 MATERIALS = "218b49034eefbf94c8cd6208d745642ea698c5d6782e44b18e364313795189b2"
 PLAN = "87e3a1382d7984ae61bfe5328801628b8b46759048ef35da4b0dd319dff756c0"
+SECOND_PLAN = "10286ae9bb26ba9ee7c0da7987e5873eee4930d9f505d3eae945dbb6d9d25c00"
+FIRST_RELEASE = "8ed5d3562a3bd829129e0aa655a3cd7440b2d6ffd0f5cdad0c0784f1039f4669"
+FIRST = "m22-shadow-v1"
+SECOND = "m22-shadow-v2"
 RULES = "f12db15b06c21a3e654614ead4c14ffcca2b808bdced1f3228a5100071e14588"
 RELEASED = datetime(2026, 12, 16, 14, 36, 43, 538185, UTC)
 
@@ -112,56 +118,184 @@ def summarize(split: str, rows: list[dict], human: dict) -> dict:
     sent = sum(r["sent"] is True for r in rows)
     held = sum(r["sent"] is None for r in rows)
     return dict(planned=len(rows), reports=len(subjects), started=len(rows)-statuses["missing"],
-                sent=sent, held=held, remaining=len(rows)-sent-held, valid_coverage=ratio(statuses["valid"], len(rows)),
+                sent=sent, held=held, proven_unsent=len(rows)-statuses["missing"]-sent-held,
+                remaining=statuses["missing"], unspent=len(rows)-sent-held,
+                valid_coverage=ratio(statuses["valid"], len(rows)),
                 statuses={k: statuses[k] for k in STATUSES}, dimensions=dimensions, usage=usage)
 
 
-def analyze(rows: list[dict], plan: list[dict], material: dict, human: dict) -> dict:
-    check(len(rows) == len(plan) == 64, "missing trial records")
+def verify_plan(first: list[dict], second: list[dict], material: dict) -> None:
+    """Second-stage confirmations use the same 24 reports, same order and new trial keys."""
+    check(len(first) == 64 and len(second) == 48, "missing assignment")
     items = {r["id"]: r for r in material["items"]}
+    check(len(items) == len(material["items"]) == 40, "duplicate report")
+    splits = {}
+    assignments = set()
+    for row in first:
+        case, split, repeat = row["case"], row["split"], row["repeat"]
+        check(set(row) == {"study", "split", "profile", "case", "repeat", "sha256"}
+              and row["study"] == FIRST and row["profile"] == "local_development"
+              and type(repeat) is int and split in ("dev", "confirm")
+              and 1 <= repeat <= (1 if split == "dev" else 2) and case in items
+              and row["sha256"] == digest(items[case]), "assignment")
+        check(splits.setdefault(case, split) == split and (case, repeat) not in assignments, "trial collision")
+        assignments.add((case, repeat))
+    same(Counter(splits.values()), {"dev": 16, "confirm": 24}, "wrong independent denominator")
+    same(second, [r | dict(study=SECOND) for r in first if r["split"] == "confirm"], "second-stage drift")
+
+
+def verify_inputs(materials: Path, manifest: Path, second_manifest: Path, rules: Path,
+                  first_admission: Path, at: datetime) -> tuple[dict, list, list, dict, datetime]:
+    raw = [p.read_bytes() for p in (materials, manifest, second_manifest, rules, first_admission)]
+    same([sha256(b).hexdigest() for b in raw], [MATERIALS, PLAN, SECOND_PLAN, RULES, FIRST_RELEASE], "input drift")
+    material, first, second, receipt = [json.loads(raw[i], object_pairs_hook=unique_fields) for i in (0, 1, 2, 4)]
+    verify_plan(first, second, material)
+    released = datetime.fromisoformat(receipt.pop("admitted_at"))
+    check(released.utcoffset() == timedelta(0) and RELEASED <= released <= at, "initial release")
+    fields = dict(public_synthetic=True, count=40, input_sha256=MATERIALS, manifest_sha256=PLAN,
+                  second_manifest_sha256=SECOND_PLAN, rules_sha256=RULES)
+    same(receipt, fields | dict(kind="blind-input-admitted-v1"), "changed input release")
+    return material, first, second, fields, released
+
+
+def cross_stage(first: list[dict], second: list[dict], human: dict) -> dict:
+    """Compare like repeats only. No pooled denominator or best-of selection."""
+    check(len(first) == len(second) == 48, "confirmation coverage")
+    for left, right in zip(first, second, strict=True):
+        same([left[k] for k in ("case", "repeat", "sha256")],
+             [right[k] for k in ("case", "repeat", "sha256")], "unpaired confirmation")
+    output = {}
+    for repeat in (1, 2):
+        selected = [(a, b) for a, b in zip(first, second, strict=True) if a["repeat"] == repeat]
+        check(len(selected) == 24, "independent confirmation denominator")
+        pairs = [(a, b) for a, b in selected if a["status"] == b["status"] == "valid"]
+        dimensions = {}
+        for dimension in DIMENSIONS:
+            labels = [(a["ratings"][dimension]["verdict"], b["ratings"][dimension]["verdict"],
+                       human[a["case"]][dimension]["verdict"]) for a, b in pairs]
+            equal = sum(a == b for a, b, _ in labels)
+            categories = (*LABELS, "NA")
+            movements = {a: {b: sum((x, y) == (a, b) for x, y, _ in labels) for b in categories}
+                         for a in categories}
+            dimensions[dimension] = dict(
+                planned=24, paired=len(pairs), unmatched=24-len(pairs), equal=equal,
+                agreement=ratio(equal, len(pairs)), transitions=movements,
+            )
+            if repeat == 1:
+                applicable = [(a, b, h) for a, b, h in labels if "NA" not in (a, b, h)]
+                dimensions[dimension].update(
+                    common_applicable=len(applicable),
+                    first=comparison([(h, a) for a, _, h in applicable]),
+                    second=comparison([(h, b) for _, b, h in applicable]),
+                    newly_matching=sum(a != h == b for a, b, h in applicable),
+                    newly_different=sum(a == h != b for a, b, h in applicable),
+                )
+        output["primary" if repeat == 1 else "stability_only"] = dimensions
+    return output
+
+
+def verify_ledger(rows: list[dict], plan: list[dict], material: dict, released: datetime,
+                  exported: datetime, admitted: datetime, now: datetime) -> None:
+    check(len(rows) == len(plan) == 112, "incomplete ledger")
+    check(released <= exported <= admitted <= now, "release order")
+    items = {r["id"]: r for r in material["items"]}
+    calls, sequences, prompts = set(), set(), set()
     for row, assigned in zip(rows, plan, strict=True):
         same({k: row[k] for k in assigned}, assigned, "wrong trial")
         item = items[row["case"]]
         check(row["sha256"] == digest(item), "report drift")
-        check(row["status"] in STATUSES and (row["sent"] is None or type(row["sent"]) is bool), "status")
-        if row["status"] == "valid":
-            check(row["sent"] is True and row["provider"] == "google_genai"
-                  and row["model"] == "gemini-4-hydrogen", "unverified model")
-            review_ratings(row["ratings"], {e["ref"] for e in item["evidence"]})
-        else:
+        status, sent = row["status"], row["sent"]
+        check(status in STATUSES and (sent is None or type(sent) is bool), "invalid status")
+        check(row["provider"] == "google_genai" and row["model"] == "gemini-4-hydrogen"
+              and re.fullmatch("[0-9a-f]{64}", row["prompt_sha256"]), "identity")
+        prompts.add(row["prompt_sha256"])
+        if status != "valid":
             check(row["ratings"] is None, "invalid opinion")
-    return {split: summarize(split, [r for r in rows if r["split"] == split], human) for split in ("dev", "confirm")}
+        if status == "missing":
+            check(sent is False and all(row.get(k) is None for k in (
+                "reserved_at", "dispatched_at", "completed_at", "call_id", "sequence",
+                "latency_ms", "input_tokens", "output_tokens", "thinking_tokens", "cost_usd")), "missing key used")
+            continue
+        call, sequence = row["call_id"], row["sequence"]
+        check(isinstance(call, str) and call and call not in calls and type(sequence) is int
+              and sequence > 0 and sequence not in sequences, "duplicate dispatch")
+        calls.add(call)
+        sequences.add(sequence)
+        lower, upper = (released, exported) if row["study"] == FIRST else (admitted, now)
+        times = [datetime.fromisoformat(row[k]) for k in ("reserved_at", "dispatched_at", "completed_at")
+                 if row.get(k) is not None]
+        check(row["reserved_at"] is not None and all(t.utcoffset() == timedelta(0) and lower <= t <= upper
+                                                    for t in times) and times == sorted(times), "wrong window")
+        if status in ("unknown", "reserved"):
+            check(sent is None and row["completed_at"] is None, "unresolved reservation")
+        if status == "valid":
+            check(sent is True and row["identity_verified"] is True and type(row["transport_entries"]) is int
+                  and row["transport_entries"] == 1 and len(times) == 3, "unverified response")
+            review_ratings(row["ratings"], {e["ref"] for e in item["evidence"]})
+    check(len(prompts) == 1, "prompt drift")
+
+
+def analyze(rows: list[dict], first: list[dict], second: list[dict], material: dict, human: dict,
+            released: datetime, exported: datetime, admitted: datetime, now: datetime) -> dict:
+    verify_plan(first, second, material)
+    verify_ledger(rows, first + second, material, released, exported, admitted, now)
+    development = [r for r in rows if r["split"] == "dev"]
+    prior = [r for r in rows if r["study"] == FIRST and r["split"] == "confirm"]
+    later = [r for r in rows if r["study"] == SECOND]
+    return dict(development=summarize("dev", development, human), first=summarize("confirm", prior, human),
+                second=summarize("confirm", later, human), paired=cross_stage(prior, later, human))
+
+
+def write_private(path: Path, obj: dict) -> None:
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
+        json.dump(obj, stream, sort_keys=True, allow_nan=False)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("materials", "manifest", "rules", "final", "receipt"):
+    for name in ("materials", "manifest", "second-manifest", "rules", "first-admission"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--reviewer", required=True, help="Independently confirmed anonymous human alias")
-    parser.add_argument("--responses", type=Path, help="Reconcile after human admission only")
+    parser.add_argument("--verify-inputs", action="store_true")
+    parser.add_argument("--human-isolated", action="store_true", help="Confirmed independent human review")
+    parser.add_argument("--reviewer", help="Independently confirmed anonymous human alias")
+    for name in ("final", "receipt", "responses", "results"):
+        parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
-    raw = {k: getattr(args, k).read_bytes() for k in ("materials", "manifest", "rules", "final")}
-    hashes = {k + "_sha256": sha256(v).hexdigest() for k, v in raw.items()}
-    same([hashes[k + "_sha256"] for k in ("materials", "manifest", "rules")], [MATERIALS, PLAN, RULES], "drift")
-    hashes["input_sha256"] = hashes.pop("materials_sha256")
-    content = json.loads(raw["materials"])
-    at = datetime.now(UTC)
-    answers = verify_final(json.loads(raw["final"], object_pairs_hook=unique_fields), content, args.reviewer, at)
-    receipt = dict(kind="blind-final-admitted-v1", public_synthetic=True, count=40, **hashes)
-    if args.responses is None:
-        with args.receipt.open("x") as stream:
-            json.dump(receipt | dict(admitted_at=at.isoformat()), stream, sort_keys=True)
-        print("ADMITTED 40")
+    now = datetime.now(UTC)
+    content, first, second, fields, released = verify_inputs(
+        args.materials, args.manifest, args.second_manifest, args.rules, args.first_admission, now)
+    if args.verify_inputs:
+        check(not any((args.final, args.receipt, args.reviewer, args.responses, args.results)), "mixed mode")
+        print("VERIFIED 40 REPORTS 64 FIRST KEYS 48 GATED KEYS")
         return 0
+    check(args.human_isolated and args.final and args.receipt and args.reviewer, "human confirmation required")
+    raw = args.final.read_bytes()
+    final = json.loads(raw, object_pairs_hook=unique_fields)
+    human = verify_final(final, content, args.reviewer, now)
+    exported = datetime.fromisoformat(final["exported_at"])
+    check(released <= exported, "review before initial freeze")
+    receipt = fields | dict(kind="blind-final-admitted-v1", final_sha256=sha256(raw).hexdigest())
+    if args.responses is None:
+        check(args.results is None, "results require a ledger")
+        write_private(args.receipt, receipt | dict(admitted_at=now.isoformat()))
+        print("ADMITTED 40 REPORTS")
+        return 0
+    check(args.results is not None, "private destination required")
     recorded = json.loads(args.receipt.read_bytes(), object_pairs_hook=unique_fields)
     admitted = datetime.fromisoformat(recorded.pop("admitted_at"))
     same(recorded, receipt, "changed human baseline")
-    check(admitted <= at, "admission time")
-    verify_final(json.loads(raw["final"]), content, args.reviewer, admitted)
-    rows = [json.loads(line, object_pairs_hook=unique_fields) for line in args.responses.read_bytes().splitlines()]
-    print(json.dumps(analyze(rows, json.loads(raw["manifest"]), content, answers), sort_keys=True))
+    check(exported <= admitted <= now, "admission time")
+    payload = args.responses.read_bytes()
+    rows = [json.loads(line, object_pairs_hook=unique_fields) for line in payload.splitlines()]
+    scores = analyze(rows, first, second, content, human, released, exported, admitted, now)
+    write_private(args.results, scores | dict(ledger_sha256=sha256(payload).hexdigest(), **receipt))
+    print("RECONCILED 112 ASSIGNMENTS")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+        print("BLOCKED")
+        raise SystemExit(2) from None

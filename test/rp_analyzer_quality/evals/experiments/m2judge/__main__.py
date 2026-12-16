@@ -36,7 +36,7 @@ def send_one(ledger, trial: tuple, after: str, credential: str, wire=None) -> di
 
     require(credential.isascii() and credential.isprintable() and credential.strip() == credential
             and credential, "missing_credential")
-    item = ledger.study.items.get(trial[1])
+    item = ledger.study.items.get(trial[2])
     require(item, "unknown_case")
     if wire is None:
         ledger.study.require_authorized()
@@ -87,16 +87,22 @@ def execute(args, credential: str) -> dict:
         if args.action == "freeze":
             ledger.freeze(args.after)
             return dict(status="frozen")
-        require(args.action == "send-one" and args.split and args.case and args.repeat, "key_required")
-        return send_one(ledger, (args.split, args.case, args.repeat), args.after, credential)
+        if args.action == "release":
+            ledger.release(args.after, args.admission, args.admission_sha256)
+            return dict(status="released")
+        require(args.action == "send-one" and args.study and args.split and args.case and args.repeat, "key_required")
+        return send_one(ledger, (args.study, args.split, args.case, args.repeat), args.after, credential)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("action", nargs="?", default="regression",
-                        choices=("regression", "preflight", "init", "summary", "freeze", "send-one", "export"))
+                        choices=("regression", "preflight", "init", "summary", "freeze", "release", "send-one", "export"))
     parser.add_argument("--authorization", type=Path)
     parser.add_argument("--after")
+    parser.add_argument("--admission", type=Path)
+    parser.add_argument("--admission-sha256")
+    parser.add_argument("--study", choices=("m22-shadow-v1", "m22-shadow-v2"))
     parser.add_argument("--split", choices=("dev", "confirm"))
     parser.add_argument("--case")
     parser.add_argument("--repeat", type=int, choices=(1, 2))
