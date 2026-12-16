@@ -15,7 +15,7 @@ from rp_analyzer_agent.shared.skills.attempts import complete_item, event_gap, i
 from .access import HOST, PAGE_SIZE, Reader, Target, Transport, Unreadable, instant, require
 from .durable import DurableReader
 from .lineage import resolve_items
-from .logs import read_pages, within_owner
+from .logs import log_page_path, read_pages, within_owner
 
 
 class RecordedReads:
@@ -60,6 +60,7 @@ class RPSource:
         self.limits = Limits(actions=3, reads=3, seconds=seconds)
         self._items: dict[int, dict] = {}
         self._queries: dict[int, dict] = {}
+        self._query_failures: dict[int, str] = {}
         self._pending: dict[int, dict] = {}
         self._digests: dict[str, str] = {}
         self._log_owners: dict[int, int] = {}
@@ -138,6 +139,14 @@ class RPSource:
             require(digests[key] == digest)
             self._queries[owner] = query
         require(all(self._log_owners.get(log) == owner for log, owner in owners.items()))
+        # A failed first page has no query digest. The public outcome "unavailable"
+        # can mean either 404 or 503. Recover only the owner's recorded reason.
+        if not self.log_conflict:
+            failed = targets - self._pending.keys() - self._queries.keys() - self.denied_owners
+            for owner in failed:
+                stored = self._reader.ledger.cached(self._reader.root + log_page_path(owner, 1))
+                if stored and stored[0] in ("not_found", "unavailable", "timeout"):
+                    self._query_failures[owner] = stored[0]
 
     @property
     def inventory_size(self) -> int:
@@ -149,6 +158,8 @@ class RPSource:
 
     def query_limitations(self, owner: int) -> tuple[str, ...]:
         """Keep page failures associated with the read that produced them."""
+        if owner in self._query_failures:
+            return (self._query_failures[owner],)
         return tuple(self._queries.get(owner, {}).get("limitations", ()))
 
     def matches_item(self, row: Evidence) -> bool:
@@ -262,6 +273,8 @@ class RPSource:
             else:
                 raise PermissionError
         except Unreadable as error:
+            if operation == "logs" and error.reason in ("not_found", "unavailable", "timeout"):
+                self._query_failures[target] = error.reason
             if error.reason == "conflict":
                 self.log_conflict = True
                 self._pending.clear()

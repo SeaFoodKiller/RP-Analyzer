@@ -154,3 +154,39 @@ class Fix02Inputs(unittest.TestCase):
             save(bundle)
             with self.assertRaises(ValueError):
                 regression.verify(path)
+
+
+class TeachingInputScope(unittest.TestCase):
+    def test_explicit_scope_matches_both_items_and_exposes_only_the_original_denied_read(self):
+        from .source import OfflineSource
+
+        bundle = regression.build()
+        self.assertEqual(bundle["version"], "m2eval-regression-v2")
+        source = bundle["source"]
+        scope = dict(instance="rp-fiction", project="demo", environment="sim", launchId=85)
+        self.assertEqual(source["evidence"]["scope"], scope)
+        self.assertEqual({k: source["request"][k] for k in scope}, scope)
+        self.assertEqual([item["launchId"] for item in source["evidence"]["items"]], [85, 85])
+        reader = OfflineSource(source)
+        self.assertEqual(reader.read("items", 831)["scope"], scope)
+        self.assertEqual(reader.log_owners, {831})
+        read = reader.read("logs", 831)
+        self.assertEqual((read["scope"], read["outcome"]), (scope, "denied"))
+        self.assertNotIn("total", read)
+
+    def test_historical_unscoped_and_crossed_snapshots_do_not_match_the_requested_launch(self):
+        from .source import OfflineSource
+
+        bundle = regression.build()
+        source = bundle["source"]
+        del source["evidence"]["scope"]
+        bundle["version"] = "m2eval-regression-v1"
+        raw = (json.dumps(bundle, sort_keys=True, ensure_ascii=False) + "\n").encode()
+        self.assertEqual(sha256(raw).hexdigest(), "07af437ee6dc15eded98ce21317949fc917eedfb53f92295212dced9f193fcb6")
+        crossed = deepcopy(source)
+        crossed["evidence"]["scope"] = dict(instance="rp-fiction", project="demo", environment="sim", launchId=61)
+        for row in (source, crossed):
+            reader = OfflineSource(row)
+            self.assertEqual(reader.request["launchId"], 85)
+            self.assertEqual(reader.read("items", 831)["scope"]["launchId"], 61)
+            self.assertEqual(reader.log_owners, set())

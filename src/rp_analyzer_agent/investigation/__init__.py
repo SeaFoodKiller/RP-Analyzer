@@ -95,6 +95,13 @@ def revalidate_progress(state: Investigation, *, source: EvidenceSource) -> None
     state["decisions"] = verify_claims(state | {"decisions": []}, source=source)
 
 
+def reviewed_stop(state: Investigation, stop: str, gaps: list[str]) -> str:
+    """A previous page failure can expire at final review, even after routing stopped."""
+    if stop in ("partial", "not_found", "unavailable", "timeout") and stop not in gaps:
+        return select_next_check([], gaps, state["remaining"], tried=state["steps"])["reason"]
+    return stop
+
+
 def revalidate_report(state: Investigation, *, source: EvidenceSource) -> Investigation:
     """Recheck a pending report after fresh worker authorization, without issuing another read.
 
@@ -115,6 +122,9 @@ def revalidate_report(state: Investigation, *, source: EvidenceSource) -> Invest
         if stop == "budget_exhausted":
             gaps = [gap for gap in gaps if gap not in ("attempt", "assertion", "comparison", "mechanism")]
         visible = state | current_access(state | {"gaps": gaps}, source, withdrawn=failure)
+        if failure and state["request"]["authority"] == "rp-reader":
+            # No claims remain in scope after a failed membership check.
+            visible.update(claims=[], decisions=[])
         gaps = list(visible.get("gaps", gaps))
         if stop not in ("complete", "evidence_gap") and stop not in gaps:
             gaps.append(stop)
@@ -125,8 +135,7 @@ def revalidate_report(state: Investigation, *, source: EvidenceSource) -> Invest
             stop, gaps = "invalid_binding", ["invalid_binding"]
         elif visible["evidence"]:
             visible = withdraw_unverified_queries(visible, source, gaps)
-            if stop not in ("complete", "evidence_gap") and stop not in gaps:
-                stop = select_next_check([], gaps, visible["remaining"], tried=visible["steps"])["reason"]
+            stop = reviewed_stop(visible, stop, gaps)
 
         reviewed = verify_claims(visible, publishing=True, source=source)
         approved = {d["claimId"] for d in reviewed if d["published"]}
@@ -165,6 +174,10 @@ def withdraw_unverified_queries(state: Investigation, source: EvidenceSource, ga
     owners = {row["itemId"] for row in state["evidence"] if row["source"] == "logs"}
     owners.update(step["itemId"] for step in state["steps"]
                   if step.get("operation") == "logs" and step.get("outcome") in ("complete", "empty"))
+    attempts = [step for step in state["steps"] if step.get("operation") == "logs"]
+    if rp:
+        owners.update(step["itemId"] for step in attempts if step["itemId"] not in binding.targets
+                      and step.get("outcome") in ("timeout", "unavailable"))
     denied = getattr(source, "denied_owners", ())
     lost = {owner for owner in owners if owner not in binding.targets or owner in denied
             or not verified_log_read(state, owner, allow_partial=True, source=source)}
@@ -175,8 +188,14 @@ def withdraw_unverified_queries(state: Investigation, source: EvidenceSource, ga
         if lost:
             # Discard an obsolete paging failure only when no other owner shares it.
             stale = {gap for owner in lost for gap in source.query_limitations(owner)}
-            active = {gap for owner in owners - lost for gap in source.query_limitations(owner)}
-            active.update(step.get("outcome") for step in state["steps"] if step.get("itemId") not in lost)
+            active = set()
+            for step in attempts:
+                owner = step["itemId"]
+                if owner in lost:
+                    stale.add(step.get("outcome"))
+                else:
+                    active.add(step.get("outcome"))
+                    active.update(source.query_limitations(owner))
             obsolete = (stale - active) & {"partial", "not_found", "timeout", "unavailable"}
             gaps[:] = [gap for gap in gaps if gap not in obsolete]
         cited = {ref for step in state["steps"] if step.get("operation") == "logs"
@@ -325,8 +344,8 @@ def build_graph(
             route = route | {"reason": rp.access_failure, "missing": [rp.access_failure]}
         elif "denied" in state["gaps"]:
             route = route | {"reason": "denied"}
-        stop = route["reason"]
         gaps = list(dict.fromkeys(state["gaps"]))
+        stop = reviewed_stop(state, route["reason"], gaps) if rp else route["reason"]
         if stop not in ("complete", "evidence_gap") and stop not in gaps:
             gaps.append(stop)
         step = Step(

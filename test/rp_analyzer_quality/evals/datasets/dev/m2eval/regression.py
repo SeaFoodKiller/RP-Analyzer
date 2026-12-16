@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ..shared import make_attempts
 
-INPUTS_SHA256 = "07af437ee6dc15eded98ce21317949fc917eedfb53f92295212dced9f193fcb6"
+INPUTS_SHA256 = "8008ae89dd4e7e2848ff5a3bb0863917f946a6d308a2c08cecde593e415db5a7"
 
 
 def teaching_example() -> dict:
@@ -33,9 +33,11 @@ def build() -> dict:
     for item in (first, retry):
         item.update(launchId=request["launchId"], name="Save chess position")
     retry["retries"] = [dict(id=first["id"], uuid=first["uuid"], status=first["status"])]
-    evidence = dict(capturedAt="2026-12-09T11:02:00Z", items=[first, retry],
+    # OfflineSource defaults to launch 61 unless the snapshot carries its own scope.
+    scope = dict(instance="rp-fiction", project="demo", environment="sim", launchId=85)
+    evidence = dict(scope=scope, capturedAt="2026-12-09T11:02:00Z", items=[first, retry],
                     reads=[make_attempts._read(831, [], denied=True), make_attempts._read(832, [])])
-    return dict(version="m2eval-regression-v1", teaching=teaching_example(),
+    return dict(version="m2eval-regression-v2", teaching=teaching_example(),
                 source=dict(request=request, evidence=evidence))
 
 

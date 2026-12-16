@@ -39,6 +39,10 @@ def within_owner(item: dict, when: datetime) -> bool:
     return instant(item["eventTime"]) <= when <= instant(item["endTime"])
 
 
+def log_page_path(owner: int, page: int) -> str:
+    return f"/log?filter.eq.item={owner}&page.page={page}&page.size={PAGE_SIZE}&page.sort=logTime,DESC"
+
+
 def read_pages(reader: RPReads, request: Request, item: dict, digests: dict[str, str],
                owners: dict[int, int]) -> dict:
     owner = item["id"]
@@ -47,7 +51,7 @@ def read_pages(reader: RPReads, request: Request, item: dict, digests: dict[str,
     gaps = []
     while total is None or len(logs) < total:
         page = len(pages) + 1
-        path = f"/log?filter.eq.item={owner}&page.page={page}&page.size={PAGE_SIZE}&page.sort=logTime,DESC"
+        path = log_page_path(owner, page)
         try:
             body = reader.get("logs", path, owner, page=page)
         except Unreadable as error:

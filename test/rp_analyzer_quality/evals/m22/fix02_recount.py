@@ -53,9 +53,9 @@ def fixed_source(key: str, inventory: dict) -> dict:
     return inventory["sources"][source]
 
 
-def replay_original(key: str, observed: dict, inventory: dict) -> None:
+def replay_original(key: str, observed: dict, inventory: dict, *, related: str | None = None) -> None:
     plan = inventory["scenarios"][key]
-    source = inventory["sources"][plan["source"]]
+    source = inventory["sources"][related or plan["source"]]
     sql = timed_sql(observed["sql"])
     readers = {v["execution"] for v in sql["views"]}
     replies = observed["replies"]
@@ -177,7 +177,10 @@ def recount(connection, lane: str, roots: list[Path], inventory: dict) -> dict:
             observed["journal"] = journal
             totals.update(counts(observed))
         if lane == "original":
-            replay_original(script, observed, inventory)
+            related = None
+            if suffix == "other":
+                related = "same_total" if key == "S5-reanalyze" else "peer"
+            replay_original(script, observed, inventory, related=related)
         elif lane == "fix01":
             replay_fix(script, observed, inventory)
         else:

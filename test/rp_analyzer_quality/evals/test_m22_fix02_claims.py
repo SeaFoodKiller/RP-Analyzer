@@ -3,8 +3,10 @@
 from copy import deepcopy
 import unittest
 
+from langgraph.checkpoint.memory import InMemorySaver
+
 from rp_analyzer_agent.adapters.reportportal import run
-from rp_analyzer_agent.investigation import revalidate_report
+from rp_analyzer_agent.investigation import build_graph, initial_state, revalidate_report
 from rp_analyzer_agent.investigation.verification import publish_report
 
 from ..integration.m22_fix02_direct import DirectInvestigation
@@ -173,3 +175,79 @@ class ReviewedGraph(unittest.TestCase):
                 self.assertEqual(result["report"]["stopReason"], reason)
                 self.assertEqual(result, revalidate_report(result, source=active))
                 self.assertEqual(self.trial.paths, [USERS, USERS])
+
+    def before_report(self, trial):
+        first = trial.first
+        saver = InMemorySaver()
+        config = {"configurable": {"thread_id": "selected-stop"}}
+        graph = build_graph(first.request, evidence_source=first, limits=first.limits, checkpointer=saver)
+        graph.invoke(initial_state(first.request, first.limits), config, interrupt_before=["publish_report"],
+                     durability="sync")
+        self.assertEqual(graph.get_state(config).next, ("publish_report",))
+        trial.saved = saver.get_tuple(config)
+        return trial.saved.checkpoint["channel_values"]
+
+    def test_expired_stop_is_replaced_on_both_sides_of_the_final_route(self):
+        for name in ("page2_missing", "page2_timeout", "denied_stale"):
+            for routed in (False, True):
+                with self.subTest(source=name, already_routed=routed):
+                    trial = DirectInvestigation(sources()[name])
+                    state = self.before_report(trial) if routed else trial.after_review(3)
+                    evidence(state, "item:79")["hasStats"] = True
+                    trial.paths.clear()
+                    result = trial.resume(state)
+                    report, stop = result["report"], result["steps"][-1]
+                    self.assertEqual(report["stopReason"], "denied" if name == "denied_stale" else "evidence_gap")
+                    self.assertFalse({"partial", "not_found", "timeout"}.intersection(report["limitations"]))
+                    self.assertIn("invalid_child", report["limitations"])
+                    self.assertEqual(stop["reason"], report["stopReason"])
+                    self.assertEqual(stop["missing"], report["limitations"])
+                    self.assertEqual(result, revalidate_report(result, source=trial.active))
+                    self.assertEqual(trial.paths, [USERS, USERS])
+
+    def test_only_the_siblings_own_404_survives_a_withdrawn_second_page(self):
+        for status in (404, 503):
+            with self.subTest(sibling=status):
+                trial = DirectInvestigation(sources()["page2_missing"])
+                trial.case["responses"][FIRST]["status"] = status
+                state = run(trial.first)["investigation"]
+                self.assertIn("not_found", state["report"]["limitations"])
+                evidence(state, "item:79")["hasStats"] = True
+                trial.paths.clear()
+                direct = revalidate_report(state, source=trial.first)
+                result = trial.resume(state | {"reader_state": trial.first.snapshot()})
+                self.assertEqual(result, direct)
+                self.assertEqual(result["report"]["stopReason"], "unavailable")
+                self.assertEqual("not_found" in result["report"]["limitations"], status == 404)
+                self.assertNotIn("partial", result["report"]["limitations"])
+                self.assertEqual(result["steps"][1], state["steps"][1])
+                self.assertEqual(trial.paths, [USERS, USERS])
+
+    def test_withdrawn_query_cannot_clear_budget_or_override_a_failed_authorization(self):
+        trial = DirectInvestigation(sources()["complete"])
+        trial.ledger.limit = 18
+        state = self.before_report(trial)
+        self.assertEqual(state["route"]["reason"], "budget_exhausted")
+        evidence(state, "item:79")["hasStats"] = True
+        trial.paths.clear()
+        result = trial.resume(state)
+        self.assertEqual(result["report"]["stopReason"], "budget_exhausted")
+        self.assertIn("budget_exhausted", result["report"]["limitations"])
+        self.assertNotIn("partial", result["report"]["limitations"])
+        self.assertEqual(trial.paths, [USERS, USERS])
+
+        trial = DirectInvestigation(sources()["page2_missing"])
+        state = run(trial.first)["investigation"]
+        evidence(state, "item:79")["hasStats"] = True
+        trial.paths.clear()
+        reader = trial.reader()
+        reader.recheck_resume_access()
+        reader.restore(trial.first.snapshot())
+        trial.case["responses"][USERS]["status"] = 403
+        reader.recheck_publication_access()
+        denied = revalidate_report(state, source=reader)
+        self.assertEqual(denied["report"]["stopReason"], "denied")
+        self.assertEqual(denied["report"]["limitations"], ["denied"])
+        self.assertFalse(denied["evidence"] or denied["report"]["facts"])
+        self.assertEqual(denied, revalidate_report(denied, source=reader))
+        self.assertEqual(trial.paths, [USERS, USERS])
