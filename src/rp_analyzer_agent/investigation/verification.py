@@ -118,7 +118,8 @@ def belongs_to_target(row: Evidence, request: Request, owner: int, *, complete: 
         row.get("complete") is complete and row.get("redacted") is True and row.get("version") == VERSION
         and row.get("itemId") == owner and row.get("attemptId") == request["attemptId"]
         and "scope" in row and consistent_ownership(row, request, owner)
-        and utc_time(row.get("capturedAt")) is not None
+        # RP validates the observed instant against its own item and recorded pages in matches_query.
+        and (request["authority"] == "rp-reader" or utc_time(row.get("capturedAt")) is not None)
     )
 
 
@@ -526,6 +527,7 @@ LIMITATIONS = STOP_REASONS - {"complete"} | {
     "invalid_currency", "missing_expected", "missing_actual", "null_expected", "null_actual",
     "invalid_amount", "invalid_reference", "invalid_trace", "invalid_snapshot", "dependent_reference",
     "stale_rule", "mechanism_unverified", "unsupported_claim", "invalid_decision",
+    "invalid_query_time", "missing_log_read",
 }
 
 
@@ -546,6 +548,8 @@ def publish_report(
     }
     if state["request"].get("authority") == "rp-reader":
         actions["invalid_time"] = "Verify the log time against the start and end of its owning item."
+        actions["invalid_query_time"] = "Verify the query observation time against the start of its owning item."
+        actions["missing_log_read"] = "Check the unread log owners after confirming access and budget."
     if state["request"].get("authority") == "rp-reader" and getattr(source, "access_failure", None):
         actions.update(
             unavailable="Restore the identity service before repeating the membership check.",
@@ -567,6 +571,13 @@ def publish_report(
     for decision in decisions:
         if not decision["published"] and decision["reason"] not in gaps:
             gaps.append(decision["reason"])
+    if stop == "complete" and not gaps and state["request"]["authority"] == "rp-reader":
+        # An owner without assertions still needs an executed, fully covered query.
+        binding = verified_binding(state, source=source)
+        if not binding.support:
+            gaps.append("invalid_binding")
+        elif any(not verified_log_read(state, owner, source=source) for owner in binding.targets):
+            gaps.append("missing_log_read")
     if gaps and stop == "complete":
         stop = "evidence_gap"
     next_check = None
@@ -574,6 +585,8 @@ def publish_report(
         reason = stop if stop in gaps else gaps[0]
         if stop == "repeated_check" and "partial" in gaps:
             reason = "partial"
+        if "invalid_child" in gaps and stop not in ("denied", "budget_exhausted"):
+            reason = "invalid_child"
         next_check = actions.get(reason, "Resolve the recorded evidence gap before retrying.")
     return Report(
         attemptId=state["request"]["attemptId"], cutoff=state["request"]["cutoff"],

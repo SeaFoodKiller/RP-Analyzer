@@ -124,7 +124,13 @@ class Ledger:
                 "SELECT extract(epoch FROM %s::timestamptz-clock_timestamp()) AS seconds",
                 (row["deadline"],),
             ).fetchone()
-            return self.spec["http_limit"] - row["used"], float(remaining["seconds"])
+        # A takeover can complete after the sampling transaction releases
+        # its lock and before the client receives the result. Fence this
+        # outstanding dispatch again, without holding a lock across the GET.
+        if self.attempt:
+            with self.owned(allow_expired=True):
+                pass
+        return self.spec["http_limit"] - row["used"], float(remaining["seconds"])
 
     def action(self, step, operation, target):
         with self.owned():
@@ -170,6 +176,7 @@ class Ledger:
         if response and "page" in response:
             counts = dict(returned=len(response["content"]), total=response["page"]["totalElements"])
         self.event("saved", outcome=outcome, **self.attempt, **counts)
+        self.attempt = {}
 
     def cached(self, path: str) -> tuple[str, dict | None] | None:
         with self.owned():

@@ -164,8 +164,13 @@ class DurableReader(Reader):
             reserved = True
             # The reservation may have waited. Recheck ownership and both clocks.
             # The current slot is already paid for, even when the new balance is zero.
+            # The database clock is sampled inside left(). Its answer can age
+            # during return, commit and the final ownership check. Start early
+            # so that even a slow round trip cannot extend the fixed deadline.
+            before_sample = self.clock()
             _, seconds = self.ledger.left()
-            timeout = min(timeout, seconds, self.deadline - self.clock())
+            now = self.clock()
+            timeout = min(timeout, seconds - (now - before_sample), self.deadline - now)
             require(timeout > 0, "timeout")
             dispatched = True
             reply = (transport or self._transport)(path, timeout)

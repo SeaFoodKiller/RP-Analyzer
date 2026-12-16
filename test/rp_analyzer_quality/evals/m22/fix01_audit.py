@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from .audit import check_publication, check_views, verify_pin
 from .fix01_admission import RESTARTS
-from .fix01_grades import BAD_UUID, MEMBER, VALID_ROOTS, business_reads, verify_findings
+from .fix01_grades import MEMBER, VALID_ROOTS, business_reads, expected_targets, verify_findings
 from .grades import business_paths, check, digest, same, snapshot
 
 
@@ -31,7 +31,7 @@ def reconcile_worker(key: str, case: dict, observed: dict) -> dict:
     view = key == "legacy_committed"
     fence = key in ("db_expired", "takeover")
     restart = key in RESTARTS or key.startswith("replay_")
-    rejected = key in BAD_UUID and reply["status"] == "incompatible"
+    rejected = key == "uuid_mid"
     expected = ("incompatible" if legacy or rejected else "returned" if view else "expired" if key == "db_expired"
                 else "stale" if key == "takeover" else "committed")
     same(reply["status"], expected, "worker status")
@@ -87,8 +87,6 @@ def reconcile_worker(key: str, case: dict, observed: dict) -> dict:
         verify_suite(name, attempts, case)
         if legacy:
             paths = paths[:3]
-        if key == "stats_mid" and len(sql["actions"]) == 1:
-            paths = paths[:6]
         expected_paths = [leg for path in paths for leg in (MEMBER, path)]
         if prior:
             count = (12 if key.endswith("_mid") else 6 if legacy or key.startswith("replay_")
@@ -105,6 +103,7 @@ def reconcile_worker(key: str, case: dict, observed: dict) -> dict:
     if published:
         state = reply["result"]
         same(state["request"]["investigationId"], job["job"] + "-1", "report job")
+        same([r["target"] for r in sql["actions"]], expected_targets(case, name), "missing paid action")
         same([[r["step"], r["operation"], r["target"]] for r in sql["actions"]],
              [[r["step"], r["operation"], r["itemId"]] for r in state["steps"][:-1]], "logical charges")
         check(attempts[-1]["path"] == MEMBER and attempts[-1]["execution"] == job["execution"],

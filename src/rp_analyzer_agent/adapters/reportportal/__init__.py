@@ -143,6 +143,14 @@ class RPSource:
     def inventory_size(self) -> int:
         return len(self._items)
 
+    @property
+    def pending_owners(self) -> frozenset[int]:
+        return frozenset(self._pending)
+
+    def query_limitations(self, owner: int) -> tuple[str, ...]:
+        """Keep page failures associated with the read that produced them."""
+        return tuple(self._queries.get(owner, {}).get("limitations", ()))
+
     def matches_item(self, row: Evidence) -> bool:
         """Compare all translated fields, including the raw role flags, with the resolved detail."""
         owner = row.get("itemId")
@@ -164,11 +172,26 @@ class RPSource:
             event["eventTime"], event.get("capturedAt"), self._request["cutoff"],
         ))
 
+    def valid_query_time(self, query: Evidence) -> bool:
+        """Even an empty result needs an observation at or after its owner's start.
+
+        The cutoff bounds events. A reader can observe those events later.
+        """
+        owner = query["itemId"]
+        item = self._items.get(owner)
+        try:
+            observed = instant(query.get("capturedAt"))
+        except Unreadable:
+            return False
+        logs = self._queries.get(owner, {}).get("logs", [])
+        return bool(item and instant(item["eventTime"]) <= observed
+                    and (not logs or instant(logs[0]["time"]) <= observed))
+
     def matches_query(self, query: Evidence, events: list[Evidence]) -> bool:
         """The owner's page coverage and every retained assertion must match the authorized read."""
         owner = query["itemId"]
         read = self._queries.get(owner)
-        if not read or owner in self.denied_owners or self.log_conflict:
+        if not read or owner in self.denied_owners or self.log_conflict or not self.valid_query_time(query):
             return False
         coverage = dict(total=read["total"], returned=len(read["logs"]),
                         pages=read["pages"], pageSize=read["pageSize"])

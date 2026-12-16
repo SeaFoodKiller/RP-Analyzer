@@ -7,7 +7,7 @@ from .grades import business_paths, check, same
 MEMBER = "/api/users"
 VALID_ROOTS = {"parent_missing", "parent_null"}
 VALID = {"intact", "reverse", "complete", "single", "start", "end", *VALID_ROOTS}
-INVALID_OWNER = {"stats", "stats_mid", "stats_sibling"}
+INVALID_OWNER = {"stats", "stats_mid", "stats_sibling", "child_capture"}
 INVALID_TIME = {"early", "before", "after"}
 BAD_UUID = {"uuid", "uuid_mid"}
 
@@ -28,7 +28,7 @@ def verify_release(result: dict, condition: str) -> None:
     """Give no credit for a blanket abstention when independent evidence survives."""
     valid = condition in VALID
     rejected = condition in BAD_UUID or condition.startswith("parent_") and not valid
-    check(valid or rejected or condition in INVALID_OWNER | INVALID_TIME, "unknown control")
+    check(valid or rejected or condition in INVALID_OWNER | INVALID_TIME | {"log_version"}, "unknown control")
     support = {}
     if not rejected:
         support["attempt_failed"] = (["item:62"], {"status": "FAILED"}, "bound_attempt")
@@ -47,6 +47,10 @@ def verify_release(result: dict, condition: str) -> None:
               and set(gaps) <= {"invalid_child", "unsupported_claim"}, "missing child limitation")
         same(report["nextCheck"], "Verify the nested step against the selected attempt before using its logs.",
              "wrong child advice")
+    elif condition == "log_version":
+        same([stop, gaps, report["nextCheck"]],
+             ["evidence_gap", ["unsupported_claim"], "Resolve the recorded evidence gap before retrying."],
+             "lost log revision")
     elif condition in INVALID_TIME:
         check(stop in {"invalid", "evidence_gap"} and "invalid_time" in gaps
               and set(gaps) <= {"invalid_time", "invalid", "unsupported_claim"}, "missing owner window")
@@ -69,6 +73,27 @@ def verify_release(result: dict, condition: str) -> None:
              checked=citations, missing=[], published=True), "unverified decision")
 
 
+def expected_targets(case: dict, condition: str) -> list[int]:
+    """A failed initial binding stops at inventory. A later withdrawal keeps paid actions."""
+    paths = business_paths(case)
+    original = case["responses"][paths[1]]["body"]
+    if original["uuid"] != case["target"]["original_uuid"] or condition == "uuid_mid":
+        return [62]
+    if condition.startswith("parent_") and condition not in VALID_ROOTS:
+        return [62]
+    # Only the mid-investigation fault invalidates B *before* the log actions.
+    return [62, 75] if condition == "stats_mid" else [62, 75, 79]
+
+
+def observed_at(row: dict, earliest: datetime) -> datetime:
+    """Capture can follow the cutoff but cannot precede the event or query owner."""
+    value = row.get("capturedAt")
+    check(isinstance(value, str), "missing capture time")
+    captured = datetime.fromisoformat(value)
+    check(captured.tzinfo is not None and captured >= earliest, "capture before owner or event")
+    return captured
+
+
 def verify_findings(result: dict, case: dict, condition: str) -> None:
     verify_release(result, condition)
     request, report = result["request"], result["report"]
@@ -81,12 +106,12 @@ def verify_findings(result: dict, case: dict, condition: str) -> None:
     check(len(refs) == len(evidence) == len(result["evidence"]) and set(refs) == evidence.keys(),
           "orphan or duplicate evidence")
     expected = set()
-    if report["facts"]:
+    targets = expected_targets(case, condition)
+    if condition not in BAD_UUID and len(targets) > 1:
         expected.update(("item:62", "item:75"))
         if condition not in INVALID_OWNER:
             expected.add("item:79")
-        if any(s.get("itemId") == 75 for s in result["steps"]):
-            expected.add("logs:75")
+        expected.add("logs:75")
         if condition == "stats_sibling":
             expected.add("log:7441")
         if condition in VALID:
@@ -95,13 +120,18 @@ def verify_findings(result: dict, case: dict, condition: str) -> None:
 
     paths = business_paths(case)
     replies = case["responses"]
+    same(result["version"], "m1.v1", "record version")
+    same([result["limits"]["actions"], result["limits"]["reads"]], [3, 3], "logical limits")
     for ref, row in evidence.items():
         source, number = ref.split(":")
         owner = 75 if ref == "log:7441" else 79 if ref == "log:910" else int(number)
         same([row["attemptId"], row["scope"], row["itemId"], row["complete"], row["redacted"], row["source"]],
              [62, scope, owner, True, True, "items" if source == "item" else "logs"], "evidence binding")
+        same(row.get("version"), "m1.v1", "unsupported evidence version")
+        raw = replies[paths[{62: 1, 75: 4, 79: 5}[owner]]]["body"]
+        earliest = datetime.fromisoformat(raw["startTime"] if source != "item" else raw["endTime"])
+        observed_at(row, earliest)
         if source == "item":
-            raw = replies[paths[{62: 1, 75: 4, 79: 5}[owner]]]["body"]
             for key in ("uuid", "parent", "launchId", "testCaseId", "hasStats", "hasNestedSteps",
                         "hasChildren", "status"):
                 same(row.get(key), raw.get(key), "item " + key)
@@ -111,14 +141,14 @@ def verify_findings(result: dict, case: dict, condition: str) -> None:
         elif source == "log":
             page = 2 if owner == 79 and paths[8] in replies else 1
             raw, = replies[paths[6 if owner == 75 else 6+page]]["body"]["content"]
+            observed_at(row, datetime.fromisoformat(raw["time"]))
             same([row["eventTime"], row["page"], row["assertion"], row["capturedAt"]],
                  [datetime.fromisoformat(raw["time"]).isoformat(), page,
                   dict(id="queue-7", expected="DONE", actual="QUEUED"), evidence[f"logs:{owner}"]["capturedAt"]],
                  "log support")
 
     reads, stop = result["steps"][:-1], result["steps"][-1]
-    same([s["itemId"] for s in reads], [62, 75, 79][:len(reads)], "read order")
-    check(1 <= len(reads) <= 3, "missing read")
+    same([s["itemId"] for s in reads], targets, "missing or unexpected action")
     for n, step in enumerate(reads, 1):
         owner = step["itemId"]
         balance = dict(actions=3-n, reads=3-n)

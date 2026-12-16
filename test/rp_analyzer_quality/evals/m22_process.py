@@ -36,7 +36,7 @@ def append(path, record):
 
 
 def launch(folder: Path, key: str, case: dict, *, pause=None, match="", fault=None, actor=None,
-           snapshot=None, observer="off", **options):
+           snapshot=None, observer="off", probe=None, on_event=None, **options):
     case = deepcopy(case)
     folder.mkdir(parents=True, exist_ok=True)
     execution = uuid4().hex
@@ -47,7 +47,11 @@ def launch(folder: Path, key: str, case: dict, *, pause=None, match="", fault=No
                    actor=case["target"]["reader"] if actor is None else actor,
                    snapshot=fingerprint(case) if snapshot is None else snapshot, **options)
     env = {k: os.environ[k] for k in ("PGHOST", "PGUSER", "PGDATABASE", "PGPORT", "PGPASSWORD")}
-    child = subprocess.Popen([sys.executable, "-IB", "-m", "rp_analyzer_agent.recovery", "run"],
+    command = [sys.executable, "-IB", "-m", "rp_analyzer_agent.recovery", "run"]
+    if probe is not None:
+        script = Path(__file__).resolve().parents[1] / "integration/m22_probe.py"
+        command = [sys.executable, "-IB", str(script), probe, observer]
+    child = subprocess.Popen(command,
                              cwd=folder, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
     child.execution = execution
@@ -83,11 +87,16 @@ def launch(folder: Path, key: str, case: dict, *, pause=None, match="", fault=No
                     answer = (denied if path == USERS and fault and identity == fault[0]
                               else case["responses"][path])
                     append(source, child.record | dict(seq=reserved["seq"], path=path, status=answer["status"]))
+                    if probe == "dispatch":
+                        append(folder / "transport.ndjson", dict(seq=reserved["seq"], timeout=msg["timeout"],
+                                                                  time_ns=msg["time_ns"]))
                     reserved = None
                     send(answer)
                     continue
                 event = msg["event"] | dict(time_ns=msg["time_ns"], pid=child.pid)
                 record(event)
+                if on_event is not None:
+                    on_event(event)
                 if event["event"] == "reserved":
                     reserved = event
                 description = f"{event.get('operation')}:{event.get('target')} {event.get('path', '')}"

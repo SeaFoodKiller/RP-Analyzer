@@ -18,7 +18,7 @@ from rp_analyzer_agent.shared.skills.attempts import valid_request
 from .execution import execute_read, unknown_coverage
 from .routing import resolve_checks, select_next_check
 from .verification import (
-    propose_findings, publish_report, verified_binding, verified_log_read, verify_claims,
+    executed_read, propose_findings, publish_report, verified_binding, verified_log_read, verify_claims,
 )
 
 
@@ -62,12 +62,37 @@ def current_access(state: State, source: EvidenceSource, *, withdrawn: str | Non
 
 
 def revalidate_progress(state: Investigation, *, source: EvidenceSource) -> None:
-    """Quarantine a stale subject before another graph action can be charged or issued."""
+    """Verify the subject and rebuild provisional decisions in the new worker's fork."""
     if not valid_request(state["request"], source) or state["version"] != VERSION:
         raise ValueError("Incompatible investigation scope")
     has_inventory = bool(state["evidence"]) or bool(state["steps"] and state["steps"][0].get("outcome") == "complete")
-    if has_inventory and not verified_binding(state, source=source).support:
+    if not has_inventory:
+        return
+    binding = verified_binding(state, source=source)
+    if not binding.support:
         raise ValueError("Invalid original attempt")
+    if state["request"]["authority"] != "rp-reader" or "report" in state:
+        return
+
+    # A completed page can be ahead of the graph. Only a charged logical read
+    # removes an obligation. The adapter replays any such page when that read runs.
+    searched = set()
+    for step in state["steps"][1:]:
+        owner = step["itemId"]
+        if owner in searched or not executed_read(state, step, "logs", owner, "read_attempt_logs", "obtain_assertion"):
+            raise ValueError("Invalid log action")
+        searched.add(owner)
+    eligible = set(binding.targets)
+    if eligible - searched != eligible & source.pending_owners:
+        raise ValueError("Inconsistent pending log owners")
+    if (state["remaining"] != state["steps"][-1]["remaining"]
+            or any(state["limits"][key] > source.limits[key] for key in ("actions", "reads"))):
+        raise ValueError("Inconsistent investigation budget")
+
+    # The next node may already be choose_check. Never let a previous decision
+    # suppress a valid child, or let a stale claim make an invalid child eligible.
+    state["claims"] = propose_findings(state, source=source).claims
+    state["decisions"] = verify_claims(state | {"decisions": []}, source=source)
 
 
 def revalidate_report(state: Investigation, *, source: EvidenceSource) -> Investigation:
@@ -100,6 +125,8 @@ def revalidate_report(state: Investigation, *, source: EvidenceSource) -> Invest
             stop, gaps = "invalid_binding", ["invalid_binding"]
         elif visible["evidence"]:
             visible = withdraw_unverified_queries(visible, source, gaps)
+            if stop not in ("complete", "evidence_gap") and stop not in gaps:
+                stop = select_next_check([], gaps, visible["remaining"], tried=visible["steps"])["reason"]
 
         reviewed = verify_claims(visible, publishing=True, source=source)
         approved = {d["claimId"] for d in reviewed if d["published"]}
@@ -117,8 +144,8 @@ def revalidate_report(state: Investigation, *, source: EvidenceSource) -> Invest
         report = publish_report(output, gaps, stop, source=source)
         output["report"] = report
         if (report["stopReason"] != stop_step["reason"] or
-                any(reason not in report["limitations"] for reason in stop_step["missing"])
-                and report["stopReason"] != "budget_exhausted"):
+                stop_step["missing"] != report["limitations"] and
+                (output["request"]["authority"] == "rp-reader" or report["stopReason"] != "budget_exhausted")):
             output["steps"] = [*output["steps"][:-1], stop_step | {
                 "reason": report["stopReason"], "missing": report["limitations"],
             }]
@@ -142,6 +169,16 @@ def withdraw_unverified_queries(state: Investigation, source: EvidenceSource, ga
     lost = {owner for owner in owners if owner not in binding.targets or owner in denied
             or not verified_log_read(state, owner, allow_partial=True, source=source)}
     if rp:
+        if any(row["source"] == "logs" and "outcome" in row and not source.valid_query_time(row)
+               for row in state["evidence"]):
+            gaps.append("invalid_query_time")
+        if lost:
+            # Discard an obsolete paging failure only when no other owner shares it.
+            stale = {gap for owner in lost for gap in source.query_limitations(owner)}
+            active = {gap for owner in owners - lost for gap in source.query_limitations(owner)}
+            active.update(step.get("outcome") for step in state["steps"] if step.get("itemId") not in lost)
+            obsolete = (stale - active) & {"partial", "not_found", "timeout", "unavailable"}
+            gaps[:] = [gap for gap in gaps if gap not in obsolete]
         cited = {ref for step in state["steps"] if step.get("operation") == "logs"
                  and step.get("itemId") not in lost for ref in step.get("refs", [])}
         if any(row["source"] == "logs" and "assertion" in row and row["id"] not in cited
@@ -299,6 +336,8 @@ def build_graph(
         with span("publish_report", **state["remaining"]) as detail:
             published = publish_report(state, gaps, stop, **authority)
             detail.update(reason=published["stopReason"], facts=published["facts"])
+        if rp:
+            step.update(reason=published["stopReason"], missing=published["limitations"])
         return updates | {"steps": state["steps"] + [step], "report": published}
 
     graph = StateGraph(State, output_schema=Investigation)
