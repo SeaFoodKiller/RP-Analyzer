@@ -137,7 +137,21 @@ The Owner subsequently authorized two isolated shadow stages. I froze both manif
 | Rule text | `f12db15b06c21a3e654614ead4c14ffcca2b808bdced1f3228a5100071e14588` |
 | First, input-only release | `8ed5d3562a3bd829129e0aa655a3cd7440b2d6ffd0f5cdad0c0784f1039f4669` |
 
-**OPEN / BLOCKED.** No human final has been admitted. The single public teaching review cannot populate the blind benchmark. The application comparison used zero judge requests. The evaluator does not have access to private model outputs or any proxy review. Only the execution owner's metadata-only ledger can establish current dispatch totals. The following denominators describe the frozen plan. They are not claims of execution.
+**Original review admitted. Blinded adjudication is open.** At the earlier deterministic checkpoint there was no human final. The application comparison itself used zero judge requests. The separate teaching review remains outside the benchmark. The Owner confirmed independent completion after committing to avoid model and proxy opinions. I checked the original export and the 40 reports in order, verified all 160 decisions against the frozen field and citation contract, and kept the exact original bytes in a private read-only copy. I issued a digest-bound receipt without any decisions. The evaluator used only a controlled anonymous export, a summary and release evidence for the private study analysis. No proxy review or executor database was used.
+
+| Study event | UTC |
+| --- | --- |
+| First reservation, then confirmation freeze | 2026-12-16 15:09:21.334743 and 15:12:00.271739 |
+| Last event on the initial 64 keys | 2026-12-16 15:19:48.169311 |
+| Original human export | 2026-12-17 13:53:34.320000 |
+| Independent admission of that export | 2026-12-17 13:56:13.069919 |
+| Second-stage release recorded by the executor | 2026-12-17 13:56:41.645384 |
+| First and last events on the additional 48 keys | 2026-12-17 13:56:50.901524 and 14:03:26.128570 |
+| Independent reconciliation | 2026-12-17 14:03:45.243988 |
+
+I ran the frozen analysis from `90d614eed02f07e40a092db24cc6b41c28662e53`. The calibration file SHA-256 was `353b23c61defa778d36277187e942b521bc1f02576888125950c80b8843c8e86`. The prefix of the combined export, up to and including the newline after row 64, matched the pre-admission digest. I independently reconstructed the 112 assigned keys and compared their report digests, reservation sequence, chronology, release boundaries, identity checks and unique receipts against the plans. A separate offline calculation used the anonymous observations to check the private group totals, status and usage counts, class matrices, human comparisons, and within-stage and cross-stage pairs. This verifies the supplied execution records. I did not independently observe the provider traffic.
+
+The denominators remain those frozen before dispatch.
 
 | Stage | Reports | Request limit | Primary cases per dimension | Within-stage stability pairs per dimension |
 | --- | ---: | ---: | ---: | ---: |
@@ -262,4 +276,8 @@ Private analysis first binds `receipt_sha256` to the exact human receipt bytes a
 
 The reviewer script and anonymous index manifest SHA-256 is `9cdd9da994cead1ed39b1dd1ee06e6cbbec583b0e51baa407334818211c55359`.
 
-The evidence supports the deterministic repairs and local application comparison. The blind benchmark and real shadow calibration remain incomplete. Joint review is blocked.
+The evidence supports the deterministic repairs and the local application comparison. The original human review and both shadow stages have been independently reconciled. The stage tables and paired analysis remain private pending blinded adjudication.
+
+I screened every valid decision in the controlled export against the original review, including both confirmation repeats. Each report and dimension requiring adjudication appears once. The newly randomized handoff contains nine reports and eleven requested decisions. I reversed the new identifiers privately to verify exact coverage and unchanged task, report and evidence text. Only the anonymous subset, frozen rules and offline review page go to the reviewer. No prior decisions or study allocation accompany the handoff.
+
+Joint review remains blocked. The next steps are to verify independent authorship, time, input digest, requested fields and citations on a separate adjudication export, retain it alongside the unchanged original, and complete a traceable review and a new independent regression. The primary comparisons continue to use the first frozen human export. No results are released to the reviewer before this second review is sealed.

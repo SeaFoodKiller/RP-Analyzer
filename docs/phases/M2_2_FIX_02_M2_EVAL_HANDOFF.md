@@ -1,13 +1,13 @@
 # M2.2-FIX-02 and M2-EVAL · Local candidate record
 
-**BLOCKED · Human benchmark and second confirmation outstanding · 2026-12-16**
+**BLOCKED · Blind adjudication and subsequent review outstanding · 2026-12-17**
 [Roadmap](README.md) · [Independent evaluation](../evaluation/M2_2_FIX_02_M2_EVAL_INDEPENDENT.md) · [Producer inventory](../evaluation/M2_EVAL_DATA.md) · [Study amendment](../evaluation/M2_PHOENIX.md#two-stage-study) · [Technical debt](TECHNICAL_DEBT.md)
 
-The local deterministic checks support the recovery fixes. On ten matched tasks the baseline passed six and the candidate passed ten. The blind benchmark is incomplete. Keep the judge off outside the authorized study. Do not request joint Architecture Review until both work orders have complete evidence. Architecture Review, Owner acceptance, release, M2.3 and production operation remain pending.
+The local deterministic checks support the recovery fixes. On ten matched tasks the baseline passed six and the candidate passed ten. The human reference is frozen. Both Gemini runs are accounted for. Semantic disputes await blind adjudication. Keep the judge off outside the authorized study. Do not request joint Architecture Review until both work orders have complete evidence. Architecture Review, Owner acceptance, release, M2.3 and production operation remain pending.
 
 ## Sources and responsibilities
 
-All changes are local on `m2/2.2-fix-02-eval` in `~/.codex/worktrees/m2-2-fix-02/rp-analyzer-agent`. The existing checkout's origin is the NickYin0125 fork. The requested SeaFoodKiller history was selected by exact local object ID. No fetch or remote branch change was needed. The previous worktrees and branches were preserved. The four changed paths since FIX-01 test commit `7fd66c94fb72fde7c65a5ef0ed86366cb069d378` were documentation only. The accepted [M1 offline Core](M1_REVIEW.md) stays at `f6eb40155557248ddb9ad3cdc87b3c3327592d4d`.
+All changes are local on `m2/2.2-fix-02-eval` in `~/.codex/worktrees/m2-2-fix-02/rp-analyzer-agent`. The existing checkout's origin is the NickYin0125 fork. The requested SeaFoodKiller history was selected by exact local object ID. No fetch or remote branch change was needed. The previous worktrees and branches were preserved. The four paths changed between the requested baseline and FIX-01 test commit `7fd66c94fb72fde7c65a5ef0ed86366cb069d378` were documentation only. The accepted [M1 offline Core](M1_REVIEW.md) stays at `f6eb40155557248ddb9ad3cdc87b3c3327592d4d`.
 
 | Revision | Role |
 | --- | --- |
@@ -121,24 +121,31 @@ The [Owner amendment](../evaluation/M2_PHOENIX.md#two-stage-study) preceded the 
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Development | 16 | 16 / 16 / 16 | 0 / 0 / 0 | 0 / 0 | 0 |
 | First confirmation | 48 | 48 / 48 / 48 | 0 / 0 / 0 | 0 / 0 | 0 |
-| After human freeze | 48 | 0 / 0 / 0 | 0 / 0 / 0 | 48 / 48 | 48 |
-| Total | 112 | 64 / 64 / 64 | 0 / 0 / 0 | 48 / 48 | 48 |
+| After human freeze | 48 | 48 / 48 / 48 | 0 / 0 / 0 | 0 / 0 | 0 |
+| Total | 112 | 112 / 112 / 112 | 0 / 0 / 0 | 0 / 0 | 0 |
 
-The 48 blocked keys are the same 48 unstarted assignments. There were zero earlier requests, retries, skipped assignments or unacknowledged dispatches. All 64 responses passed transport, identity and format checks. Validity here says nothing about human agreement. Actual billing was not reported. Monetary cost remains unknown.
+The full authorization has been consumed. No further dispatch is allowed. No calls preceded the first stage. There were no retries, skipped assignments or unacknowledged dispatches. All 112 responses passed transport, identity and format checks. Validity here says nothing about human agreement. Actual billing was not reported. Monetary cost remains unknown.
 
 | Stage | Input tokens | Output tokens | Thinking tokens | Total reported | Latency ms, min / median / p95 / max |
 | --- | ---: | ---: | ---: | ---: | --- |
 | Development | 21419 | 4279 | 15128 | 40826 | 6712 / 8450.5 / 14833 / 14833 |
 | First confirmation | 64132 | 12555 | 51883 | 128570 | 5695 / 9091.0 / 12908 / 15692 |
+| Second confirmation | 64132 | 12388 | 47966 | 124486 | 5212 / 7589.0 / 10919 / 11115 |
+| Total | 149683 | 29222 | 114977 | 293882 | 5212 / 8220.5 / 11656 / 15692 |
 
-First reservation 2026-12-16T15:09:21.334743+00:00. Development freeze 2026-12-16T15:12:00.271739+00:00. Last settlement 2026-12-16T15:19:48.169311+00:00. The executor reconciled the reserved sequence, HTTP receipts, 64 distinct provider response digests, repeated case order, all 112 scheduled rows, one prompt and the inactive human release. The private snapshot includes explicit unstarted placeholders. Its SHA-256 is `ea38082969c75fb307c2fbb6da712679d8aa8aae5f6aeab8fc07fb52c39ccb8d`. The frozen prompt digest is `085bce118e7b5a78a425af3b43c57f48bd70251011ecbcf749bf39e0d4cecb4e`. The sole active ledger remains at its original location. A verified read-only recovery archive stays outside Git. Never start a second ledger from that archive.
+**First stage.** First reservation 2026-12-16T15:09:21.334743+00:00. Development freeze 2026-12-16T15:12:00.271739+00:00. Last settlement 2026-12-16T15:19:48.169311+00:00. The executor reconciled the reserved sequence, HTTP receipts, 64 distinct provider response digests, repeated case order, all 112 scheduled rows, one prompt and the inactive human release. The private snapshot includes explicit unstarted placeholders. Its SHA-256 is `ea38082969c75fb307c2fbb6da712679d8aa8aae5f6aeab8fc07fb52c39ccb8d`. The frozen prompt digest is `085bce118e7b5a78a425af3b43c57f48bd70251011ecbcf749bf39e0d4cecb4e`. The sole active ledger remains at its original location. A verified read-only recovery archive stays outside Git. Never start a second ledger from that archive.
 
-The 160 human ratings across 40 reports have not been submitted. Human agreement, confusion matrices, macro-F1, false acceptance, false rejection and cross-run stability are unavailable. The reviewer must remain blind to all opinions, including the isolated exploratory proxy. Only aggregate operational accounting appears here. The two-stage [analysis protocol](../evaluation/M2_2_FIX_02_M2_EVAL_INDEPENDENT.md#analysis-after-human-admission) is ready for use after the original final is independently admitted. The receipt and actual ledger release must agree before either analysis or model projection. Synthetic controls reject early release, reordered repeats, duplicate provider receipts and a mismatched human reference. A settled disconnect and a process crash both retain an unresolved charge.
+**Human release and second stage.** The reviewer attested to independent completion. F admitted the private original export from 2026-12-17 13:53:34 UTC at 13:56:13 UTC. All 40 items and 160 ratings matched the original task order, input digest, reviewer attribution and citation requirements. F preserved the original. The executor received the admission receipt alone. The original ledger bound that receipt to the frozen final at 2026-12-17T13:56:41.645384+00:00. The second-stage calls ran from 2026-12-17T13:56:50.901524+00:00 to 2026-12-17T14:03:26.128570+00:00. They used the same 24 reports, order, prompt, rubric, settings, adapter and installed SDK with a separate study ID. Repeats had fresh contexts. There was no retuning or new development.
 
-1. F verifies independent authorship, final bytes, time, 160 ratings and evidence references. Retain the original and issue a distinct receipt. The executor sees no ratings.
-2. Reconcile the original private ledger, check for a live sender and compare the saved snapshot before the one-time release. Follow the [executor instructions](../../test/rp_analyzer_quality/evals/experiments/m2judge/README.md). Run only the second 48 assigned confirmation requests using the same frozen setup. Keep the primary repeat and stability repeat separate.
-3. F checks the release object and compares each run to the frozen human reference. Retain unresolved and invalid keys. Obtain blind human adjudication of disputes and record later rulings separately. Complete the disagreement exercise before making model categories visible. Run `shadow` and `verify-shadow` only after blind work ends, in a separate project with the matching receipt set. No original human table goes to Phoenix.
-4. Reconcile all evidence and outstanding limitations before the single joint review request. A weak judge can remain disabled. Unfinished research stays open.
+The final private export SHA-256 is `c4a45b9e3e36363cd428625a57222c68742e29dd0eb781f29622ce23a51e859d`. The 64 earlier rows, including their original timestamps, matched the first-stage snapshot byte for byte. The full export matched the one ledger, its release proof, all 112 identities and reservation sequences, 112 distinct response digests and the three disjoint allocations. The earlier recovery archive remains sealed separately. No model dispatch or database initialization belongs in a replay.
+
+**Blind follow-up.** F compared both stages privately against the frozen human original according to the [analysis protocol](../evaluation/M2_2_FIX_02_M2_EVAL_INDEPENDENT.md#analysis-after-human-admission). Primary comparison, applicability, false acceptance, false rejection, within-run repeats and between-run agreement retain their own denominators. The second run reuses 24 reports and provides no additional independent cases. The exploratory proxy remained outside the analysis. The model judgments and aggregates stay private until the blind work is complete.
+
+F selected the union of disputed dimensions across valid responses and both repeats. The independent screen produced nine reports and eleven individual judgments for review. Each report appears at most once, with a new alias and order. The follow-up retains the same evidence, report and rubric, without prior judgments. A separate `adjudication` export preserves the human original and cannot replace it in the primary metrics. The producer exercised all 15 nonempty dimension subsets on dummy inputs. Chrome 159 rejected an incomplete review and recovered a draft before final export, with zero HTTP requests.
+
+The executor reread the saved recovery and teaching observations and their Phoenix resources on December 17. Both experiment indexes, the project census, the additional 39 cases and the paired scores matched the archived records. A local simulation of the future shadow export exercised the real OpenTelemetry encoder with a memory receiver and rejected 17 altered readbacks. The offline rehearsal initially rejected a placeholder project name. With the frozen project naming function, all 112 actual records passed private serialization and field checks under a network ban. The 50 focused tests also passed again. No model categories were uploaded.
+
+Next, admit independent adjudication, reconstruct a public synthetic regression for a real disagreement, run and independently score it, append a dataset revision, then verify separate model annotations in Phoenix. Preserve prior scores. Reconcile all evidence before the single joint request. A weak judge can remain disabled.
 
 The regression profile reads no judge configuration. Quality-only mocks covered malformed results, missing credentials, provider and model identity, redirects, fabricated citations, unavailable endpoints, timeouts and embedded instructions. The loopback OpenAI-compatible Qwen and GLM substitute verified request and auth shape, timeout, response handling and no fallback. Actual company compatibility is unauthorized and unverified.
 
@@ -262,4 +269,4 @@ git diff --exit-code 2012b8041f06dc3605e6fe67d36a9f02845de6a2 90d614eed02f07e40a
 git diff --exit-code 12f465ec2c507f88938e824d62a2bda6928bbfdb 90d614eed02f07e40a092db24cc6b41c28662e53 -- 'test/rp_analyzer_quality/evals/experiments/m2judge/*.py' uv.lock
 ```
 
-The first diff contains 41 files, 5,836 additions and 26 deletions. The second is documentation only. If the checkout has advanced, substitute the documentation SHA for `HEAD`. No dispatch is needed to verify provenance.
+The first diff contains 41 files, 5,836 additions and 26 deletions. The second covers the initial handoff and the follow-up study record, both documentation only. If the checkout has advanced, substitute the documentation SHA for `HEAD`. No dispatch is needed to verify provenance.

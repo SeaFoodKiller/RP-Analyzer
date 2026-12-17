@@ -109,7 +109,7 @@ Follow the [M2 evaluation protocol](../evaluation/M2_PHOENIX.md). Keep the appro
 
 **Show in Phoenix** one disagreement between a code rule, model or human. If none occurred, use a labeled teaching control, separate from measured results. Trace it back to the observation, annotate it and demonstrate a reviewed regression case in a new dataset revision.
 
-The Owner amended [this study](../evaluation/M2_PHOENIX.md#two-stage-study) on 2026-12-16. Keep the two confirmation runs separate. The exploratory proxy stays outside both runs. The joint request waits for the independent human benchmark, second confirmation run, blinded adjudication and final accounting.
+The Owner amended [this study](../evaluation/M2_PHOENIX.md#two-stage-study) on 2026-12-16. Keep the two confirmation runs separate. The exploratory proxy stays outside both runs. The independent human reference and both runs are frozen. The joint request waits for blind adjudication, the disagreement walkthrough, model annotation readback and final accounting.
 
 ## M2.3 GitLab and pilot exit
 
