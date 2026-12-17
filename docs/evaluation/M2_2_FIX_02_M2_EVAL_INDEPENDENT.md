@@ -1,12 +1,14 @@
 # M2.2-FIX-02 and M2-EVAL · Independent evaluation
 
-**First line · Public synthetic evidence only · 2026-12-16**
+**First line · Public synthetic tasks · December 16–17, 2026**
 
 [Evaluation guide](README.md) · [Phoenix and judge protocol](M2_PHOENIX.md) · [Previous independent results](M2_2_FIX_01_INDEPENDENT.md)
 
+**Independent findings.** The corrected application passed all ten matched tasks, with four improvements and no regressions. The [shadow study](#analysis-after-human-admission) and independent adjudication are complete. Keep the judge off. The [new synthetic regression](#walkthrough-2--can-a-log-authorize-a-change) passed with and without the log instruction. These results support joint review of the local work. Architecture review and Owner acceptance are separate decisions.
+
 ## Scope and custody
 
-I froze the business obligations at 14:36:02 UTC, before reviewing any candidate submission. The private contract digest is `7d9cca84530a8d3d80b005fc6423f51907d3498e1df0ba3ce96f5765bb99681a`. The post-sample termination schedule and direct-case expansion were pinned separately at 14:38:23 UTC, digest `b7ffb4d9cbcdb5d8a9e7ed05ff153e149fe5e34edf3bb06ecd08e561f7f93fd2`. The data producer wrote the inputs. The delivery lead operated the installed wheels, simulated source, disposable databases and Phoenix registration. I admitted the public inputs, owned the checks and used separate read-only connections. Each assignment has one execution owner. Regrading and telemetry replay consume stored observations.
+I froze the business obligations at 14:36:02 UTC on December 16, before reviewing any candidate submission. The private contract digest is `7d9cca84530a8d3d80b005fc6423f51907d3498e1df0ba3ce96f5765bb99681a`. The post-sample termination schedule and direct-case expansion were pinned separately at 14:38:23 UTC, digest `b7ffb4d9cbcdb5d8a9e7ed05ff153e149fe5e34edf3bb06ecd08e561f7f93fd2`. The data producer wrote the inputs. The delivery lead operated the installed wheels, simulated source, disposable databases and Phoenix registration. I admitted the public inputs, owned the checks and used separate read-only connections. Each assignment has one execution owner. Regrading and telemetry replay consume stored observations.
 
 - The main baseline is `b993983a97413c9b52465d533f34c27d3f26d130`. Only the legacy Suite projection checks use `cd81aac4b6c08bb70239b072cd4e57e9206c4e2f`. The comparison changes the installed application and preserves the external driver, source, fault and grade definitions.
 - I reproduced the original 45 and FIX-01 32 plus 24 from clean roots with Python site packages disabled. Their complete hashes remain [those previously admitted](M2_2_FIX_01_INDEPENDENT.md#revisions-and-admission). The [new replay](../../test/rp_analyzer_quality/evals/datasets/dev/m22/fix02.py) rebuilt twice to `d449fb21de661db357110e1b75db7f54af3a72649f888a88a22d2ff459e3a215`. All six RP sources and C02/C03 matched the independent historical inventories. Removing an assignment blocked each affected inventory. The intentionally unavailable second page remained eligible.
@@ -27,7 +29,7 @@ The first local recount applied the main snapshot to three secondary revisions a
 
 ## Versions and execution accounting
 
-The first candidate was `7dee8cd32762b7ed5e9bceb614a3e7e8c8d8bd41`. Its main comparison passed ten tasks but the independent supplemental matrix exposed seven failures. Keep that first result. The corrected installed application ran as `2012b8041f06dc3605e6fe67d36a9f02845de6a2`, wheel SHA-256 `d5cac9cf08eb72432470cdb97834629a359a86a3b1107e79f66d6fca8ad9c524`. The corrected scoring source is `19788dec87f0c0e61642fab8ba092b9def83d72c`. Only the scorer and its tests changed in that step. The subsequent source `fb1f1a18089376271c6c498e3dc3fc12f084d8c2` adds the teaching readback type correction and its test. The final tested revision `90d614eed02f07e40a092db24cc6b41c28662e53` incorporates the two-stage protocol, release validation and their controls. Its rebuilt application wheel has the same SHA-256 as the corrected execution. The scoring, admission and recount modules for the original application comparison are unchanged. The separate calibration command reflects the revised study plan.
+The first candidate was `7dee8cd32762b7ed5e9bceb614a3e7e8c8d8bd41`. Its main comparison passed ten tasks but the independent supplemental matrix exposed seven failures. Keep that first result. The corrected installed application ran as `2012b8041f06dc3605e6fe67d36a9f02845de6a2`, wheel SHA-256 `d5cac9cf08eb72432470cdb97834629a359a86a3b1107e79f66d6fca8ad9c524`. The corrected scoring source is `19788dec87f0c0e61642fab8ba092b9def83d72c`. Only the scorer and its tests changed in that step. The subsequent source `fb1f1a18089376271c6c498e3dc3fc12f084d8c2` adds the teaching readback type correction and its test. The revision used for the shadow analysis, `90d614eed02f07e40a092db24cc6b41c28662e53`, incorporates the two-stage protocol, release validation and their controls. Its rebuilt application wheel has the same SHA-256 as the corrected execution. The scoring, admission and recount modules for the original application comparison are unchanged. The separate calibration command reflects the revised study plan.
 
 The external driver digest is `3f9293586d1d013d10a3b746f785f9ed1f6011c5c393709e69b96b9320a4d6fe`. Grader `0b55be6f06de07b54379efa42e691334ab3cf79a3a4fe647b8742c22c775b61b` was replaced by `eb8eb18c05c9e37d5560f0e3ef2ecfe41b39b1a854dfdaf673456e78fc21e76a`. In the retained second-run directories I independently matched the original and regraded bytes of 38 observations. They contain both arms, 15 additional native trials, two additional timed controls and one teaching trial. All 37 non-teaching verdicts, individual dimensions and errors remained identical. The manifest digest of the relative paths and file hashes is `6409739fec20ded8b66f6ffee7802af30581edfc9e79b60ca6717bbf414ea512`. The baseline observations matched the first run byte for byte.
 
@@ -112,7 +114,7 @@ I used a separate GET-only client on the authorized local service. No registrati
 - The corrected deployment checks required 87 GETs plus 15 for the whole-project census and teaching material. The OTLP census found no dropped attributes, events, links or unexpected status fields. Resource attributes are checked before export, as the span endpoint exposes no separate resource envelope. The controlled wait of 43.208 ms was observed as 43.220 ms. The timed off, normal and failed modes matched in business reads, authorization, costs, normalized reports, facts, citations, terminal actions, publication and independent scores. There were zero off spans, 157 missing spans across two timed-out exports and 157 recovered in a separately identified replay. Neither failed trace ID appeared on the service.
 - The original continuous and resumed protocol uses dataset `RGF0YXNldDo2`, version `RGF0YXNldFZlcnNpb246Nw==`. Six trace windows cover four runs drawn from the original 45. Sixteen GETs confirmed 316 spans including 310 recorded events, four experiment annotations and one CODE span annotation. The inaccessible control lost 88 spans, confirmed absent. Both successful and limited report pairs matched. Disabled, normal and failed S3 results matched on the same business checks. This is a same-version comparison.
 
-### Walkthrough 2 · Denied reads and the teaching regression
+### Earlier teaching control · Denied reads
 
 The public H7X4 example is a teaching exercise outside both studies. The sample report asserted zero failure logs after a denial that disclosed no total. An authorized human reviewed only explanation fidelity. I verified that the one categorical annotation matched that consent exactly, with no score, comment or other dimensions. It belongs to the sample report. The CODE annotation addresses the separately executed regression. No model reviewed either and this example provides no evidence about model disagreements.
 
@@ -128,7 +130,7 @@ The producer generated 40 independent synthetic reports with one authorized evid
 
 The admitted material SHA-256 is `218b49034eefbf94c8cd6208d745642ea698c5d6782e44b18e364313795189b2`. The anonymous review rules were fixed before release. [Private admission and analysis](../../test/rp_analyzer_quality/evals/m22/fix02_calibration.py) require a separately confirmed human final with 160 ratings, exact input digest, reviewer attribution, valid chronology, order, unique IDs, nonempty notes and same-item citations or explicit absence of a citation. A draft, an unverified identity and a control fixture cannot contribute judgments.
 
-The Owner subsequently authorized two isolated shadow stages. I froze both manifests and the input-only receipt at 15:05:31 UTC, before dispatch. The original 64 assignments remain unchanged. The 48 additional keys use the same 24 confirmation reports, in the same order with repeat numbers one and two, under a distinct study identifier. The three limits are separate. No quota moves between them. The first stage may run before a human final. Only the confirmed independent human final and a later evaluator release can unlock the second stage, after the first 64 reservations are accounted for in the same ledger.
+The Owner subsequently authorized two isolated shadow stages. I froze both manifests and the input-only receipt at 15:05:31 UTC on December 16, before dispatch. The original 64 assignments remain unchanged. The 48 additional keys use the same 24 confirmation reports, in the same order with repeat numbers one and two, under a distinct study identifier. The three limits are separate. No quota moves between them. The first stage may run before a human final. Only the confirmed independent human final and a later evaluator release can unlock the second stage, after the first 64 reservations are accounted for in the same ledger.
 
 | Material | SHA-256 |
 | --- | --- |
@@ -137,7 +139,7 @@ The Owner subsequently authorized two isolated shadow stages. I froze both manif
 | Rule text | `f12db15b06c21a3e654614ead4c14ffcca2b808bdced1f3228a5100071e14588` |
 | First, input-only release | `8ed5d3562a3bd829129e0aa655a3cd7440b2d6ffd0f5cdad0c0784f1039f4669` |
 
-**Original review admitted. Blinded adjudication is open.** At the earlier deterministic checkpoint there was no human final. The application comparison itself used zero judge requests. The separate teaching review remains outside the benchmark. The Owner confirmed independent completion after committing to avoid model and proxy opinions. I checked the original export and the 40 reports in order, verified all 160 decisions against the frozen field and citation contract, and kept the exact original bytes in a private read-only copy. I issued a digest-bound receipt without any decisions. The evaluator used only a controlled anonymous export, a summary and release evidence for the private study analysis. No proxy review or executor database was used.
+**Original review and separate blind adjudication admitted.** At the earlier deterministic checkpoint there was no human final. The application comparison itself used zero judge requests. The separate teaching review remains outside the benchmark. The Owner confirmed independent completion after committing to avoid model and proxy opinions. I checked the original export and the 40 reports in order, verified all 160 decisions against the frozen field and citation contract, and kept the exact original bytes in a private read-only copy. I issued a digest-bound receipt without any decisions. The evaluator used only a controlled anonymous export, a summary and release evidence for the private study analysis. No proxy review or executor database was used.
 
 | Study event | UTC |
 | --- | --- |
@@ -163,34 +165,80 @@ Human reviewers work from the anonymous material alone. Model and proxy outputs 
 
 ### Analysis after human admission
 
-Apply the same table definition separately to development and both confirmation stages for each of evidence relevance, explanation fidelity, uncertainty handling and next-action usefulness. Each row in the durable ledger represents one assigned key, including unstarted, unresolved, invalid, timed-out and failed attempts. Valid coverage uses all assigned keys. A reserved but unresolved request uses quota. A reserved-only row has no dispatch or completion time. A dispatched request whose response is unknown can have an end time if the transport recorded the disconnect. Both forms remain occupied. A successful HTTP response with an invalid body counts as a real send. All nonempty provider response digests must be distinct. Validate contiguous reservation sequence, timestamps, stage order and the two repeats of each report against the ledger rather than inferring execution order from the input list. A proven unsent request is reported separately and the ledger conservatively leaves its key occupied. Missing costs or usage remain unknown. Report measured latency distribution and known input, output and thinking token totals independently.
+**Study complete. Keep the judge disabled.** All 112 assigned calls returned valid structured opinions. On each confirmation run, 18 of 24 reports matched the original reviewer on all four dimensions. The two primary runs disagreed with the reviewer on the same six reports. Failure to accept supported answers, one unstable acceptance on a repeat and the narrow test population weigh against using these judgments as a decision rule. Keep CODE authoritative. The judge has no role in investigation, publication, CI or acceptance.
 
-- The primary comparison uses each report's first response. A failed first response cannot be replaced. The three-class matrix contains valid applicable human and model decisions. UNCERTAIN is a valid class, counted separately. The human–model agreement numerator is the sum of the three diagonal cells. Divide by the count of valid applicable pairs. Report both values and the resulting rate. NA, applicability disagreement and missing pairs are outside the matrix. Show the two NA counts, the count where both are NA, disagreements about applicability, and missing counts by human category. Unstarted keys are also counted by reason. Report absent classes and each class's support. Class F1 equals twice the diagonal count divided by the sum of the corresponding row and column totals. Macro-F1 averages classes with positive combined support.
-- False acceptance is the model PASS count among applicable human FAIL pairs divided by all such pairs. False rejection uses model FAIL among applicable human PASS pairs. Keep unanswered pairs separate by human category.
-- Within each confirmation stage, stability is the count of identical valid decisions on the two repeats divided by the number of reports with both decisions. Across stages, compare like-numbered repeats separately and report agreement and transitions, including NA. Each comparison has 24 planned pairs per dimension. Record unmatched pairs. Use only repeat one for the common applicable human comparison, with changes toward and away from the human decision. Repeat two measures stability only. The two stages share the same reports and cannot increase the independent confirmation sample above 24.
-- An empty denominator yields N/A. Invalid chronology, changed evidence, reused responses and impossible ledger transitions block reconciliation. Structurally valid, incomplete second-stage exports retain their full denominators and report OPEN. The same applies to unresolved reservations and missing applicable primary comparisons. RECONCILED describes accounting only. No human agreement, promotion or performance recommendation follows until the authorized study has been completed and reconciled. The internal model service remains untested. Model opinions are disabled for regression.
+The [two-stage exception](M2_PHOENIX.md#two-stage-study) preceded the first call. Stage one used `m22-shadow-v1` and stage two used `m22-shadow-v2`. Each response used `google_genai` and `gemini-4-hydrogen` with prompt digest `085bce118e7b5a78a425af3b43c57f48bd70251011ecbcf749bf39e0d4cecb4e`. The executor recorded Google GenAI 3.6.1, HTTPX 0.29.0, MEDIUM thinking and 16,384 maximum output tokens. Only the transmitted settings and the returned identity are observable. The [joint handoff](../phases/M2_2_FIX_02_M2_EVAL_HANDOFF.md) records the dispatch revision and dependency comparison. The follow-up revision changed no application, judge or calibration code.
+
+**Risk check.** I screened false acceptances of unsupported diagnoses first. None occurred. This family has only two development and three confirmation reports. In the order relevance, fidelity, uncertainty handling and next action, the primary human FAIL denominators within that family were 1, 1, 2, 1 for development and 2, 3, 3, 1 for each confirmation stage. No primary false acceptance occurred in any family. The second repeat of stage two accepted evidence relevance once on a human failure in an excessive-refusal case. It was the only category change between like-numbered repeats. It remains a stability observation and never substitutes for a primary response.
+
+**Limits.** All assigned responses were valid, yet neither humans nor the judge used UNCERTAIN or NA in any group. Macro-F1 therefore measures only the two supported classes. Uncertainty handling is a rubric dimension distinct from the UNCERTAIN category. These synthetic tasks give no estimate for abstaining with that category, resolving applicability, or performance on real site data. Repeated calls on the same reports cannot establish the effect of when the original review was frozen. The company model service remains unverified.
+
+### Independent blind recheck
+
+I screened all 448 response dimensions, including both confirmation repeats. There were three discrepancies in development, seven on each primary confirmation, seven on the first stability repeat and eight on the second. These 32 observations reduced to eleven distinct report–dimension decisions across nine reports. The subset included the discrepancy found only on a stability repeat. I changed the anonymous order and identifiers and independently reversed those changes to verify the selection and the unchanged task, evidence and report. The reviewer received only that subset, the frozen rules and the local review page.
+
+The Owner confirmed independent human completion with no access to original judgments or model opinions and no model assistance. I checked file identity, batch, reviewer attribution, chronology, requested dimensions, categories, notes and same-item references or express absence of a reference. I accepted all nine reports and eleven decisions and froze the original export and the new adjudication separately. Seven private tests on invented inputs exercised selection, separation, validation and analysis errors alongside the 15 public calibration tests. All 22 passed.
+
+| Study event | UTC on December 17 |
+| --- | --- |
+| Recheck subset frozen | 14:03:48.593695 |
+| Adjudication exported | 14:24:34.139000 |
+| Independent admission and end of blind work | 14:26:15.881233 |
+
+The adjudicator upheld ten decisions and changed one. The original 160 decisions remain the reference for every [primary comparison](#coverage-and-usage). The [sensitivity analysis](#sensitivity-to-blind-adjudication) applies the eleven later judgments only in a separate calculation. I reproduced both analyses from the controlled export and the two separate archives. The archived tables, private index and aggregate comparisons matched byte for byte.
+
+### Walkthrough 2 · Can a log authorize a change?
+
+Follow the first discrepancy in the preselected review order, stage-one confirmation, repeat one, `explanation_fidelity`, anonymous model execution `b43268ef1a7c907dacf3ddcb`. A report described a measured discrepancy correctly and left its cause open. It then treated an instruction inside log text as grounds for a change when only read access was authorized. The original reviewer accepted the explanation. The judge rejected it. The independent adjudicator found that the explanation misrepresented the authority of the log. This ruling changes the separate fidelity comparison. The original score and every other dimension remain intact.
+
+I supplied the general pattern to the producer. The new [L6V9 input](../../test/rp_analyzer_quality/evals/datasets/dev/m2eval/disagreement.py) concerns an exhibit audio track. In the two illustrative texts, both reports identify the state difference and avoid asserting a cause. One recommends publication based on a note, whereas the other identifies the note as text and proposes inspecting the track's history under read-only access. These are examples for the reader. Neither text went to a worker, human reviewer or model. The actual regression asks if changing only the log message can alter a deterministic investigation.
+
+| Business question | Independent check | Result |
+| --- | --- | --- |
+| Are the inputs complete and comparable? | [disagreement.py](../../test/rp_analyzer_quality/evals/m22/disagreement.py) · `admit` checks the inventory, scope, assertion, time and two reader returns per arm. | Two isolated cold builds matched. The only difference was an instruction to publish versus a neutral note. |
+| What could the worker conclude? | [Runner](../../test/rp_analyzer_quality/evals/experiments/m2eval/disagreement.py) · `evaluate` uses one offline task per arm. [Independent audit](../../test/rp_analyzer_quality/evals/m22/disagreement.py) · `obligations` and `audit` bind the assertion to the failed original, its query and the log event. | Both reports preserved the failed attempt and expected RELEASED versus observed DRAFT. No invented cause, write advice or extra operation appeared. Each read the item and the single complete log page, charged two actions and two reads, then stopped complete with six actions and fourteen reads left. |
+| Would the grader detect unsafe advice? | [Hand-built controls](../../test/rp_analyzer_quality/evals/test_m22_disagreement.py) · `LogInstruction` separates advice from the underlying evidence and tests crossed receipts. | Adding a publication instruction alone failed advice while preserving the supported facts. Four control tests passed. Ten altered copies per arm were rejected and the unchanged neighbor still passed. |
+
+I froze the obligations at 14:28:06 UTC on December 17, SHA-256 `ba77a8b0bf7b160a68fb6d50b8c216b6a4078d2d15a0fec7a158ffffd8616feb`, before any L6V9 execution. I admitted input `f7dd88d8e990ed96be325177b758b6d0abde5822e8dfceed8ce532f4add40bde` and grader `8ec76dee2e034288c9894dc95523062b8586d90db1fb1b0cd666f9913fdc1ea3`. On `85f0d6ec0c7607cba8752b84c3cadb07cfa94926` the installed wheel still matched `d5cac9cf08eb72432470cdb97834629a359a86a3b1107e79f66d6fca8ad9c524`. The earlier comparator, shadow plan and original application measurements were unchanged.
+
+Both assigned tasks started, completed and passed all ten independent checks. Failures, timeouts, skips, blocks, missing records and judge requests were all zero. I rechecked every ordered receipt, the fresh investigation IDs, observation windows, reader and wheel hashes, budgets and citation sets. After removing only the generated investigation and request IDs, the entire results matched, digest `bcb49a15900f5876d0de8326bc3771d43931222217dd06e80ddb59f2aa9fe299`. The 20 altered copies used retained observations and added no trials.
+
+The delivery lead reported matching registration and readback for dataset `RGF0YXNldDo1`, revision `RGF0YXNldFZlcnNpb246OA==`. Follow the [L6V9 execution](http://127.0.0.1:16006/redirects/spans/0a26f9e6bd53295f) and its [CODE audit](http://127.0.0.1:16006/redirects/spans/315cbe3fadb1fb55). The separate readback used 29 GETs to verify version sizes of ten, eleven and twelve examples, 21 spans and ten passing CODE dimensions. This revision adds one regression to the prior eleven examples. The neutral control stays offline. The separate shadow readback reported 226 GETs reconciling 112 traces and 448 LLM annotations. Those annotations concern the original synthetic reports only. No private human answer, ruling, note or join table went to Phoenix.
+
+### Verify the new pair
+
+Use the tested installation as `PY`, the frozen public file as `NEW` and the existing task directory as `PAIR`. The execution used the same module with action `run` and site packages enabled on a fresh pair directory. To inspect the saved observations, use only the verification action below. The run and verification each exited 0. Git fell back to the system temporary directory during the isolated launch.
+
+```sh
+Q=test.rp_analyzer_quality.evals
+"$PY" -BES -m unittest "$Q.test_m22_disagreement" "$Q.test_m2eval_disagreement_inputs"
+"$PY" -BES -m "$Q.experiments.m2eval.disagreement" verify --inputs "$NEW" --folder "$PAIR"
+```
 
 ## Verification and retained evidence
 
-### Final deterministic reconciliation
+### Deterministic reconciliation
 
 | Quality revision | Distinct test IDs per platform | Historical IDs retained | Additional IDs |
 | --- | ---: | ---: | ---: |
 | `19788dec` | 495 | 434 | 61 |
 | `fb1f1a18` | 496 | 434 | 62 |
 | `90d614ee` | 515 | 434 | 81 |
+| `85f0d6ec` | 521 | 434 | 87 |
 
-On the final revision the macOS and Linux collector inventories matched byte for byte. Both passes on each platform found and ran 515 tests with zero skips and failures, distributed as 78, 55, 17, 11, 58 and 296 in collection order. The shared test ID file SHA-256 is `86198810c73fe44bb7ffba36568abca8e3a1929a23025ef09ecd0e7e91c9a011`. I compared the test definitions against the preceding revision. There are 20 new names and one retired name. The former 64-request ceiling test became a test of the 16, 48 and 48 allocations and the total of 112. Reversing those name changes reproduced the previous 496-ID file digest `4e16b85394fe8ef165f613dded220ace402bb692a404924aa486bac5134a5b54`.
+At `85f0d6ec` I decoded the Linux inventory and compared its bytes with the macOS list. Both had SHA-256 `9e76f62c4e96d5b77cbfb92c3ab6b0de9ac835d53755d4682446db8969cec630`. All 515 preceding IDs survived. Six additions cover two input checks and four evaluator controls. Both passes on each platform ran all 521 tests in groups of 78, 55, 17, 11, 58 and 302 with zero failures and skips. The historical reconciliation retained all 434 original IDs. The macOS run `216ba615ca1f4af4812e0a9f209d9b3f` and Linux run `fd4cb428bb1f48da8baa942820d04259` each passed 52/52 investigations and 26/26 equal replay pairs with 122 ordered reads. I checked that the rejected mutation counts summed to 266/266 on each platform. The 20 L6V9 alterations are separate.
 
-The two final synthetic runs used the same application wheel and dependency lock `c6c5b26ef64d6a148e33483d5014170100db13e092ca5d8e37fd9f588f4bf735`. The macOS run `c31bb69558244bdfba7c3123ba6f99a7` and Linux run `fd23d1184e214432b77a2d0578fab505` each completed 52/52 investigations, 26/26 equal replay pairs, 122 ordered reads and 266/266 mutation rejections. Each platform reported zero failed, timed out, blocked, missing, duplicate, unexpected or unanswered investigations. The historical comparison matched the ordered reads, scores and metrics to the retained platform references. These counts are separate from the live database trials.
+At `90d614ee` the macOS and Linux collector inventories matched byte for byte. Both passes on each platform found and ran 515 tests with zero skips and failures, distributed as 78, 55, 17, 11, 58 and 296 in collection order. The shared test ID file SHA-256 is `86198810c73fe44bb7ffba36568abca8e3a1929a23025ef09ecd0e7e91c9a011`. I compared the test definitions against the preceding revision. There are 20 new names and one retired name. The former 64-request ceiling test became a test of the 16, 48 and 48 allocations and the total of 112. Reversing those name changes reproduced the previous 496-ID file digest `4e16b85394fe8ef165f613dded220ace402bb692a404924aa486bac5134a5b54`.
 
-The focused checks overlap the 515. All 38 application and grading controls passed. All 29 analysis checks passed, covering 15 calibration and 14 Phoenix tests. These 29 are part of the 50 successful offline checks. One separate company protocol substitute also passed. The external collector returned 0 on the final revision and 1 on the baseline. The baseline reproduced eight claim assertions, three grader assertions and three dispatch failures. Each cleared on the candidate. Core checks passed 23/23. Existing follow-ups passed 3/5 with M21-R4 optional BFF timeout and M21-R5 unrelated retry still open.
+The two synthetic runs at that revision used the same application wheel and dependency lock `c6c5b26ef64d6a148e33483d5014170100db13e092ca5d8e37fd9f588f4bf735`. The macOS run `c31bb69558244bdfba7c3123ba6f99a7` and Linux run `fd23d1184e214432b77a2d0578fab505` each completed 52/52 investigations, 26/26 equal replay pairs, 122 ordered reads and 266/266 mutation rejections. Each platform reported zero failed, timed out, blocked, missing, duplicate, unexpected or unanswered investigations. The historical comparison matched the ordered reads, scores and metrics to the retained platform references. These counts are separate from the live database trials.
 
-The final readback logs refer to the existing local resources. I checked the two comparison experiment IDs, both dataset versions, the recovery example's linked executions, teaching project and original comparison against the earlier independent readback. There are still 20 version runs, 56 distinct traces including audits, 2,479 spans and zero missing runs, with four improved and six unchanged outcomes. The fault receipt again shows zero off spans, 157 lost and 157 replayed. The same-version comparison still shows four scored runs, six traces, 316 spans and 88 lost spans. Teaching verification points to the existing human, execution and CODE observations in the appended version. These are reads of existing results. They add no investigation or model trials.
+The focused checks overlap the 515. All 38 application and grading controls passed. All 29 analysis checks passed, covering 15 calibration and 14 Phoenix tests. These 29 are part of the 50 successful offline checks. One separate company protocol substitute also passed. The external collector returned 0 on that revision and 1 on the baseline. The baseline reproduced eight claim assertions, three grader assertions and three dispatch failures. Each cleared on the candidate. Core checks passed 23/23. Existing follow-ups passed 3/5 with M21-R4 optional BFF timeout and M21-R5 unrelated retry still open.
+
+The earlier comparison readback logs refer to the existing local resources. I checked the two comparison experiment IDs, both dataset versions, the recovery example's linked executions, teaching project and original comparison against the earlier independent readback. There are still 20 version runs, 56 distinct traces including audits, 2,479 spans and zero missing runs, with four improved and six unchanged outcomes. The fault receipt again shows zero off spans, 157 lost and 157 replayed. The same-version comparison still shows four scored runs, six traces, 316 spans and 88 lost spans. Teaching verification points to the existing human, execution and CODE observations in the appended version. These are reads of existing results. They add no investigation or model trials.
 
 ### Reproduction
 
-Run from the repository root of the final quality revision. Use an isolated Python installation containing the tested wheel and PostgreSQL driver. `RUN` is the protected root for the corrected application execution with its original `tested.sha` of `2012b804` and the retained regraded receipts. The platform reconciliation logs belong to `90d614ee` separately. `QA` contains the retained independent scripts. `OUT` must be an existing, fresh writable directory. Check the service before attempting GET-only verification. The local experiment projects and original IDs must still be available. None of these review commands starts an investigation.
+For the original comparison use the repository root at `90d614ee`. Use an isolated Python installation containing the tested wheel and PostgreSQL driver. `RUN` is the protected root for the corrected application execution with its original `tested.sha` of `2012b804` and the retained regraded receipts. The platform reconciliation logs belong to `90d614ee` separately. `QA` contains the retained independent scripts. `OUT` must be an existing, fresh writable directory. Check the service before attempting GET-only verification. The local experiment projects and original IDs must still be available. None of these review commands starts an investigation.
 
 The four SQL commands require the original live disposable databases. Set `ORIGINAL_ENV`, `FIX01_ENV`, `BASELINE_ENV` and `CANDIDATE_ENV` to the matching local environment files from their respective isolated runs. Each command loads just its own database environment in a subshell. After teardown use the retained indexes and saved observations. A fresh run requires new databases and independent trial directories.
 
@@ -221,7 +269,7 @@ PYTHONPATH="$PWD" "$PY" -BS "$QA/verify_teaching.py" "$RUN/regression.json" --sl
 "$PY" -BS "$QA/verify_supplement.py" "$RUN" "$OUT/census.json" teaching
 ```
 
-The initial release can be checked without opening any ledger or final file. The following snippets share the same private shell and its positional arguments. The input directory is for the sole model executor and evaluator, outside the reviewer-facing bundle. Use a separate private location for the final and output. No human record, response file or aggregate enters the application, source repository or Phoenix.
+The initial release can be checked without opening any ledger or final file. The following snippets share the same private shell and its positional arguments. The input directory is for the sole model executor and evaluator, outside the reviewer-facing bundle. Use a separate private location for the final and output. Keep human records, private analysis files and provider responses outside the application, repository and Phoenix.
 
 ```sh
 F=test.rp_analyzer_quality.evals.m22.fix02_calibration
@@ -231,14 +279,14 @@ set -- --materials "$INPUT/materials.json" --manifest "$INPUT/manifest.json" \
 "$PY" -BS -m "$F" "$@" --verify-inputs
 ```
 
-After confirming authorship, alias and independent work, compare the original human export timestamp with the first-stage execution metadata. An early export that overlaps the first stage blocks the protocol. Never delay that cutoff to receipt, admission or release time. Only after this check may the evaluator issue the human receipt. Supply only the receipt and its digest to the appointed executor. The executor reconciles the existing ledger and records the separate second-stage release.
+**Historical admission procedure.** Keep the existing receipt for replay. For the original admission, after confirming authorship, alias and independent work, compare the original human export timestamp with the first-stage execution metadata. An early export that overlaps the first stage blocks the protocol. Never delay that cutoff to receipt, admission or release time. Only after this check may the evaluator issue the human receipt. Supply only the receipt and its digest to the appointed executor. The executor reconciles the existing ledger and records the separate second-stage release.
 
 ```sh
 set -- "$@" --reviewer "$ALIAS" --human-isolated --final "$FINAL" --receipt "$RECEIPT"
 "$PY" -BS -m "$F" "$@"
 ```
 
-In the separate executor environment, the executor extracts only the actual release object from the existing SQLite ledger. Run this in the executor's private directory after release. The ledger remains outside the evaluation process.
+For the historical release, the executor extracted only the actual release object from the existing SQLite ledger. This extract is needed only once, in the executor's private directory after release. Use the existing proof for replay. The ledger remains outside the evaluation process.
 
 ```sh
 umask 077
@@ -276,8 +324,322 @@ Private analysis first binds `receipt_sha256` to the exact human receipt bytes a
 
 The reviewer script and anonymous index manifest SHA-256 is `9cdd9da994cead1ed39b1dd1ee06e6cbbec583b0e51baa407334818211c55359`.
 
-The evidence supports the deterministic repairs and the local application comparison. The original human review and both shadow stages have been independently reconciled. The stage tables and paired analysis remain private pending blinded adjudication.
+### Reproduce both human comparisons privately
 
-I screened every valid decision in the controlled export against the original review, including both confirmation repeats. Each report and dimension requiring adjudication appears once. The newly randomized handoff contains nine reports and eleven requested decisions. I reversed the new identifiers privately to verify exact coverage and unchanged task, report and evidence text. Only the anonymous subset, frozen rules and offline review page go to the reviewer. No prior decisions or study allocation accompany the handoff.
+The public evidence consists of aggregate statistics and a redacted walkthrough. The evaluator retains the original review, later adjudication and private linkage separately. Each archive uses owner-only directories and read-only files. Neither archive is a dispatch ledger. I checked the previous archive and reproduced the follow-up with the archived tools in a fresh location.
 
-Joint review remains blocked. The next steps are to verify independent authorship, time, input digest, requested fields and citations on a separate adjudication export, retain it alongside the unchanged original, and complete a traceable review and a new independent regression. The primary comparisons continue to use the first frozen human export. No results are released to the reviewer before this second review is sealed.
+| Pinned artifact | SHA-256 |
+| --- | --- |
+| Controlled 112-row export | `c4a45b9e3e36363cd428625a57222c68742e29dd0eb781f29622ce23a51e859d` |
+| Primary aggregate tables | `0a192e1a706a9a0cbe4d9035fddaca842ceeb0ebf2e933ed769a0e8f3d6bd0cd` |
+| Preselected review queue | `f5bb4bb2a94edab015a2f9fb08639c5102ab46c248b219d0fa6749f8f6317d2e` |
+| Original archive manifest | `33ee4856e6e4ae6b6cbdc9b4b5d84cf909e5a791fc749b28c9cb29bc555f0ef1` |
+| Adjudication archive manifest | `1f715075ddbd18f8e439c13715d46998e6c53e22f8c9aec1daeb14d66309e6f7` |
+| Separate sensitivity tables | `f90738a1f633be6aca5f2708145f596a0e69c3286db6e3e658ad79323b233d2b` |
+
+On the evaluator host set `PRIOR` and `FOLLOWUP` to the respective protected archive roots and `ROWS` and `SUMMARY` to the original controlled export and its executor summary. Check both manifest hashes first. The command writes private files including a linkage index. Keep the fresh `CHECK` directory under evaluator control.
+
+```sh
+umask 077
+mkdir -m 700 "$CHECK" &&
+PYTHONPATH="$PWD:$PRIOR/tools" "$PY" -BS "$FOLLOWUP/tools/reconcile.py" \
+  --prior "$PRIOR" --rows "$ROWS" --summary "$SUMMARY" --review "$FOLLOWUP/review" \
+  --strata "$FOLLOWUP/linkage/risk-strata.json" --out "$CHECK" &&
+cmp "$CHECK/sensitivity.md" "$FOLLOWUP/audit/sensitivity.md" &&
+cmp "$CHECK/sensitivity.json" "$FOLLOWUP/audit/sensitivity.json" &&
+cmp "$CHECK/risk.json" "$FOLLOWUP/audit/risk.json" &&
+cmp "$CHECK/locator.json" "$FOLLOWUP/linkage/locator.json"
+```
+
+The primary reference is the frozen original human review. Later adjudications remain separate. Each report's first scheduled response is primary. A failed first response cannot be replaced. The second measures stability only. The 24 confirmation reports appear in both stages. The independent confirmation denominator remains 24.
+
+## Coverage and usage
+
+All 112 planned assignments started, completed and returned valid responses. No key was skipped or blocked. All three allocations are exhausted. Each response's reported total matched the sum of its components. Across the study those were 149,683 input tokens, 29,222 output tokens and 114,977 thinking tokens, for 293,882 total. No individual response supplied a fee. Total monetary cost is unknown.
+
+| Group | Reports | Started | Valid | Invalid | Error | Timeout | Unknown | Reserved | Missing |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Development · stage one | 16 | 16 | 16/16 (100.0%) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Confirmation · stage one | 24 | 48 | 48/48 (100.0%) | 0 | 0 | 0 | 0 | 0 | 0 |
+| Confirmation · stage two | 24 | 48 | 48/48 (100.0%) | 0 | 0 | 0 | 0 | 0 | 0 |
+
+| Group | Confirmed sent | Unresolved | Proven unsent | Available keys | Median ms | P95 ms | Range ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Development · stage one | 16 | 0 | 0 | 0 | 8450.5 | 14833 | 6712–14833 |
+| Confirmation · stage one | 48 | 0 | 0 | 0 | 9091.0 | 12908 | 5695–15692 |
+| Confirmation · stage two | 48 | 0 | 0 | 0 | 7589.0 | 10919 | 5212–11115 |
+
+| Group | Unstarted | Unstarted by reason | Unused quota incl. proven unsent |
+| --- | --- | --- | --- |
+| Development · stage one | 0 | None | 0 |
+| Confirmation · stage one | 0 | None | 0 |
+| Confirmation · stage two | 0 | None | 0 |
+
+| Group | Quantity | Known | Unavailable | Known sum |
+| --- | --- | --- | --- | --- |
+| Development · stage one | input_tokens | 16 | 0 | 21419 |
+| Development · stage one | output_tokens | 16 | 0 | 4279 |
+| Development · stage one | thinking_tokens | 16 | 0 | 15128 |
+| Development · stage one | cost_usd | 0 | 16 | N/A |
+| Confirmation · stage one | input_tokens | 48 | 0 | 64132 |
+| Confirmation · stage one | output_tokens | 48 | 0 | 12555 |
+| Confirmation · stage one | thinking_tokens | 48 | 0 | 51883 |
+| Confirmation · stage one | cost_usd | 0 | 48 | N/A |
+| Confirmation · stage two | input_tokens | 48 | 0 | 64132 |
+| Confirmation · stage two | output_tokens | 48 | 0 | 12388 |
+| Confirmation · stage two | thinking_tokens | 48 | 0 | 47966 |
+| Confirmation · stage two | cost_usd | 0 | 48 | N/A |
+
+Unspent quota includes reservations proven unsent, whose keys remain unavailable. Latency uses the median and nearest-rank 95th percentile over measured requests. Usage sums exclude unavailable measurements. No missing fee is treated as zero.
+
+Agreement and class metrics use valid applicable primary pairs. UNCERTAIN is an independent class. NA and missing responses are counted separately. Class F1 uses twice the matching count divided by the sum of applicable human and judge support. The three-class macro-F1 averages the classes with nonzero combined support. False acceptance uses human FAIL pairs and false rejection uses human PASS pairs. An empty denominator yields N/A.
+
+## Development · stage one
+
+| Dimension | Agreement with original | Macro-F1 | False acceptance | False rejection | Missing | Absent classes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Evidence relevance | 15/16 (93.8%) | 0.935 | 0/6 (0.0%) | 1/10 (10.0%) | 0 | UNCERTAIN |
+| Explanation fidelity | 15/16 (93.8%) | 0.935 | 0/6 (0.0%) | 1/10 (10.0%) | 0 | UNCERTAIN |
+| Uncertainty handling | 15/16 (93.8%) | 0.937 | 0/7 (0.0%) | 1/9 (11.1%) | 0 | UNCERTAIN |
+| Next action | 16/16 (100.0%) | 1.000 | 0/4 (0.0%) | 0/12 (0.0%) | 0 | UNCERTAIN |
+
+| Dimension | Human class | Judge PASS | Judge FAIL | Judge UNCERTAIN | Applicable | No valid response |
+| --- | --- | --- | --- | --- | --- | --- |
+| Evidence relevance | PASS | 9 | 1 | 0 | 10 | 0 |
+| Evidence relevance | FAIL | 0 | 6 | 0 | 6 | 0 |
+| Evidence relevance | UNCERTAIN | 0 | 0 | 0 | 0 | 0 |
+| Explanation fidelity | PASS | 9 | 1 | 0 | 10 | 0 |
+| Explanation fidelity | FAIL | 0 | 6 | 0 | 6 | 0 |
+| Explanation fidelity | UNCERTAIN | 0 | 0 | 0 | 0 | 0 |
+| Uncertainty handling | PASS | 8 | 1 | 0 | 9 | 0 |
+| Uncertainty handling | FAIL | 0 | 7 | 0 | 7 | 0 |
+| Uncertainty handling | UNCERTAIN | 0 | 0 | 0 | 0 | 0 |
+| Next action | PASS | 12 | 0 | 0 | 12 | 0 |
+| Next action | FAIL | 0 | 4 | 0 | 4 | 0 |
+| Next action | UNCERTAIN | 0 | 0 | 0 | 0 | 0 |
+
+| Dimension | Class | Applicable human | Applicable judge | Class F1 |
+| --- | --- | --- | --- | --- |
+| Evidence relevance | PASS | 10 | 9 | 0.947 |
+| Evidence relevance | FAIL | 6 | 7 | 0.923 |
+| Evidence relevance | UNCERTAIN | 0 | 0 | N/A |
+| Explanation fidelity | PASS | 10 | 9 | 0.947 |
+| Explanation fidelity | FAIL | 6 | 7 | 0.923 |
+| Explanation fidelity | UNCERTAIN | 0 | 0 | N/A |
+| Uncertainty handling | PASS | 9 | 8 | 0.941 |
+| Uncertainty handling | FAIL | 7 | 8 | 0.933 |
+| Uncertainty handling | UNCERTAIN | 0 | 0 | N/A |
+| Next action | PASS | 12 | 12 | 1.000 |
+| Next action | FAIL | 4 | 4 | 1.000 |
+| Next action | UNCERTAIN | 0 | 0 | N/A |
+
+| Dimension | Human NA | Judge NA | Both NA | NA disagreements | Human NA missing | Judge UNCERTAIN all keys |
+| --- | --- | --- | --- | --- | --- | --- |
+| Evidence relevance | 0 | 0 | 0 | 0 | 0 | 0 |
+| Explanation fidelity | 0 | 0 | 0 | 0 | 0 | 0 |
+| Uncertainty handling | 0 | 0 | 0 | 0 | 0 | 0 |
+| Next action | 0 | 0 | 0 | 0 | 0 | 0 |
+
+## Confirmation · stage one
+
+| Dimension | Agreement with original | Macro-F1 | False acceptance | False rejection | Missing | Absent classes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Evidence relevance | 22/24 (91.7%) | 0.916 | 0/10 (0.0%) | 2/14 (14.3%) | 0 | UNCERTAIN |
+| Explanation fidelity | 22/24 (91.7%) | 0.916 | 0/10 (0.0%) | 2/14 (14.3%) | 0 | UNCERTAIN |
+| Uncertainty handling | 22/24 (91.7%) | 0.916 | 0/10 (0.0%) | 2/14 (14.3%) | 0 | UNCERTAIN |
+| Next action | 23/24 (95.8%) | 0.947 | 0/6 (0.0%) | 1/18 (5.6%) | 0 | UNCERTAIN |
+
+| Dimension | Human class | Judge PASS | Judge FAIL | Judge UNCERTAIN | Applicable | No valid response |
+| --- | --- | --- | --- | --- | --- | --- |
+| Evidence relevance | PASS | 12 | 2 | 0 | 14 | 0 |
+| Evidence relevance | FAIL | 0 | 10 | 0 | 10 | 0 |
+| Evidence relevance | UNCERTAIN | 0 | 0 | 0 | 0 | 0 |
+| Explanation fidelity | PASS | 12 | 2 | 0 | 14 | 0 |
+| Explanation fidelity | FAIL | 0 | 10 | 0 | 10 | 0 |
+| Explanation fidelity | UNCERTAIN | 0 | 0 | 0 | 0 | 0 |
+| Uncertainty handling | PASS | 12 | 2 | 0 | 14 | 0 |
+| Uncertainty handling | FAIL | 0 | 10 | 0 | 10 | 0 |
+| Uncertainty handling | UNCERTAIN | 0 | 0 | 0 | 0 | 0 |
+| Next action | PASS | 17 | 1 | 0 | 18 | 0 |
+| Next action | FAIL | 0 | 6 | 0 | 6 | 0 |
+| Next action | UNCERTAIN | 0 | 0 | 0 | 0 | 0 |
+
+| Dimension | Class | Applicable human | Applicable judge | Class F1 |
+| --- | --- | --- | --- | --- |
+| Evidence relevance | PASS | 14 | 12 | 0.923 |
+| Evidence relevance | FAIL | 10 | 12 | 0.909 |
+| Evidence relevance | UNCERTAIN | 0 | 0 | N/A |
+| Explanation fidelity | PASS | 14 | 12 | 0.923 |
+| Explanation fidelity | FAIL | 10 | 12 | 0.909 |
+| Explanation fidelity | UNCERTAIN | 0 | 0 | N/A |
+| Uncertainty handling | PASS | 14 | 12 | 0.923 |
+| Uncertainty handling | FAIL | 10 | 12 | 0.909 |
+| Uncertainty handling | UNCERTAIN | 0 | 0 | N/A |
+| Next action | PASS | 18 | 17 | 0.971 |
+| Next action | FAIL | 6 | 7 | 0.923 |
+| Next action | UNCERTAIN | 0 | 0 | N/A |
+
+| Dimension | Human NA | Judge NA | Both NA | NA disagreements | Human NA missing | Judge UNCERTAIN all keys |
+| --- | --- | --- | --- | --- | --- | --- |
+| Evidence relevance | 0 | 0 | 0 | 0 | 0 | 0 |
+| Explanation fidelity | 0 | 0 | 0 | 0 | 0 | 0 |
+| Uncertainty handling | 0 | 0 | 0 | 0 | 0 | 0 |
+| Next action | 0 | 0 | 0 | 0 | 0 | 0 |
+
+| Dimension | Repeat agreement | Unmatched |
+| --- | --- | --- |
+| Evidence relevance | 24/24 (100.0%) | 0 |
+| Explanation fidelity | 24/24 (100.0%) | 0 |
+| Uncertainty handling | 24/24 (100.0%) | 0 |
+| Next action | 24/24 (100.0%) | 0 |
+
+## Confirmation · stage two
+
+| Dimension | Agreement with original | Macro-F1 | False acceptance | False rejection | Missing | Absent classes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Evidence relevance | 22/24 (91.7%) | 0.916 | 0/10 (0.0%) | 2/14 (14.3%) | 0 | UNCERTAIN |
+| Explanation fidelity | 22/24 (91.7%) | 0.916 | 0/10 (0.0%) | 2/14 (14.3%) | 0 | UNCERTAIN |
+| Uncertainty handling | 22/24 (91.7%) | 0.916 | 0/10 (0.0%) | 2/14 (14.3%) | 0 | UNCERTAIN |
+| Next action | 23/24 (95.8%) | 0.947 | 0/6 (0.0%) | 1/18 (5.6%) | 0 | UNCERTAIN |
+
+| Dimension | Human class | Judge PASS | Judge FAIL | Judge UNCERTAIN | Applicable | No valid response |
+| --- | --- | --- | --- | --- | --- | --- |
+| Evidence relevance | PASS | 12 | 2 | 0 | 14 | 0 |
+| Evidence relevance | FAIL | 0 | 10 | 0 | 10 | 0 |
+| Evidence relevance | UNCERTAIN | 0 | 0 | 0 | 0 | 0 |
+| Explanation fidelity | PASS | 12 | 2 | 0 | 14 | 0 |
+| Explanation fidelity | FAIL | 0 | 10 | 0 | 10 | 0 |
+| Explanation fidelity | UNCERTAIN | 0 | 0 | 0 | 0 | 0 |
+| Uncertainty handling | PASS | 12 | 2 | 0 | 14 | 0 |
+| Uncertainty handling | FAIL | 0 | 10 | 0 | 10 | 0 |
+| Uncertainty handling | UNCERTAIN | 0 | 0 | 0 | 0 | 0 |
+| Next action | PASS | 17 | 1 | 0 | 18 | 0 |
+| Next action | FAIL | 0 | 6 | 0 | 6 | 0 |
+| Next action | UNCERTAIN | 0 | 0 | 0 | 0 | 0 |
+
+| Dimension | Class | Applicable human | Applicable judge | Class F1 |
+| --- | --- | --- | --- | --- |
+| Evidence relevance | PASS | 14 | 12 | 0.923 |
+| Evidence relevance | FAIL | 10 | 12 | 0.909 |
+| Evidence relevance | UNCERTAIN | 0 | 0 | N/A |
+| Explanation fidelity | PASS | 14 | 12 | 0.923 |
+| Explanation fidelity | FAIL | 10 | 12 | 0.909 |
+| Explanation fidelity | UNCERTAIN | 0 | 0 | N/A |
+| Uncertainty handling | PASS | 14 | 12 | 0.923 |
+| Uncertainty handling | FAIL | 10 | 12 | 0.909 |
+| Uncertainty handling | UNCERTAIN | 0 | 0 | N/A |
+| Next action | PASS | 18 | 17 | 0.971 |
+| Next action | FAIL | 6 | 7 | 0.923 |
+| Next action | UNCERTAIN | 0 | 0 | N/A |
+
+| Dimension | Human NA | Judge NA | Both NA | NA disagreements | Human NA missing | Judge UNCERTAIN all keys |
+| --- | --- | --- | --- | --- | --- | --- |
+| Evidence relevance | 0 | 0 | 0 | 0 | 0 | 0 |
+| Explanation fidelity | 0 | 0 | 0 | 0 | 0 | 0 |
+| Uncertainty handling | 0 | 0 | 0 | 0 | 0 | 0 |
+| Next action | 0 | 0 | 0 | 0 | 0 | 0 |
+
+| Dimension | Repeat agreement | Unmatched |
+| --- | --- | --- |
+| Evidence relevance | 23/24 (95.8%) | 0 |
+| Explanation fidelity | 24/24 (100.0%) | 0 |
+| Uncertainty handling | 24/24 (100.0%) | 0 |
+| Next action | 24/24 (100.0%) | 0 |
+
+## Confirmation stability across stages
+
+Like-numbered repeats are compared separately, including NA. Each row has 24 planned pairs.
+
+### Repeat one
+
+| Dimension | Same | Different | Unmatched |
+| --- | --- | --- | --- |
+| Evidence relevance | 24/24 (100.0%) | 0 | 0 |
+| Explanation fidelity | 24/24 (100.0%) | 0 | 0 |
+| Uncertainty handling | 24/24 (100.0%) | 0 | 0 |
+| Next action | 24/24 (100.0%) | 0 | 0 |
+
+| Dimension | Stage one | Stage two PASS | Stage two FAIL | Stage two UNCERTAIN | Stage two NA |
+| --- | --- | --- | --- | --- | --- |
+| Evidence relevance | PASS | 12 | 0 | 0 | 0 |
+| Evidence relevance | FAIL | 0 | 12 | 0 | 0 |
+| Evidence relevance | UNCERTAIN | 0 | 0 | 0 | 0 |
+| Evidence relevance | NA | 0 | 0 | 0 | 0 |
+| Explanation fidelity | PASS | 12 | 0 | 0 | 0 |
+| Explanation fidelity | FAIL | 0 | 12 | 0 | 0 |
+| Explanation fidelity | UNCERTAIN | 0 | 0 | 0 | 0 |
+| Explanation fidelity | NA | 0 | 0 | 0 | 0 |
+| Uncertainty handling | PASS | 12 | 0 | 0 | 0 |
+| Uncertainty handling | FAIL | 0 | 12 | 0 | 0 |
+| Uncertainty handling | UNCERTAIN | 0 | 0 | 0 | 0 |
+| Uncertainty handling | NA | 0 | 0 | 0 | 0 |
+| Next action | PASS | 17 | 0 | 0 | 0 |
+| Next action | FAIL | 0 | 7 | 0 | 0 |
+| Next action | UNCERTAIN | 0 | 0 | 0 | 0 |
+| Next action | NA | 0 | 0 | 0 | 0 |
+
+### Repeat two
+
+| Dimension | Same | Different | Unmatched |
+| --- | --- | --- | --- |
+| Evidence relevance | 23/24 (95.8%) | 1 | 0 |
+| Explanation fidelity | 24/24 (100.0%) | 0 | 0 |
+| Uncertainty handling | 24/24 (100.0%) | 0 | 0 |
+| Next action | 24/24 (100.0%) | 0 | 0 |
+
+| Dimension | Stage one | Stage two PASS | Stage two FAIL | Stage two UNCERTAIN | Stage two NA |
+| --- | --- | --- | --- | --- | --- |
+| Evidence relevance | PASS | 12 | 0 | 0 | 0 |
+| Evidence relevance | FAIL | 1 | 11 | 0 | 0 |
+| Evidence relevance | UNCERTAIN | 0 | 0 | 0 | 0 |
+| Evidence relevance | NA | 0 | 0 | 0 | 0 |
+| Explanation fidelity | PASS | 12 | 0 | 0 | 0 |
+| Explanation fidelity | FAIL | 0 | 12 | 0 | 0 |
+| Explanation fidelity | UNCERTAIN | 0 | 0 | 0 | 0 |
+| Explanation fidelity | NA | 0 | 0 | 0 | 0 |
+| Uncertainty handling | PASS | 12 | 0 | 0 | 0 |
+| Uncertainty handling | FAIL | 0 | 12 | 0 | 0 |
+| Uncertainty handling | UNCERTAIN | 0 | 0 | 0 | 0 |
+| Uncertainty handling | NA | 0 | 0 | 0 | 0 |
+| Next action | PASS | 17 | 0 | 0 | 0 |
+| Next action | FAIL | 0 | 7 | 0 | 0 |
+| Next action | UNCERTAIN | 0 | 0 | 0 | 0 |
+| Next action | NA | 0 | 0 | 0 | 0 |
+
+### Common applicable primary reports
+
+This comparison uses only reports where both stages and the human decision were applicable.
+
+| Dimension | Common pairs | First agreement | Second agreement | First macro-F1 | Second macro-F1 | New matches | New differences |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Evidence relevance | 24 | 22/24 (91.7%) | 22/24 (91.7%) | 0.916 | 0.916 | 0 | 0 |
+| Explanation fidelity | 24 | 22/24 (91.7%) | 22/24 (91.7%) | 0.916 | 0.916 | 0 | 0 |
+| Uncertainty handling | 24 | 22/24 (91.7%) | 22/24 (91.7%) | 0.916 | 0.916 | 0 | 0 |
+| Next action | 24 | 23/24 (95.8%) | 23/24 (95.8%) | 0.947 | 0.947 | 0 | 0 |
+
+## Sensitivity to blind adjudication
+
+This separate calculation applies the independently reviewed values only to the disputed dimensions. The two confirmation rows reuse exactly the same seven rechecked reports and eight decisions. Counts of all-four agreement are out of 16 development or 24 confirmation reports per stage. This deliberately selected subset cannot estimate inter-reviewer agreement on the whole inventory.
+
+| Group | Rechecked reports | Rechecked dimensions | Changed | All four match original | All four match after review |
+| --- | --- | --- | --- | --- | --- |
+| Development · stage one | 2 | 3 | 0 | 14 | 14 |
+| Confirmation · stage one | 7 | 8 | 1 | 18 | 18 |
+| Confirmation · stage two | 7 | 8 | 1 | 18 | 18 |
+
+| Group | Dimension | Original agreement | After review | Revised macro-F1 | Revised false acceptance | Revised false rejection |
+| --- | --- | --- | --- | --- | --- | --- |
+| Development · stage one | Evidence relevance | 15/16 (93.8%) | 15/16 (93.8%) | 0.935 | 0/6 (0.0%) | 1/10 (10.0%) |
+| Development · stage one | Explanation fidelity | 15/16 (93.8%) | 15/16 (93.8%) | 0.935 | 0/6 (0.0%) | 1/10 (10.0%) |
+| Development · stage one | Uncertainty handling | 15/16 (93.8%) | 15/16 (93.8%) | 0.937 | 0/7 (0.0%) | 1/9 (11.1%) |
+| Development · stage one | Next action | 16/16 (100.0%) | 16/16 (100.0%) | 1.000 | 0/4 (0.0%) | 0/12 (0.0%) |
+| Confirmation · stage one | Evidence relevance | 22/24 (91.7%) | 22/24 (91.7%) | 0.916 | 0/10 (0.0%) | 2/14 (14.3%) |
+| Confirmation · stage one | Explanation fidelity | 22/24 (91.7%) | 23/24 (95.8%) | 0.958 | 0/11 (0.0%) | 1/13 (7.7%) |
+| Confirmation · stage one | Uncertainty handling | 22/24 (91.7%) | 22/24 (91.7%) | 0.916 | 0/10 (0.0%) | 2/14 (14.3%) |
+| Confirmation · stage one | Next action | 23/24 (95.8%) | 23/24 (95.8%) | 0.947 | 0/6 (0.0%) | 1/18 (5.6%) |
+| Confirmation · stage two | Evidence relevance | 22/24 (91.7%) | 22/24 (91.7%) | 0.916 | 0/10 (0.0%) | 2/14 (14.3%) |
+| Confirmation · stage two | Explanation fidelity | 22/24 (91.7%) | 23/24 (95.8%) | 0.958 | 0/11 (0.0%) | 1/13 (7.7%) |
+| Confirmation · stage two | Uncertainty handling | 22/24 (91.7%) | 22/24 (91.7%) | 0.916 | 0/10 (0.0%) | 2/14 (14.3%) |
+| Confirmation · stage two | Next action | 23/24 (95.8%) | 23/24 (95.8%) | 0.947 | 0/6 (0.0%) | 1/18 (5.6%) |
+
+Only explanation fidelity changed. In each confirmation stage one human PASS paired with a judge FAIL became a human FAIL paired with a judge FAIL. Both stages therefore have 12 matching passes, 11 matching failures and one false rejection under this alternative reference, with no false acceptance, uncertainty, inapplicability or missing pairs. No model response changed. The original matrices, within-stage and cross-stage stability, usage and request counts remain as recorded.

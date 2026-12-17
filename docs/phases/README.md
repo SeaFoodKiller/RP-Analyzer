@@ -24,7 +24,7 @@ Handoffs record the status at the time of each run. Use the decisions below for 
 | M1.3 | [Integration probes](https://github.com/SeaFoodKiller/RP-Analyzer/pull/2) and [independent readback](../evaluation/M1_3_R1_INDEPENDENT.md) | The first output-limit failure and one successful structured response establish no reliability estimate. |
 | M1.4 | [Interrupted paired study](M1_CLOSE_02_HANDOFF.md) and [supplemental batch](../evaluation/M1_FIX_01_INDEPENDENT.md) | 191/192 verified sender receipts. INCONCLUSIVE. No production routing decision. |
 | M2.0–M2.1 | [PR #4](https://github.com/SeaFoodKiller/RP-Analyzer/pull/4) integrated local runtime probes, read-only investigations, Phoenix evaluation and [FIX-01](M2_1_FIX_01_HANDOFF.md) at `370436b`. | [Technical debt and site checks](TECHNICAL_DEBT.md) track the recovery prerequisite and deferred reader issues. |
-| M2.2 and M2-EVAL | [FIX-02 local evidence](M2_2_FIX_02_M2_EVAL_HANDOFF.md) and [independent checks](../evaluation/M2_2_FIX_02_M2_EVAL_INDEPENDENT.md) | BLOCKED on blind adjudication, the disagreement walkthrough and model readback. No joint review request yet. |
+| M2.2 and M2-EVAL | [FIX-02 local evidence](M2_2_FIX_02_M2_EVAL_HANDOFF.md) and [independent checks](../evaluation/M2_2_FIX_02_M2_EVAL_INDEPENDENT.md) | Ready for joint Architecture Review. The judge remains disabled. Owner acceptance is pending. |
 
 ## M2 work orders
 

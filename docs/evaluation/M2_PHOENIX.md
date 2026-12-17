@@ -127,6 +127,8 @@ Review false acceptance of unsupported diagnoses first. Use a blinded reviewer t
 
 The Owner's separate GPT-6 Pro proxy is exploratory. Its return archive stays sealed outside the workflow. It supplies no labels, calibration inputs, publication records, adjudication, denominator or eligibility decisions. Any later exploratory comparison must remain independent of this study.
 
+**Execution record · 2026-12-17.** Both studies exhausted their allocations with 16, 48 and 48 valid responses. The second reviewer independently adjudicated 11 decisions on nine reports without seeing earlier opinions. Ten decisions stood. Keep the corrected decision in a separate sensitivity analysis. The lead displayed anonymous model categories only after blind work ended. Independent readers verified [the new dataset version and model annotations](../phases/M2_2_FIX_02_M2_EVAL_HANDOFF.md#2-can-a-log-entry-authorize-an-action). Keep the judge disabled. No request budget remains.
+
 ## Walkthrough format
 
 For each work order, give the reviewer a business question, a reproducible command, an opaque run or experiment locator, the relevant span or annotation, one contrasting case and the resulting decision. Include the tested versions and what failed when export or judging was disabled. Use approved local links or redacted evidence. No raw traces in Git.

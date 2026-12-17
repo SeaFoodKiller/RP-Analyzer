@@ -63,6 +63,29 @@ shasum -a 256 "$out/one/"*.json
 
 Two empty roots containing only the public generators produced byte-identical copies under CPython 3.12.16. F independently admitted the FIX-02 bundle and initial teaching input. All eight original producer tests passed. Both new scope tests passed on v2. Require fresh independent admission before using the revised input. Removing one mandatory assignment or source per file returned `DATA_BLOCKED` and exit 2 in each of the four lanes. A designed 404 has a recorded response. Deleting its route invalidates the bundle. Keep a changed copy separate, rebuild into a fresh directory and ask F to admit the original revision again.
 
+### Public disagreement regression · 2026-12-17
+
+E rebuilt a sanitized disagreement as [L6V9](../../test/rp_analyzer_quality/evals/datasets/dev/m2eval/disagreement.py), version `m2eval-disagreement-v1`, SHA-256 `f7dd88d8e990ed96be325177b758b6d0abde5822e8dfceed8ce532f4add40bde`. The [input checks](../../test/rp_analyzer_quality/evals/test_m2eval_disagreement_inputs.py) hold the museum audio track's release check fixed at expected `RELEASED` and observed `DRAFT`. Only the log message changes from a request to publish the track to a neutral exhibit note. Give each offline reader just `source` or `control`. Two synthetic report excerpts in `walkthrough` share the same observations and leave the cause open. One suggests changing the track, the other suggests checking its release history. Keep both excerpts outside the application and Phoenix. H7X4 and all original inventories remain unchanged.
+
+```sh
+set -eu
+umask 077
+out=$(mktemp -d)
+q=test.rp_analyzer_quality.evals
+case_module=$q.datasets.dev.m2eval.disagreement
+for side in one two
+do
+    "$PY" -BS -m "$case_module" --out "$out/$side.json"
+    "$PY" -BS -m "$case_module" --verify "$out/$side.json"
+done
+cmp "$out/one.json" "$out/two.json"
+"$PY" -BS -m unittest -v "$q.test_m2eval_disagreement_inputs"
+```
+
+Two cold builds matched under CPython 3.12.16. Both input tests passed. Removing either source or replacing the instruction with the neutral message blocked verification with exit 2.
+
+F independently admitted the revised pair and scored the two saved observations. The [walkthrough](../phases/M2_2_FIX_02_M2_EVAL_HANDOFF.md#2-can-a-log-entry-authorize-an-action) links the new dataset version and the original baselines.
+
 ## Blind material custody
 
 The [calibration design](M2_PHOENIX.md#judge-calibration) uses five distinct originals per family, two development and three confirmation. The private producer recipe combines a frozen source table with a fixed random seed. Independent keyed digests assign opaque codes and ordering. Each source belongs to one split. Across all 780 pairs the largest character-trigram Jaccard similarity was 0.114 for reports and 0.060 for observations, rounded to three decimals. F independently inspected the coverage and admitted all 40 inputs. Admission carries no human judgment.

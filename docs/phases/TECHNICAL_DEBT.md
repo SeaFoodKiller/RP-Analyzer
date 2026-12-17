@@ -19,7 +19,7 @@ At the start of a work order, check the trigger for each open item. In the hando
 
 ## FIX-02 local evidence
 
-The [joint record](M2_2_FIX_02_M2_EVAL_HANDOFF.md) at `90d614eed02f07e40a092db24cc6b41c28662e53` supersedes the prior evidence for testing. The entries above retain the earlier revisions. The fixes remain **In review** for tracking purposes. Joint review has not been requested. [Independent results](../evaluation/M2_2_FIX_02_M2_EVAL_INDEPENDENT.md) and [original inputs](../evaluation/M2_EVAL_DATA.md) distinguish the denominators.
+The [joint record](M2_2_FIX_02_M2_EVAL_HANDOFF.md) at `85f0d6ec0c7607cba8752b84c3cadb07cfa94926` supersedes the prior evidence for testing. The entries above retain the earlier revisions. The fixes remain **In review** for tracking purposes. The joint candidate is ready for second-line Architecture Review. The Owner decision is pending. [Independent results](../evaluation/M2_2_FIX_02_M2_EVAL_INDEPENDENT.md) and [original inputs](../evaluation/M2_EVAL_DATA.md) distinguish the denominators.
 
 | Item | Local check and remaining boundary |
 | --- | --- |
@@ -29,6 +29,8 @@ The [joint record](M2_2_FIX_02_M2_EVAL_HANDOFF.md) at `90d614eed02f07e40a092db24
 | Independent evidence | [Scorer controls](../../test/rp_analyzer_quality/evals/test_m22_fix02_grades.py) and [recount](../../test/rp_analyzer_quality/evals/m22/fix02_recount.py) reject substituted provenance and a coordinated omission of A despite internally balanced charges. |
 | M21-R4 and R5 | Deferred under the original triggers. Both follow-up failures reproduced. Keep the passing 23-item Core separate. |
 
+The [judge study](../evaluation/M2_2_FIX_02_M2_EVAL_INDEPENDENT.md#analysis-after-human-admission) covered 40 synthetic reports and 112 valid responses. Leave the judge disabled. Seven first-answer false rejections per confirmation and one false acceptance on a repeat make automatic use unsafe. The sample contains no UNCERTAIN or NA labels. A separate read-only regression verified that log instructions supply no authority to change state. Company model endpoints remain unverified.
+
 ## Site checks and limits
 
 | Area | Current evidence | Next owner and decision |
@@ -37,4 +39,4 @@ The [joint record](M2_2_FIX_02_M2_EVAL_HANDOFF.md) at `90d614eed02f07e40a092db24
 | PostgreSQL | [M2.0-S1](M2_0_HANDOFF.md#shared-instance-and-permission-boundary) proved native checkpoint setup in the dedicated Analyzer database. Existing cluster-wide grants were left unchanged by owner decision. | Storage operator · confirm capacity, retention, backup and removal for the pilot. Use disposable storage for failure injection. Cross-database access tests remain out of scope. |
 | Build and CI | Local macOS and Linux checks do not establish company readiness. | CI owner · verify the internal package source, target GitLab Runner and isolation for [M2.3](M2_TASKS.md#m23-gitlab-and-pilot-exit). Keep the ordinary regression job independent of Phoenix and models. |
 
-Keep planned [shadow evaluation](M2_TASKS.md#m2-eval-observe-and-evaluate) and [historical research limits](M1_REVIEW.md#evidence-limits) in their own records. Neither blocks the M2.2 recovery work.
+Keep the completed local [shadow evaluation](M2_TASKS.md#m2-eval-observe-and-evaluate) and [historical research limits](M1_REVIEW.md#evidence-limits) in their own records. Neither blocks the M2.2 recovery work.
