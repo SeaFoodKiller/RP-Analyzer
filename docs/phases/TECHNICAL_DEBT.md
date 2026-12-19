@@ -72,3 +72,11 @@ The M2 review covers **Investigation Core & Evaluation Readiness**. The integrat
 ### Items that remain in M2
 
 FIX-04 covers the five [FIX-03 review follow-ups](M2_TASKS.md#fix-04-recovery-and-evaluation), A/B and independent verification. Keep the original REC-01 and M22-R1 through R3 entries in review until disposition. The two deferred M21 entries retain their existing IDs and triggers. Preserve core authorization, deduplication, revision history, recovery and budget invariants in M2. An outstanding defect or a failed A/B check cannot be reclassified as carryover to make the closeout pass.
+
+### Local closeout evidence · 2026-12-19
+
+At `505c1ae33198110a7dd2519090b820982a57341b`, REC-01 and M22-R1 through R3 remain **in review**, together with FIX-04 R1–R5. See [tested evidence and replay](M2_CLOSEOUT_HANDOFF.md#reproduction), [independent evaluation](../evaluation/M2_CLOSEOUT_INDEPENDENT.md) and the [MR regression entry](../../ci/regression.sh). The original 45, 32, 21 and 12 case cohorts are retained. The matching 14 new native assignments moved from 10 to 14 satisfied. The two application builds and the original archives identify separate comparisons.
+
+- **M2-CO-05** remains blocked at the site. Both local platforms ran 553 methods and 14 native cases each. The separate [quality job](../../.gitlab/ci/phoenix.yml) prepared identical summaries on both systems. The host Phoenix experiment verified 20 tasks and 220 CODE results. Neither target Runner job has run.
+- **M2-CO-06 and 08** retain operational and dispatch limits. Local stores and login files were cleaned. Pre-change denied snapshots without the withdrawn ownership check require explicit handling. Four such controls refused before a sibling GET or publication. No live migration or rollback is established.
+- **M2-CO-07** stays open. Synthetic teaching receipts now bind H7X4 to the correct input, installation, assignment and replay. No human or model study was reopened. M2-CO-01 through 04 and M2-CO-09 keep the same triggers, responsibilities and closing evidence above.

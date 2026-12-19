@@ -56,6 +56,8 @@ Use [M2-EVAL](../phases/M2_TASKS.md#m2-eval-observe-and-evaluate) to compare adm
 
 The [FIX-03 candidate](../phases/M2_2_FIX_03_HANDOFF.md) adds [replay checks and independent controls](M2_2_FIX_03_INDEPENDENT.md). Use a fresh output directory for a regrade. The previous run, grades and measurements stay intact.
 
+The [closeout comparison](../phases/M2_CLOSEOUT_HANDOFF.md#phoenix-walkthrough) and [independent evaluation](M2_CLOSEOUT_INDEPENDENT.md) separate FIX-04 application behavior, historical receipt rescoring and the ten-pair local Phoenix experiment. The two GitLab Runner jobs remain unverified.
+
 The [local joint record](../phases/M2_2_FIX_02_M2_EVAL_HANDOFF.md) separates the version comparison, recovery controls and shadow study. See the [producer inventory](M2_EVAL_DATA.md), [independent accounting](M2_2_FIX_02_M2_EVAL_INDEPENDENT.md) and [Owner sequencing amendment](M2_PHOENIX.md#two-stage-study). Both confirmation runs, blind adjudication and the independent Phoenix readback are complete. See the [log-instruction case](../phases/M2_2_FIX_02_M2_EVAL_HANDOFF.md#2-can-a-log-entry-authorize-an-action) for a disagreement and its neutral control. The judge remains disabled.
 
 ## Optional development tracing
