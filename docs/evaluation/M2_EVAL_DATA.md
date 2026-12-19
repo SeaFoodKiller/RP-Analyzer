@@ -1,4 +1,4 @@
-# FIX-02 and M2-EVAL public inputs
+# FIX-02, FIX-03 and M2-EVAL public inputs
 
 First line · Test Data Producer E · 2026-12-16
 
@@ -91,3 +91,30 @@ F independently admitted the revised pair and scored the two saved observations.
 The [calibration design](M2_PHOENIX.md#judge-calibration) uses five distinct originals per family, two development and three confirmation. The private producer recipe combines a frozen source table with a fixed random seed. Independent keyed digests assign opaque codes and ordering. Each source belongs to one split. Across all 780 pairs the largest character-trigram Jaccard similarity was 0.114 for reports and 0.060 for observations, rounded to three decimals. F independently inspected the coverage and admitted all 40 inputs. Admission carries no human judgment.
 
 E and F retain the restricted recipe and mapping outside the repository. On an authorized producer host with the frozen recipe directory in `RECIPE`, run `"$PY" -BIS "$RECIPE/rebuild.py" "$out/blind-one"` and repeat with a fresh `blind-two` destination. Compare both directories and verify the material digest above. Only the unmodified materials file, review tool and frozen instructions go to the blind reviewer. No source map, reviewer response, family, author, previous label or scheduling metadata goes to the model. F retains signed-off human decisions separately. Missing human decisions block calibration. The separate public annotation requires express human permission.
+
+## FIX-03 recovery pairs
+
+E, independent Test Data Producer and repair owner · 2026-12-19 · base `9274e45563a98283ca917149301467f7ca8248b2` · `m22-fix03-v1`. The six pairs use only public synthetic fixtures. No random seed, services, candidate output or scoring. F owns independent admission. Keep scripts and labels outside the worker.
+
+| Checkpoint | Fixture and control | Edit to the saved copy |
+| --- | --- | --- |
+| After inventory or A | M2.2 `complete`, 2 pairs | Set gaps to `["budget_exhausted"]` with unchanged limits. |
+| After B | M2.1 `invalid_assertion` and M2.2 `denied_stale`, 2 pairs | Clear gaps. B still has a boolean assertion value or a 403 with stale rows. |
+| Before publication | `invalid_assertion` and `both_invalid`, 2 pairs | Change only B's `hasStats` to true. |
+
+Each pair starts with an intact control. In `fix03.py::_both_invalid`, A uses the failed child from M2.1 `ownership_cases()["distinct"]`. Its own log 7441 at 14:05:06 UTC carries the malformed value. B is unchanged. `test_m22_fix03_inputs.py::test_both_invalid_adds_a_malformed_row_on_a_without_changing_b` checks both owners and reverses A's edits to recover the original fixture.
+
+Two fresh exports of the public generator dependencies with Python 3.12.16 produced identical 24,948-byte files, 4 sources, 12 scripts and 0 scores. All 4 input tests passed in each. Removing any assignment or changing the denied status failed verification. The CLI returned `DATA_BLOCKED` and exit 2 for an absent file, a deleted assignment, an absent or duplicate key, a changed status, a removed route and an overwrite attempt. No claims about runtime recovery or live systems.
+
+- Generator SHA-256 `fd343228bb2b3c661f1bd8ff4741760c28894a87e7a99eda26d061e3f0d05764`
+- Bundle SHA-256 `d685a6fe45a53318da27f6f2b7b49fd132c215e0f57e3f05e62783dbc4f3d94a`
+
+Run from a checkout containing the generator and its input tests.
+
+```sh
+dir=$(mktemp -d)
+module=test.rp_analyzer_quality.evals.datasets.dev.m22.fix03
+python3.12 -BS -m "$module" --out "$dir/fix03.json"
+python3.12 -BS -m "$module" --verify "$dir/fix03.json"
+python3.12 -BS -m unittest test.rp_analyzer_quality.evals.test_m22_fix03_inputs -v
+```

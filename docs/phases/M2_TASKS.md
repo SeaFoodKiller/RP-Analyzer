@@ -96,7 +96,9 @@ Run every [recovery scenario](M2.md#recovery-and-independent-evaluation) with a 
 
 **M2.2-FIX-01 · Changes requested.** [First-line handoff](M2_2_FIX_01_HANDOFF.md) and [independent evaluation](../evaluation/M2_2_FIX_01_INDEPENDENT.md) cover `7fd66c94fb72fde7c65a5ef0ed86366cb069d378`. Verify the admitted RP subject, nested owner and log window again on recovery. Validate Suite roots before projection and recheck ownership and time after reservation. Keep the 45 original assignments separate from 32 added worker trials and 24 direct checks. [M22-R1 through R3](TECHNICAL_DEBT.md#open-engineering-items) remain subject to joint review and the Owner decision.
 
-**FIX-02 · Local candidate.** The [new run](M2_2_FIX_02_M2_EVAL_HANDOFF.md) adds post-review restarts, capture-time checks, independent withdrawal of failed reads, post-sampling delay and a separate scorer audit. Keep the 21 new native assignments separate. Six also serve the ten-pair version comparison. The two work orders are ready for a single Architecture Review.
+**FIX-02 · Local candidate.** The [new run](M2_2_FIX_02_M2_EVAL_HANDOFF.md) adds post-review restarts, capture-time checks, independent withdrawal of failed reads, post-sampling delay and a separate scorer audit. Keep the 21 new native assignments separate. Six also serve the ten-pair version comparison. The joint review identified one application and four evaluation findings.
+
+**FIX-03 · In review.** The [local candidate](M2_2_FIX_03_HANDOFF.md) rebuilds limits from saved read outcomes and remaining charges. The [independent results](../evaluation/M2_2_FIX_03_INDEPENDENT.md) keep twelve PostgreSQL trials separate from the original sets. Replay checks time, ownership, authorization, dispatch, commit order and per-case grades. Offline substitutes verify that a provider or model conflict persists across a ledger restart. All historical evaluations remain intact.
 
 ## M2-EVAL Observe and evaluate
 

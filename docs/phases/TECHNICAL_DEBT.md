@@ -17,9 +17,17 @@ At the start of a work order, check the trigger for each open item. In the hando
 
 [M2.1-FIX-01](M2_1_FIX_01_HANDOFF.md#open-risks-and-rollback) records the two deferred faults. The offline follow-up controls passed 3/5 at `6b32496`, separate from the 23/23 core checks. The older **M1 R4** concerned reading a second child and [passed in M2.1](M2_1_FIX_01_HANDOFF.md#before-and-after). Keep that regression in place.
 
+## FIX-03 local evidence
+
+**In review** · `98467f67b4e2d86495fb7759714f409774a2f43f` · [Handoff](M2_2_FIX_03_HANDOFF.md) · [Independent evaluation](../evaluation/M2_2_FIX_03_INDEPENDENT.md)
+
+- REC-01 and M22-R1 now include [owner-specific recovery limits](../../test/rp_analyzer_quality/evals/test_m22_fix03_limits.py). On identical inputs and driver, 7/12 became 12/12. A missing page, scoped refusal, parser failure and spent balance still require different outcomes. A stale terminal edge with no defensible stop is isolated.
+- M22-R3 and independent evaluation now include [order and ownership challenges](../../test/rp_analyzer_quality/evals/m22/fix03_review.py), final membership and transport-entry checks, and [bound grade replay](../../test/rp_analyzer_quality/evals/m22/fix03_regrade.py). A local clock comparison does not establish remote atomicity.
+- [Provider identity](../../test/rp_analyzer_quality/evals/test_m22_fix03_review.py) was challenged offline. The judge remains off. Before another model display, independently confirm adjudication completion and the approved export digest. The original human release record alone cannot demonstrate either condition. The current display workflow still relies on the operator for this check.
+
 ## FIX-02 local evidence
 
-The [joint record](M2_2_FIX_02_M2_EVAL_HANDOFF.md) at `85f0d6ec0c7607cba8752b84c3cadb07cfa94926` supersedes the prior evidence for testing. The entries above retain the earlier revisions. The fixes remain **In review** for tracking purposes. The joint candidate is ready for second-line Architecture Review. The Owner decision is pending. [Independent results](../evaluation/M2_2_FIX_02_M2_EVAL_INDEPENDENT.md) and [original inputs](../evaluation/M2_EVAL_DATA.md) distinguish the denominators.
+The [joint record](M2_2_FIX_02_M2_EVAL_HANDOFF.md) at `85f0d6ec0c7607cba8752b84c3cadb07cfa94926` supersedes the prior evidence for testing. The entries above retain the earlier revisions. The fixes remain **In review** for tracking purposes. The original joint review led to FIX-03. The Owner decision is pending. [Independent results](../evaluation/M2_2_FIX_02_M2_EVAL_INDEPENDENT.md) and [original inputs](../evaluation/M2_EVAL_DATA.md) distinguish the denominators.
 
 | Item | Local check and remaining boundary |
 | --- | --- |
