@@ -2,7 +2,7 @@
 
 **Status · Draft** · [Review guide](../README.md) · [Principles](../architecture/principles.md) · [Roadmap](../phases/README.md)
 
-These records cover the original six decision topics, claim verification, independent evaluation and the M2 quality tooling boundary. Each is a proposal for review. No record grants permission to deploy, operate on live data or close a phase.
+These records cover the original six decision topics, claim verification, independent evaluation, M2 quality tooling and the service boundary. Each is a proposal for review. No record grants permission to deploy, operate on live data or close a phase.
 
 | ID and proposal | Status | First evidence expected |
 | --- | --- | --- |
@@ -15,6 +15,7 @@ These records cover the original six decision topics, claim verification, indepe
 | [ADR-007 · Claim-level verification](007-claim-verification.md) | Draft | M0 counterexamples and M1 executable controls |
 | [ADR-008 · Independent evaluation](008-independent-evaluation.md) | Draft | M0 case design and M1 negative controls |
 | [ADR-009 · Phoenix and shadow evaluation](009-phoenix-shadow-evaluation.md) | Draft | M2 observation, fault parity and judge calibration |
+| [ADR-010 · Analyzer service boundary](010-analyzer-service-boundary.md) | Draft | Revised M2 scope, caller ownership and deferred pilot evidence |
 
 ## Maintaining decisions
 

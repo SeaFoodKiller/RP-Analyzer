@@ -4,7 +4,7 @@ RP Analyzer is a Python application in development for investigating ReportPorta
 
 **M1 Core · Accepted for offline investigation.** The [LangGraph workflow](src/rp_analyzer_agent/investigation/__init__.py) investigates synthetic failures with deterministic checks. The [independent evaluator](test/rp_analyzer_quality/evals/) grades the decisions and report. See the [review and acceptance scope](docs/phases/M1_REVIEW.md) and [delivery evidence](docs/phases/README.md#delivery-evidence).
 
-The v0.4 design remains Draft. The [M2 work orders](docs/phases/M2_TASKS.md) and [Phoenix evaluation plan](docs/evaluation/M2_PHOENIX.md) describe a planned read-only pilot.
+The v0.4 design remains Draft. The [M2 work orders](docs/phases/M2_TASKS.md) and [Phoenix evaluation plan](docs/evaluation/M2_PHOENIX.md) cover core and evaluation readiness. The [integrated service and live pilot](docs/phases/TECHNICAL_DEBT.md#m2-carryover) remain deferred.
 
 [**Architecture Documentation Baseline v0.4 · Draft**](docs/README.md) · [Delivery roadmap](docs/phases/README.md) · [Research track](docs/research/README.md)
 
