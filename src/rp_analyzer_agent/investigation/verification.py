@@ -208,7 +208,9 @@ def reviewed_read_limits(
             raise ValueError("Inconsistent inventory failure")
         return list(limits)
     if source.log_conflict:
-        return ["invalid", "conflict"]
+        # Withdrawal masks both log steps as invalid. The reader still knows
+        # which owners refused access, even when the saved gaps are stale.
+        return ["denied", "invalid", "conflict"] if source.denied_owners else ["invalid", "conflict"]
     if source.denied_owners != {step["itemId"] for step in reads if step.get("outcome") == "denied"}:
         raise ValueError("Inconsistent log denials")
     gaps = []

@@ -81,12 +81,21 @@ class RPSource:
         self._started = False
         self._closed = False
 
+    def _withdrawn_ownership(self) -> str | None:
+        """Retain a consistency check for ID reservations that cannot be replayed after a 403."""
+        denied = self._reader.denied_owners
+        if not denied:
+            return None
+        withdrawn = sorted((log, owner) for log, owner in self._log_owners.items() if owner in denied)
+        return sha256(json.dumps([self._scope, sorted(denied), withdrawn]).encode()).hexdigest()
+
     def snapshot(self) -> dict:
         """Record only the state needed between logical reads. Access is never a saved grant."""
         return {
             "scope": self._scope, "started": self._started, "bound": bool(self._items),
             "pending": [{key: row[key] for key in ("id", "eventTime", "endTime")}
                         for row in self._pending.values()],
+            "withdrawn_ownership": self._withdrawn_ownership(),
             "log_owners": [[log, owner] for log, owner in self._log_owners.items()],
             "digests": self._digests.copy(), "denied_owners": sorted(self._reader.denied_owners),
             "log_conflict": self.log_conflict, "access_failure": self.access_failure,
@@ -124,6 +133,8 @@ class RPSource:
         self._reader.access_failure = snapshot["access_failure"]
         if (snapshot["bound"] or self._started) and not self.access_failure:
             self._restore_reads(snapshot["denied_owners"], bound=snapshot["bound"])
+            # Never reopen a denied page to repair an incomplete or older reservation list.
+            require(snapshot.get("withdrawn_ownership") == self._withdrawn_ownership(), "incompatible")
         else:
             self._reader.denied_owners.update(snapshot["denied_owners"])
             require(self.access_failure or not (self._pending or self._digests), "invalid_binding")
@@ -171,7 +182,6 @@ class RPSource:
             query = read_pages(recorded, self._request, self._items[owner], digests, owners)
             require(digests[key] == digest)
             self._queries[owner] = query
-        require(all(self._log_owners.get(log) == owner for log, owner in owners.items()))
         # A rejected query has no digest. Reapply the page checks to separate
         # a failed GET from a malformed response, even on a later page.
         if not self.log_conflict:
@@ -184,6 +194,10 @@ class RPSource:
                     self._query_failures[owner] = error.reason
                 else:
                     raise Unreadable("incompatible")
+            # A failed query can still establish ownership before it fails.
+            # Denied pages stay closed, so compare only replayable owners.
+            saved = {log: owner for log, owner in self._log_owners.items() if owner not in denied_owners}
+            require(owners == saved, "incompatible")
 
     @property
     def inventory_limitations(self) -> tuple[str, ...]:

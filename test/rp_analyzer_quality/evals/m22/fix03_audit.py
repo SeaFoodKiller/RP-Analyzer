@@ -186,7 +186,8 @@ def verify_evidence(plan: dict, case: dict, result: dict) -> None:
                                             mapping="suite_attempt" if item == 62 else "direct_nested_step"),
                       "effective item role")
         check(instant(row["capturedAt"]) >= instant(row["eventTime"]) == instant(raw["startTime"])
-              and instant(row["endTime"]) == instant(raw["endTime"]), "item provenance")
+              and instant(row["capturedAt"]) >= instant(row["endTime"]) == instant(raw["endTime"]),
+              "item provenance")
 
     first, sibling, nested, _ = result["steps"]
     expect_fields(first, dict(outcome="complete", coverage=dict(total=3, returned=3, pages=[], pageSize=None)),

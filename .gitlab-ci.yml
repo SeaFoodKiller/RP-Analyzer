@@ -1,0 +1,23 @@
+include:
+  - local: .gitlab/ci/phoenix.yml
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && $M2_PHOENIX == "1"'
+
+stages: [test, quality]
+
+analyzer-regression:
+  stage: test
+  tags: [rp-analyzer-isolated]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  timeout: 30m
+  script:
+    - sh ci/regression.sh all
+  artifacts:
+    when: on_success
+    expire_in: 7 days
+    paths:
+      - artifacts/m2-a.json

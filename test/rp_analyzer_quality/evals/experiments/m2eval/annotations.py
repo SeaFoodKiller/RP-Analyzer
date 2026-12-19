@@ -59,15 +59,17 @@ def public_review(review: dict, recorded_ns: int) -> Measurement:
 def teach(args, plan: dict, arms: dict, *, publish: bool) -> dict:
     """The synthetic contradiction and the new worker replay are two different subjects."""
     from ...datasets.dev.m2eval.regression import INPUTS_SHA256, verify
+    from ...m22.fix03_regrade import verified_teaching
 
     bundle = verify(args.teaching)
+    receipt = verified_teaching(getattr(args, "folder", None), args.rerun, plan, bundle["source"])
     review = load(args.review)
     folder = args.receipts / "teaching"
     project = "Experiment-" + digest(["teaching", plan["revisions"]["candidate"]])[:24]
     frozen = load(args.receipts / "dataset.json")
     inputs = {k: t.example for k, t in arms["candidate"].items()}
     pair = dict(checkpoint="none", source=INPUTS_SHA256)
-    trial = submission(args.rerun, "candidate", pair, bundle["source"], plan)
+    trial = submission(args.rerun, "candidate", pair, bundle["source"], plan, receipt=receipt)
     check(trial.scores["audit"] and trial.output["stop"] == "denied", "regression not verified")
     addition = dict(trial.example, teaching="H7X4")
     if publish:

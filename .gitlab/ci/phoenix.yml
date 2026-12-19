@@ -1,0 +1,30 @@
+phoenix-evaluation:
+  stage: quality
+  tags: [rp-analyzer-quality]
+  timeout: 10m
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $M2_PHOENIX == "1"'
+      when: manual
+      allow_failure: false
+  script:
+    - |
+      set -eu
+      : "${M2_BUNDLE:?read-only admitted comparison}" "${M2_BUNDLE_SHA256:?independent pin}"
+      : "${M2_RECEIPTS:?private durable receipt store}"
+      set -- --inventory "$M2_BUNDLE/fix02.json" --folder "$M2_BUNDLE/compare" \
+        --sha256 "$M2_BUNDLE_SHA256" --receipts "$M2_RECEIPTS/$M2_BUNDLE_SHA256"
+      summary="artifacts/m23-b/$CI_JOB_ID.json"
+      case "${M2_PHOENIX_MODE:-prepare}" in
+        prepare) python3.12 -BS -m ci.phoenix prepare "$@" --summary "$summary" ;;
+        publish|readback)
+          : "${M2_QUALITY_PY:?authorized local quality environment}"
+          python3.12 -BS -m ci.phoenix prepare "$@"
+          "$M2_QUALITY_PY" -B -m ci.phoenix "$M2_PHOENIX_MODE" "$@" --summary "$summary"
+          ;;
+        *) exit 2 ;;
+      esac
+  artifacts:
+    when: on_success
+    expire_in: 7 days
+    paths:
+      - artifacts/m23-b/$CI_JOB_ID.json

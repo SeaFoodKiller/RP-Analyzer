@@ -12,7 +12,7 @@ from langgraph.checkpoint.postgres import PostgresSaver
 
 from ..evals.datasets.dev.m2eval import regression
 from ..evals.m22.audit import server_journal, watch_publications
-from ..evals.m22.fix03_regrade import assignment, fingerprint, grader_id, measured_grade
+from ..evals.m22.fix03_regrade import assignment, driver_id, grader_id, measured_grade
 from ..evals.m22.grades import check, digest, same
 from ..evals.m22.scenarios import Trial
 from ..evals.m22_process import connect, finish, halt, resume
@@ -70,6 +70,8 @@ def change_saved_state(trial: Trial, job: dict, plan: dict, bundle: dict) -> dic
         check("report" in values, "missing pending result")
     limits = bundle.get("version") == "m22-fix03-v1"
     channel = ("gaps" if limits else "decisions") if review else "evidence"
+    if bundle.get("version") == "m22-fix04-v1":
+        channel = "reader_state"
     change = plan["change"]
     version = cp["channel_versions"][channel]
     proof = dict(hash=job["checkpoint_hash"], channel=channel, prior_version=version, version=version,
@@ -80,9 +82,17 @@ def change_saved_state(trial: Trial, job: dict, plan: dict, bundle: dict) -> dic
         before = values["gaps"] if review else next(row[stats["field"]] for row in values["evidence"]
                                                     if row["id"] == stats["ref"])
         proof.update(before=before, after=before if change == "intact" else bundle["changes"][change]["value"])
+    if channel == "reader_state":
+        owners = values[channel]["log_owners"]
+        proof.update(before=owners, after=owners)
     if change == "intact":
         return proof
-    if change in ("clear_gaps", "stale_budget"):
+    if change in ("drop_owner", "stale_digest"):
+        mutation = bundle["changes"][change]
+        remaining = owners.copy()
+        remaining.remove(mutation["remove"])
+        values[channel]["log_owners"] = proof["after"] = remaining
+    elif change in ("clear_gaps", "stale_budget"):
         values[channel] = bundle["changes"][change]["value"]
     elif change == "wrong":
         values["decisions"][0]["claimId"] = bundle["changes"][change]["value"]
@@ -101,6 +111,10 @@ def change_saved_state(trial: Trial, job: dict, plan: dict, bundle: dict) -> dic
     cp["channel_versions"][channel] = new
     saver.put(config, cp, saved.metadata, {channel: new})
     checksum = digest([*prefix, cp])
+    if channel == "reader_state" and not mutation["refresh_digest"]:
+        check(job["checkpoint_hash"] != checksum, "unchanged checkpoint")
+        same(digest([*prefix, saver.get_tuple(config).checkpoint]), checksum, "native reload")
+        return proof | dict(version=new)
     changed = trial.db.execute("""
         UPDATE analyzer.jobs SET checkpoint_hash=%s WHERE job=%s AND request_key=%s
         AND revision=1 AND checkpoint_hash=%s AND checkpoint_id=%s
@@ -120,7 +134,8 @@ def restart(trial: Trial, plan: dict, bundle: dict) -> tuple[dict, dict | None]:
     event = trial.paused(first)
     trial.kill(first)
     prior = trial.observe()
-    change = None if barrier == "b1" else change_saved_state(trial, prior["job"], plan, bundle)
+    untouched = barrier == "b1" or (barrier == "publish" and bundle.get("version") == "m22-fix04-v1")
+    change = None if untouched else change_saved_state(trial, prior["job"], plan, bundle)
     trial.replies.append(finish(trial.start(takeover=event["generation"], probe="time")))
     return prior, change
 
@@ -185,7 +200,7 @@ def run_trial(folder: Path, plan: dict, bundle: dict, python: Path, checkout: Pa
     """Run exactly one assigned public task. A new directory prevents accidental redispatch."""
     folder.mkdir(parents=True, mode=0o700)
     case = bundle["sources"][plan["source"]]
-    if plan["checkpoint"] == "none":
+    if plan["checkpoint"] == "none" and bundle.get("version") != "m22-fix04-v1":
         path = Path(__file__).resolve().parents[1] / "evals/experiments/m21/trial.py"
         mode = "off" if observer == "off" else "candidate"
         output = subprocess.run([str(python), "-IB", str(path), mode], cwd=checkout, timeout=45, check=True,
@@ -195,7 +210,10 @@ def run_trial(folder: Path, plan: dict, bundle: dict, python: Path, checkout: Pa
         trial = Trial(db, audit, folder, case, 24, observer)
         try:
             timing = change = None
-            if plan["checkpoint"] == "dispatch":
+            if plan["checkpoint"] == "none":
+                before = None
+                trial.replies.append(finish(trial.start(probe="time")))
+            elif plan["checkpoint"] == "dispatch":
                 before, timing = dispatch(trial, plan["change"])
             else:
                 before, change = restart(trial, plan, bundle)
@@ -288,8 +306,7 @@ def main() -> int:
         check(not args.grade_only, "use fix02_admission to audit clocks")
         test_windows(bundle, folder / "clocks.jsonl")
         return 0
-    driver = fingerprint("integration/m22_probe.py", "integration/m22_fix02.py", "evals/m22_process.py",
-                         "evals/m22/scenarios.py", "evals/experiments/m21/trial.py", "evals/source.py")
+    driver = driver_id()
     grader = grader_id()
     slots = assignments(arm, bundle)
     if arm == "teaching":
@@ -303,6 +320,8 @@ def main() -> int:
         pin(info, app | dict(driver=driver, inputs=PIN))
     app = json.loads((folder / ("baseline.json" if arm == "baseline" else "candidate.json")).read_bytes())
     same([app["driver"], app["inputs"]], [driver, PIN], "changed execution protocol")
+    if arm == "teaching":
+        app = app | dict(inputs=regression.INPUTS_SHA256)
     failed = 0
     for plan in slots:
         key = plan["key"]

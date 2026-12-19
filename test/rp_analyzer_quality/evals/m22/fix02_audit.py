@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .audit import check_charges, check_publication, verify_pin, verify_progress
 from .fix01_grades import MEMBER
-from .fix03_audit import expected_cache
+from .fix03_audit import expect_fields, expected_cache, owner
 from .grades import business_paths, check, digest, same, snapshot
 
 
@@ -202,7 +202,7 @@ def dispatch_checks(key: str, case: dict, observed: dict) -> dict:
             same([event[k] for k in ("execution", "seq", "path", "job", "revision", "generation")],
                  [attempt[k] for k in ("execution", "seq", "path", "job", "revision", "generation")],
                  "launch source")
-            check(event["status"] == 200 and observed["pids"][event["execution"]] == event["pid"], "delivery")
+            same([event["status"], event["pid"]], [200, observed["pids"][event["execution"]]], "delivery")
 
     def accounting():
         sql, prior = observed["sql"], observed["before"]
@@ -210,34 +210,68 @@ def dispatch_checks(key: str, case: dict, observed: dict) -> dict:
         auth, reserved = sql["attempts"]
         same([old["used"], job["used"], old["generation"], job["generation"]], [2, 2, 1, 1+int(takeover)],
              "dispatch occupation")
-        check(job["snapshot"] == old["snapshot"] == snapshot(case) and job["spec"] == old["spec"],
-              "dispatch scope")
-        check(instant(old["deadline"]) - instant(old["admitted_at"]) == timedelta(seconds=120)
-              and instant(job["deadline"]) <= instant(old["deadline"]), "deadline reset")
-        same([auth["seq"], auth["path"], auth["outcome"], reserved["seq"], reserved["path"]],
-             [1, MEMBER, "ok", 2, launch], "launch sequence")
-        first, second = prior["attempts"]
-        same([a["target"] for a in sql["actions"]], [62], "launch action")
+        spec = dict(target=case["target"], actions=3, reads=3, seconds=120, http_limit=24,
+                    instance="simulated-rp", policy="rp-reader-1")
+        expect_fields(old, dict(revision=1, state="running", spec=spec, actor=case["target"]["reader"],
+                                snapshot=snapshot(case), version="recovery-1", parent=None), "dispatch scope")
+        expect_fields(job, {k: v for k, v in old.items() if k not in ("generation", "execution", "deadline")},
+                      "dispatch identity")
+        check((old["execution"] != job["execution"]) == takeover, "unclaimed execution")
+        actor = owner(old)
+        same(sql["actions"], [actor | dict(step=1, operation="items", target=case["target"]["original"])], "launch action")
         same(prior["actions"], sql["actions"], "rewritten launch action")
-        check(first == auth and second["outcome"] == "unknown" and not second["saved_at"], "barrier")
-        for k in ("job", "revision", "execution", "generation", "reserved_at", "target", "operation"):
-            check(second[k] == reserved[k], "reassigned reservation")
-        check(auth["execution"] == reserved["execution"] == old["execution"] and reserved["response"] is None,
-              "invented reply")
+        expect_fields(auth, actor | dict(seq=1, operation="identity", target=None, page=None, path=MEMBER,
+                                        outcome="ok", response=None), "authority")
+        expect_fields(reserved, actor | dict(seq=2, operation="launch", target=case["target"]["launch"], page=None, path=launch,
+                                            response=None), "reservation")
+        same(prior["attempts"], [auth, reserved | dict(outcome="unknown", saved_at=None, checksum=None)],
+             "unsettled reservation")
         unresolved = short or takeover
         same([reserved["outcome"], reserved["saved_at"] is None],
              ["unknown" if unresolved else "not_sent", unresolved], "dispatch settlement")
+        for row in (auth, reserved):
+            checksum = digest([old["job"], 1, row["seq"], old["snapshot"], row["path"], row["outcome"], None])
+            same(row["checksum"], None if row["outcome"] == "unknown" else checksum, "settlement checksum")
+
+        # Only compare SQL instants. Recording a non-send can finish after expiry.
+        admitted, deadline = instant(old["admitted_at"]), instant(job["deadline"])
+        start = instant(reserved["reserved_at"])
+        check(admitted.tzinfo and admitted + timedelta(seconds=120) == instant(old["deadline"])
+              and deadline <= instant(old["deadline"]), "deadline reset")
+        check(admitted <= instant(auth["reserved_at"]) <= instant(auth["saved_at"]) <= start < deadline,
+              "reservation outside authorized window")
+        check(observed["timing"]["sample_left"] <= (deadline - start).total_seconds(),
+              "sample exceeds reserved SQL window")
+        if not unresolved:
+            check(start <= instant(reserved["saved_at"]), "settled before reservation")
 
     def terminal():
+        sql, prior = observed["sql"], observed["before"]
+        old, job, pids = prior["job"], sql["job"], observed["pids"]
+        executions = {old["execution"], job["execution"]}
+        check(set(pids) == executions and all(type(pid) is int and pid > 0 for pid in pids.values())
+              and len(set(pids.values())) == len(executions), "dispatch workers")
+        first = owner(old) | dict(pid=pids[old["execution"]])
         same(observed["exits"], [-9] if short else [0, -9] if takeover else [0], "dispatch exits")
-        same([r["status"] for r in observed["replies"]], [] if short else ["stale" if takeover else "expired"],
+        same(observed["replies"], [] if short else [first | dict(status="stale" if takeover else "expired")],
              "worker disposition")
+        barriers, timing = observed["barriers"], observed["timing"]
+        check(all(type(b["time_ns"]) is int for b in barriers), "barrier clock")
         if takeover:
-            sample, claimed = observed["barriers"]
-            same([sample["event"], sample["generation"], claimed["event"], claimed["generation"]],
-                 ["sampled", 1, "claimed", 2], "wrong takeover window")
-            check(sample["time_ns"] < claimed["time_ns"] and
-                  claimed["execution"] == observed["sql"]["job"]["execution"], "takeover order")
+            sample, claimed = barriers
+            reading = {k: timing[k] for k in ("sampled_ns", "request_cap", "reader_left", "sample_left")}
+            expect_fields(sample, first | reading | dict(event="sampled", seq=2), "sample owner")
+            expect_fields(claimed, owner(job) | dict(pid=pids[job["execution"]], event="claimed", remaining=22),
+                          "claim owner")
+            check(timing["sampled_ns"] <= sample["time_ns"] < claimed["time_ns"], "takeover order")
+        elif short:
+            sent, = barriers
+            expect_fields(sent, first | dict(event="sent", seq=2, path=launch, operation="launch",
+                                             page=None, target=case["target"]["launch"], remaining=22), "send owner")
+            check(timing["wire"][-1]["time_ns"] <= sent["time_ns"], "send before transport")
+        else:
+            same(barriers, [], "unexpected dispatch barrier")
+        check_publication(prior, [], False)
         check_publication(observed["sql"], observed["replies"], False)
 
     return dict(window=window, delivery=delivery, budget=accounting, publication=terminal)

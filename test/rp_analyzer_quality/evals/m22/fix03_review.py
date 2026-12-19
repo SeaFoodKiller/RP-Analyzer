@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 from collections.abc import Iterator
 from copy import deepcopy
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 from shutil import copytree
@@ -33,6 +34,7 @@ def changed_observations(key: str, original: dict) -> Iterator[tuple[str, dict, 
             else:
                 # Move the entire local clock together. No cross-machine synchronization is needed.
                 timing["sampled_ns"] += 10**10
+                copy["barriers"][0]["time_ns"] += 10**10
                 for entry in timing["wire"]:
                     entry["time_ns"] += 10**10
             yield f"wire delay {delay}", copy, valid
@@ -94,9 +96,42 @@ def changed_observations(key: str, original: dict) -> Iterator[tuple[str, dict, 
             yield f"caller {generation}", copy, False
 
 
+def dispatch_controls(history: Path, sources: dict) -> None:
+    """Vary SQL instants together in both snapshots. Leave worker clocks independent."""
+    for key in ("dispatch_short", "dispatch_expired", "dispatch_takeover"):
+        record = read(history / "native" / key / "observations.json")
+        expired = key == "dispatch_expired"
+        start = datetime.fromisoformat(record["sql"]["attempts"][1]["reserved_at"])
+        for control in ("equal", "early", "deadline", "generation", "worker", "late", "settled"):
+            if control in ("late", "settled") and not expired:
+                continue
+            row = deepcopy(record)
+            sql = row["sql"]
+            if control == "deadline":
+                sql["job"]["deadline"] = (start - timedelta(microseconds=1)).isoformat()
+            elif control == "worker":
+                event = (row["replies"] or row["barriers"])[0]
+                event["generation"] += 1
+            elif control in ("late", "settled"):
+                deadline = datetime.fromisoformat(sql["job"]["deadline"])
+                stamp = deadline + timedelta(seconds=1) if control == "late" else start - timedelta(microseconds=1)
+                sql["attempts"][1]["saved_at"] = stamp.isoformat()
+            else:
+                for snapshot in (row["before"], sql):
+                    identity, launch = snapshot["attempts"]
+                    if control == "generation":
+                        launch["generation"] += 1
+                    else:
+                        identity["saved_at"] = (start + timedelta(microseconds=int(control == "early"))).isoformat()
+            actual = audit_native(key, sources[key], row)
+            same(actual["grade"], int(control in ("equal", "late")), f"{key} {control}")
+            print(key, control, actual["status"])
+
+
 def verify_archived_grades(bundle: dict, history: Path) -> None:
     pairs = {row["key"] for row in bundle["pairs"]}
     sources = {row["key"]: bundle["sources"][row["source"]] for row in bundle["pairs"] + bundle["native"]}
+    dispatch_controls(history, sources)
     controls = Counter()
     for arm, passing in (("baseline", 6), ("candidate", 10), ("native", 15)):
         grade = audit_native if arm == "native" else grade_version

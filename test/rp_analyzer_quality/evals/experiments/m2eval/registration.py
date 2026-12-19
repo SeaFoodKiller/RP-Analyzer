@@ -3,6 +3,7 @@
 from dataclasses import asdict
 import json
 from pathlib import Path
+import re
 from time import monotonic, sleep
 
 from ...m22.grades import check, same
@@ -26,8 +27,10 @@ def register(path: Path, resource: str, payload: dict) -> dict:
     check(CANARY not in json.dumps(payload), "unfiltered experiment")
     intent = path.with_suffix(".intent")
     request = digest([resource, payload])
-    if path.exists():
+    if intent.exists() or path.exists():
         same(load(intent), request, "registration drift")
+        if not path.exists():
+            raise FileExistsError("registration pending reconciliation")
         return load(path)
     save(intent, request)
     receipt = phoenix(resource, payload)["data"]
@@ -50,7 +53,8 @@ def inspect_trace(project: str, trace_id: str, expected: Measurement) -> str:
         if monotonic() >= deadline:
             raise TimeoutError("trace not indexed")
         sleep(.1)
-    check(not response.get("next_cursor") and all(r["context"]["trace_id"] == trace_id for r in rows)
+    check(len(rows) == len(expected.children) + 1 and not response.get("next_cursor")
+          and all(r["context"]["trace_id"] == trace_id for r in rows)
           and len({r["context"]["span_id"] for r in rows}) == len(rows), "trace inventory")
     root, = [r for r in rows if r["parent_id"] is None]
     inspect_span(root, expected)
@@ -69,6 +73,7 @@ def export(path: Path, project: str, window: Measurement) -> dict:
     intent = path.with_suffix(".intent")
     fingerprint = digest([project, asdict(window)])
     if not intent.exists():
+        check(not path.exists() and not path.with_suffix(".ack").exists(), "missing trace intent")
         trace_id, count, payload = encode(window, project)
         from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
@@ -148,12 +153,15 @@ def publish_trial(slot: Path, experiment: dict, example_id: str, trial: Trial) -
     register(slot / "annotation.json", "span_annotations?sync=true", {"data": [audit_note(trial, audit["span_id"])]})
 
 
-def publish(folder: Path, plan: dict, arms: dict) -> None:
-    folder.mkdir(mode=0o700, exist_ok=True)
+def publish(folder: Path, plan: dict, arms: dict, *, batch: str | None = None) -> None:
+    """Give a CI transfer its own create-only dataset and experiments. CI retries use readback."""
+    check(batch is None or re.fullmatch("[a-f0-9]{64}", batch), "invalid batch")
+    suffix = f" · M2.3-B {batch[:20]}" if batch else ""
+    folder.mkdir(mode=0o700, exist_ok=batch is None)
     inputs = {k: t.example for k, t in arms["baseline"].items()}
     same(inputs, {k: t.example for k, t in arms["candidate"].items()}, "different arm inputs")
     dataset = register(folder / "created.json", "datasets/upload?sync=true", dict(
-        action="create", name=dataset_name(plan), inputs=list(inputs.values()),
+        action="create", name=dataset_name(plan) + suffix, inputs=list(inputs.values()),
         description="Public synthetic inputs. One installed investigation per version per example.",
     ))["dataset_id"]
     ledger = folder / "dataset.json"
@@ -162,10 +170,15 @@ def publish(folder: Path, plan: dict, arms: dict) -> None:
     for arm in ARMS:
         experiment = register(folder / f"{arm}.json", f"datasets/{dataset}/experiments", dict(
             version_id=frozen["version"], repetitions=1, metadata=metadata(arm, plan),
-            name=f"M2 {arm} {plan['revisions'][arm][:8]}",
+            name=f"M2 {arm} {plan['revisions'][arm][:8]}" + suffix,
             description="Replay of saved task observations. Measured operations and instantaneous recorded events.",
         ))
         check(experiment["dataset_version_id"] == frozen["version"] and experiment["example_count"] == len(inputs),
               "experiment revision")
+        if batch:
+            fresh = phoenix(f"experiments/{experiment['id']}")["data"]
+            check(fresh["dataset_id"] == dataset and fresh["dataset_version_id"] == frozen["version"]
+                  and fresh["project_name"] == experiment["project_name"] and fresh["metadata"] == metadata(arm, plan)
+                  and fresh["successful_run_count"] == fresh["failed_run_count"] == 0, "expected fresh experiment")
         for key, trial in arms[arm].items():
             publish_trial(folder / arm / key, experiment, frozen["examples"][key], trial)
