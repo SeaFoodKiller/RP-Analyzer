@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from importlib.metadata import version
+import json
 from time import monotonic
 
 import httpx
@@ -38,6 +39,24 @@ def company_body(judge: Judge, item: Material) -> dict:
     )
 
 
+def identity_conflict(judge: Judge, raw: bytes) -> str | None:
+    """Retain a stop signal from top-level declarations even if other fields fail strict parsing."""
+    try:
+        # Objects become tuples of pairs. Arrays stay lists. Never use this view to accept a reply.
+        fields = json.loads(raw, object_pairs_hook=tuple, parse_int=str, parse_float=str)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(fields, tuple):
+        return None
+    if any(value != judge.provider for name, value in fields if name == "provider"):
+        return "provider_identity"
+    model = "modelVersion" if judge == LOCAL else "model"
+    declared = [value for name, value in fields if name == model]
+    if not declared or any(value != judge.model for value in declared):
+        return "model_identity"
+    return None
+
+
 class OneRequest(httpx.BaseTransport):
     """No redirects, tool follow-up, replay or alternate host, even on an SDK retry."""
 
@@ -53,6 +72,8 @@ class OneRequest(httpx.BaseTransport):
             self.url = judge.endpoint + "/chat/completions"
             self.body = company_body(judge, item)
             self.auth = ("authorization", f"Bearer {MOCK_KEY}")
+        self.judge = judge
+        self.identity_error = None
         self.wire = wire
         self.before_send = before_send
         self.entries = 0
@@ -76,7 +97,11 @@ class OneRequest(httpx.BaseTransport):
         if response.status_code == 200:
             # Inspect bytes before SDK parsing can merge duplicate fields or coerce types.
             response.request = request
-            self.envelope = parse(response.read())
+            raw = response.read()
+            self.identity_error = identity_conflict(self.judge, raw)
+            if self.identity_error:
+                raise Blocked(self.identity_error)
+            self.envelope = parse(raw)
         return response
 
     def close(self) -> None:
@@ -119,12 +144,12 @@ def read_usage(response: dict, receipt: dict, google: bool) -> None:
 def review_response(judge: Judge, item: Material, response: dict, receipt: dict) -> None:
     google = judge == LOCAL
     require(isinstance(response, dict), "envelope")
-    read_usage(response, receipt, google)
     provider_id = response.get("responseId" if google else "id")
     if isinstance(provider_id, str) and provider_id:
         receipt["response_sha256"] = digest(provider_id.encode())
     require(response.get("provider", judge.provider) == judge.provider, "provider_identity")
     require(response.get("modelVersion" if google else "model") == judge.model, "model_identity")
+    read_usage(response, receipt, google)
     receipt["identity_verified"] = True
     choices = response.get("candidates" if google else "choices")
     require(isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict), "choices")
@@ -171,6 +196,8 @@ def _judge_once(judge: Judge, item: Material, key: str, wire: httpx.BaseTranspor
     except Exception:
         # SDK/API exceptions can quote headers, raw candidate text and untrusted data.
         receipt["reason"] = "sdk_or_response" if transport.status_code == 200 else "provider_or_transport"
+    if transport.identity_error:
+        receipt.update(status="invalid", reason=transport.identity_error, identity_verified=False, ratings=None)
     if receipt["status"] == "error":
         if transport.status_code == 200:
             receipt["status"] = "invalid"

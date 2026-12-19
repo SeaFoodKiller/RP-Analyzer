@@ -9,7 +9,7 @@ from ..graders.m21 import expected_returns
 from .fix01_grades import observed_at
 from .grades import GAPS, business_paths, check, same
 
-VERSION = "m22-fix02-code-2"
+VERSION = "m22-fix03-code-3"
 OFFLINE = {"C02", "C03", "H7X4"}
 PAIRS = ("C02", "C03", "B1_complete", "B1_timeout", "review1_intact", "review1_wrong",
          "review2_intact", "review2_wrong", "retry_passed_early", "page2_missing_stats")
@@ -125,6 +125,22 @@ def verify_attempt(result: dict, plan: Obligations) -> None:
     same([failed["uuid"], failed["status"]], [plan.items[0]["uuid"], "FAILED"], "lost failure")
 
 
+def latest_observations(case: dict) -> dict[int, datetime]:
+    """A query covers every returned event, even when only an older assertion is cited."""
+    latest = {}
+    for path in business_paths(case):
+        response = case["responses"][path]
+        if "/log?" not in path or response["status"] != 200:
+            continue
+        owner = int(path.split("filter.eq.item=")[1].split("&")[0])
+        for event in response["body"]["content"]:
+            same(event["itemId"], owner, "crossed page")
+            stamp = datetime.fromisoformat(event["time"])
+            check(stamp.tzinfo is not None, "event timezone")
+            latest[owner] = max(latest.get(owner, stamp), stamp)
+    return latest
+
+
 def verify_scope(result: dict, plan: Obligations, case: dict) -> None:
     request = result["request"]
     offline = "evidence" in case
@@ -136,9 +152,12 @@ def verify_scope(result: dict, plan: Obligations, case: dict) -> None:
     same(result["report"]["cutoff"], plan.request["cutoff"], "cutoff")
     scope = {k: request[k] for k in ("instance", "project", "environment", "launchId")}
     items = {r["id"]: r for r in plan.items}
+    latest = {} if offline else latest_observations(case)
     for row in result["evidence"]:
         owner = row["itemId"]
         raw = items[owner]
+        for field in scope.keys() & row.keys():
+            same(row[field], scope[field], "contradictory ownership")
         same([row["scope"], row["redacted"], row["version"]], [scope, True, "m1.v1"], "provenance")
         if offline:
             same(row["capturedAt"], case["evidence"]["capturedAt"], "offline provenance")
@@ -163,6 +182,8 @@ def verify_scope(result: dict, plan: Obligations, case: dict) -> None:
                 same(row["retries"], [{k: first[k] for k in ("id", "uuid", "status")}], "retry linkage")
         else:
             check(row["source"] == "logs" and row["id"] in (f"logs:{owner}", "log:910"), "log source")
+            if owner in latest:
+                observed_at(row, latest[owner])
             if row["id"] == "log:910":
                 check(owner == plan.event["itemId"] == 79, "crossed event")
 

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 
+from ...m22.fix03_regrade import verified_arm
 from ...m22.grades import check, same, snapshot
 from ..m13.observation import Measurement
 from ..m21.public import digest, example
@@ -196,9 +197,9 @@ def assessment(grade: dict, identity: dict, grader: str) -> tuple[Measurement, d
     return Measurement("Independent code audit", start, end, attrs), dict(scores, audit=bool(grade["grade"]))
 
 
-def submission(slot: Path, arm: str, pair: dict, case: dict, plan: dict) -> Trial:
-    observed = load(slot / "observations.json")
-    grade = load(slot / "grade.json")
+def submission(slot: Path, arm: str, pair: dict, case: dict, plan: dict,
+               *, receipt: tuple[dict, dict] | None = None) -> Trial:
+    observed, grade = receipt or (load(slot / "observations.json"), load(slot / "grade.json"))
     task = public_input(pair, case)
     output = dict(task="executed", registration="replay")
     native = pair["checkpoint"] != "none"
@@ -259,11 +260,12 @@ def prepare(inventory: Path, folder: Path) -> tuple[dict, dict]:
     bundle = approved_inputs(inventory, plan)
     arms = {}
     for arm in ARMS:
-        installed = load(folder / (arm + ".json"))
-        check(installed["revision"] == plan["revisions"][arm] and installed["driver"] == plan["driver"]
-              and installed["inputs"] == INPUTS, "wrong wheel or driver")
-        arms[arm] = {p["key"]: submission(folder / arm / p["key"], arm, p, bundle["sources"][p["source"]], plan)
-                     for p in bundle["pairs"]}
+        receipts = verified_arm(folder, arm, bundle, plan)
+        arms[arm] = {
+            p["key"]: submission(folder / arm / p["key"], arm, p, bundle["sources"][p["source"]], plan,
+                                 receipt=receipts[p["key"]])
+            for p in bundle["pairs"]
+        }
     executions = [trace.fields["execution"] for rows in arms.values() for trial in rows.values() for trace in trial.traces]
     check(len(executions) == len(set(executions)), "duplicate execution")
     return plan, arms

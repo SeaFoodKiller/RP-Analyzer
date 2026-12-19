@@ -1,7 +1,6 @@
 """One installed application per task, with a separate simulator and a disposable native store."""
 
 from argparse import ArgumentParser
-from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -13,6 +12,7 @@ from langgraph.checkpoint.postgres import PostgresSaver
 
 from ..evals.datasets.dev.m2eval import regression
 from ..evals.m22.audit import server_journal, watch_publications
+from ..evals.m22.fix03_regrade import assignment, fingerprint, grader_id, measured_grade
 from ..evals.m22.grades import check, digest, same
 from ..evals.m22.scenarios import Trial
 from ..evals.m22_process import connect, finish, halt, resume
@@ -68,15 +68,23 @@ def change_saved_state(trial: Trial, job: dict, plan: dict, bundle: dict) -> dic
         same(trial.breaks[0]["checkpoint_id"], cp["id"], "pointer moved")
     else:
         check("report" in values, "missing pending result")
-    channel = "decisions" if review else "evidence"
+    limits = bundle.get("version") == "m22-fix03-v1"
+    channel = ("gaps" if limits else "decisions") if review else "evidence"
     change = plan["change"]
     version = cp["channel_versions"][channel]
     proof = dict(hash=job["checkpoint_hash"], channel=channel, prior_version=version, version=version,
                  node="review_findings" if review else "report", successor="choose_check" if review else "publish",
                  mutation=change)
+    if limits:
+        stats = bundle["changes"]["stats"]
+        before = values["gaps"] if review else next(row[stats["field"]] for row in values["evidence"]
+                                                    if row["id"] == stats["ref"])
+        proof.update(before=before, after=before if change == "intact" else bundle["changes"][change]["value"])
     if change == "intact":
         return proof
-    if change == "wrong":
+    if change in ("clear_gaps", "stale_budget"):
+        values[channel] = bundle["changes"][change]["value"]
+    elif change == "wrong":
         values["decisions"][0]["claimId"] = bundle["changes"][change]["value"]
     elif change == "empty":
         values["decisions"] = []
@@ -106,6 +114,7 @@ def change_saved_state(trial: Trial, job: dict, plan: dict, bundle: dict) -> dic
 def restart(trial: Trial, plan: dict, bundle: dict) -> tuple[dict, dict | None]:
     barrier = plan["checkpoint"]
     pause, match = {"review_items": ("checkpoint", "review1"), "review_a": ("checkpoint", "review2"),
+                    "review_b": ("checkpoint", "review3"),
                     "b1": ("saved", "item=79&page.page=1"), "publish": ("before_commit", "")}[barrier]
     first = trial.start(pause=pause, match=match, probe="review" if pause == "checkpoint" else "time")
     event = trial.paused(first)
@@ -199,12 +208,15 @@ def run_trial(folder: Path, plan: dict, bundle: dict, python: Path, checkout: Pa
                     halt(child)
 
 
-def task(folder: Path, plan: dict, bundle: dict, python: Path, checkout: Path, observer="local") -> dict:
+def task(folder: Path, plan: dict, bundle: dict, python: Path, checkout: Path, observer="local",
+         *, identity: dict | None = None) -> dict:
     """The Phoenix task has one investigation owner. Replaying a result only reads its receipt."""
     path = folder / "observations.json"
     if not path.exists():
         started = time_ns()
         observed = run_trial(folder, plan, bundle, python, checkout, observer)
+        if identity:
+            observed["assignment"] = identity
         store(path, observed | dict(start_ns=started, end_ns=time_ns()))
     return json.loads(path.read_bytes())
 
@@ -213,11 +225,6 @@ def pin(path: Path, data: dict) -> None:
     if not path.exists():
         store(path, data)
     same(json.loads(path.read_bytes()), data, "changed assignment, use a new run directory")
-
-
-def fingerprint(*files: str) -> str:
-    root = Path(__file__).resolve().parents[1]
-    return sha256(b"".join(sha256((root / name).read_bytes()).digest() for name in files)).hexdigest()
 
 
 def applications(checkout: Path, python: Path) -> dict:
@@ -264,7 +271,6 @@ def assignments(arm: str, bundle: dict) -> list[dict]:
 def main() -> int:
     from ..evals.m22.admission import cold_rebuild
     from ..evals.m22.fix02_admission import PIN, admit
-    from ..evals.m22.fix02_grades import audit_native, grade_version
 
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("arm", choices=["baseline", "candidate", "native", "teaching", "clocks"])
@@ -284,8 +290,7 @@ def main() -> int:
         return 0
     driver = fingerprint("integration/m22_probe.py", "integration/m22_fix02.py", "evals/m22_process.py",
                          "evals/m22/scenarios.py", "evals/experiments/m21/trial.py", "evals/source.py")
-    grader = fingerprint(*(f"evals/m22/{m}.py" for m in
-                           ("grades", "audit", "fix02_grades", "fix02_audit", "fix02_admission")))
+    grader = grader_id()
     slots = assignments(arm, bundle)
     if arm == "teaching":
         check(args.teaching is not None, "teaching inventory required")
@@ -296,25 +301,25 @@ def main() -> int:
         check(is_baseline == (arm == "baseline"), "wrong revision")
         info = folder / ("baseline.json" if is_baseline else "candidate.json")
         pin(info, app | dict(driver=driver, inputs=PIN))
+    app = json.loads((folder / ("baseline.json" if arm == "baseline" else "candidate.json")).read_bytes())
+    same([app["driver"], app["inputs"]], [driver, PIN], "changed execution protocol")
     failed = 0
     for plan in slots:
         key = plan["key"]
         slot = folder / arm / key
         if not args.grade_only:
             replay = (slot / "observations.json").exists()
-            task(slot, plan, bundle, args.python, args.checkout)
+            task(slot, plan, bundle, args.python, args.checkout, identity=assignment(arm, key, app))
             print(arm, key, "replay" if replay else "executed", flush=True)
             continue
         observed = json.loads((slot / "observations.json").read_bytes())
         case = bundle["sources"][plan["source"]]
-        start = time_ns()
-        grade = (audit_native if arm == "native" else grade_version)(key, case, observed)
-        end = time_ns()
+        grade = measured_grade(arm, key, case, observed, app)
         path = slot / "grade.json"
         if not path.exists():
-            store(path, grade | dict(start_ns=start, end_ns=end, grader=grader))
+            store(path, grade)
         previous = json.loads(path.read_bytes())
-        same([previous[k] for k in [*grade, "grader"]], [*grade.values(), grader], "score changed")
+        same(previous, grade | dict(start_ns=previous["start_ns"], end_ns=previous["end_ns"]), "score changed")
         print(arm, key, grade["status"], *grade["errors"], flush=True)
         failed += not grade["grade"]
     if args.grade_only and arm in ("baseline", "candidate"):

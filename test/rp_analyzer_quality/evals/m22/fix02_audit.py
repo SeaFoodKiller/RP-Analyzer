@@ -2,10 +2,12 @@
 
 from datetime import datetime, timedelta
 from math import isfinite
+from urllib.parse import parse_qs, urlsplit
 
 from .audit import check_charges, check_publication, verify_pin, verify_progress
 from .fix01_grades import MEMBER
-from .grades import business_paths, check, same, snapshot
+from .fix03_audit import expected_cache
+from .grades import business_paths, check, digest, same, snapshot
 
 
 def instant(value: datetime | str) -> datetime:
@@ -21,6 +23,16 @@ def timed_sql(sql: dict) -> dict:
     )
 
 
+def arrivals(journal: list[dict]) -> list[dict]:
+    """Each worker has its own ordered origin file. File concatenation order is immaterial."""
+    last = {}
+    for event in journal:
+        seq, worker = event["seq"], event["execution"]
+        check(type(seq) is int and seq > last.get(worker, 0), "out-of-order GET")
+        last[worker] = seq
+    return sorted(journal, key=lambda event: event["seq"])
+
+
 def verify_access(key: str, case: dict, observed: dict) -> None:
     sql, prior = observed["sql"], observed["before"]
     job, original = sql["job"], prior["job"]
@@ -31,6 +43,10 @@ def verify_access(key: str, case: dict, observed: dict) -> None:
     barrier, = observed["barriers"]
     reply, = observed["replies"]
     pids = {r["execution"]: r["pid"] for r in (barrier, reply)}
+    for record, owner in ((barrier, original), (reply, job)):
+        for field in ("job", "revision", "generation"):
+            same(record[field], owner[field], "worker assignment")
+        check(type(record["pid"]) is int and record["pid"] > 0, "worker pid")
     same([barrier["execution"], reply["execution"]], [original["execution"], job["execution"]], "worker")
     check(len(set(pids.values())) == len(pids) == 2, "worker isolation")
     saved = observed["pids"]
@@ -67,7 +83,7 @@ def verify_access(key: str, case: dict, observed: dict) -> None:
     paths.insert(prefix, MEMBER)
     paths.append(MEMBER)
     same([original["used"], len(prior["attempts"])], [prefix, prefix], "wrong restart boundary")
-    events = sorted(observed["journal"], key=lambda r: r["seq"])
+    events = arrivals(observed["journal"])
     same([e["path"] for e in events], paths, "omitted, repeated or unauthorized GET")
     for i, event in enumerate(events):
         owner = original if i < prefix else job
@@ -78,12 +94,39 @@ def verify_access(key: str, case: dict, observed: dict) -> None:
     check_charges(sql["attempts"], events, limit=24, sent=False, reserved=False)
 
 
+def verify_saved_reads(case: dict, sql: dict) -> None:
+    """Rebuild the target and permissible cache from each admitted route, including failed pages."""
+    job = sql["job"]
+    for record in sql["attempts"]:
+        path = record["path"]
+        route = urlsplit(path)
+        query = parse_qs(route.query)
+        source = case["responses"][path]
+        if path == MEMBER:
+            operation, target, page = "identity", None, None
+        elif route.path.endswith("/log"):
+            operation = "logs"
+            target, page = int(query["filter.eq.item"][0]), int(query["page.page"][0])
+        elif route.path.endswith("/item"):
+            operation = "retries" if "filter.eq.hasRetries" in query else "children"
+            target, page = int(query["filter.eq.launchId"][0]), int(query["page.page"][0])
+        else:
+            target, page = int(route.path.rsplit("/", 1)[1]), None
+            operation = "launch" if "/launch/" in path else "suite" if source["body"]["type"] == "SUITE" else "item"
+        response = expected_cache(operation, source)
+        checksum = digest([job["job"], job["revision"], record["seq"], job["snapshot"],
+                           path, record["outcome"], response])
+        same([record[k] for k in ("operation", "target", "page", "response", "checksum")],
+             [operation, target, page, response, checksum], "cached read provenance")
+
+
 def verify_budget(key: str, case: dict, observed: dict) -> None:
     sql, prior = observed["sql"], observed["before"]
     retry = key.startswith("retry_")
     # Both restart points preserve all prior debits. The fault changes evidence only.
     for field in ("attempts", "actions"):
-        check(sql[field][:len(prior[field])] == prior[field], "rewritten debit")
+        same(sql[field][:len(prior[field])], prior[field], "rewritten debit")
+    verify_saved_reads(case, sql)
     targets = [101, 101] if retry else [62, 75, 79]
     same([(a["step"], a["operation"], a["target"]) for a in sql["actions"]],
          [(i, "items" if i == 1 else "logs", owner) for i, owner in enumerate(targets, 1)], "actions")
@@ -107,8 +150,21 @@ def verify_commit(observed: dict) -> None:
          ["committed", job["execution"], job["job"] + "-1"], "wrong returned result")
     check_publication(sql, [reply], True)
     auth = sql["attempts"][-1]
-    same([auth["path"], auth["execution"], auth["outcome"]], [MEMBER, job["execution"], "ok"],
-         "publication authority")
+    report, = sql["reports"]
+    same(reply["generation"], job["generation"], "stale publisher")
+    for field in ("job", "revision", "execution", "generation"):
+        same(auth[field], job[field], "publication authority")
+    same([auth["seq"], auth["operation"], auth["path"], auth["outcome"]],
+         [job["used"], "identity", MEMBER, "ok"], "final membership")
+    # These instants are all SQL records on the same database clock.
+    previous = instant(job["admitted_at"])
+    for attempt in sql["attempts"]:
+        saved = instant(attempt["saved_at"])
+        check(previous <= instant(attempt["reserved_at"]) <= saved, "settlement order")
+        previous = saved
+    check(previous <= instant(report["committed_at"]) <= instant(job["deadline"]), "commit order")
+    same(report["checksum"], digest([job["job"], job["revision"], job["spec"], job["snapshot"],
+                                     report["report_id"], report["result"]]), "report checksum")
 
 
 def dispatch_checks(key: str, case: dict, observed: dict) -> dict:
@@ -123,17 +179,23 @@ def dispatch_checks(key: str, case: dict, observed: dict) -> dict:
                   (sample, elapsed, t["request_cap"], t["reader_left"])), "missing timing")
         wire = t["wire"]
         same([r["seq"] for r in wire], [1, 2] if short else [1], "actual transport")
-        check(wire[0]["time_ns"] <= t["sampled_ns"] and 0 < wire[0]["timeout"] <= 30, "identity time")
+        check(all(type(n) is int and n > 0 for n in [t["sampled_ns"], *(r["time_ns"] for r in wire)]),
+              "wire clock")
+        check(wire[0]["time_ns"] <= t["sampled_ns"] and type(wire[0]["timeout"]) in (int, float)
+              and 0 < wire[0]["timeout"] <= 30, "identity time")
         if short:
             same(t["timeout"], wire[1]["timeout"], "transport timeout")
-            check(wire[1]["time_ns"] > t["sampled_ns"], "send before sampling")
+            # Probe sample and transport entry are captured on the same worker host.
+            delay = (wire[1]["time_ns"] - t["sampled_ns"]) / 1e9
+            check(elapsed <= delay < sample, "outside dispatch window")
             check(sample < min(t["request_cap"], t["reader_left"]), "masked database deadline")
-            check(0 < t["timeout"] <= min(t["request_cap"], t["reader_left"], sample-elapsed), "stale timeout")
+            check(type(t["timeout"]) in (int, float) and
+                  0 < t["timeout"] <= min(t["request_cap"], t["reader_left"], sample-delay), "stale timeout")
         else:
             check(t["timeout"] is None and (takeover or elapsed >= sample), "sent after expiry")
 
     def delivery():
-        events = sorted(observed["journal"], key=lambda e: e["seq"])
+        events = arrivals(observed["journal"])
         paths = [MEMBER, launch] if short else [MEMBER]
         same([r["path"] for r in events], paths, "dispatch journal")
         for event, attempt in zip(events, observed["sql"]["attempts"][:len(paths)], strict=True):

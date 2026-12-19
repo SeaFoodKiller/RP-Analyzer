@@ -183,6 +183,64 @@ def verified_log_read(
     )
 
 
+def reviewed_read_limits(
+    state: Investigation, binding: Binding, source: EvidenceSource, previous: list[str],
+) -> list[str]:
+    """Rebuild RP read limits by owner. A withdrawn page loses its parse and
+    coverage limits. A scoped refusal and a spent budget remain in force.
+    """
+    reads = [step for step in state["steps"] if step.get("operation") == "logs"]
+    remaining = state["remaining"]
+    # One paid inventory and one action per log owner. The terminal stop is free.
+    if remaining != state["steps"][-1]["remaining"] or not all(
+        type(remaining[key]) is int and remaining[key] >= 0 and type(state["limits"][key]) is int
+        and remaining[key] + 1 + len(reads) == state["limits"][key] <= source.limits[key]
+        for key in ("actions", "reads")
+    ):
+        raise ValueError("Inconsistent investigation budget")
+    if not binding.support:
+        limits = source.inventory_limitations
+        inventory = state["steps"][0]
+        if (not limits or reads or state["evidence"] or inventory.get("outcome") != limits[-1]
+                or not cites_exactly(inventory, [])
+                or not executed_read(state, inventory, "items", state["request"]["attemptId"],
+                                     "bind_failed_attempt", "obtain_attempt")):
+            raise ValueError("Inconsistent inventory failure")
+        return list(limits)
+    if source.log_conflict:
+        return ["invalid", "conflict"]
+    if source.denied_owners != {step["itemId"] for step in reads if step.get("outcome") == "denied"}:
+        raise ValueError("Inconsistent log denials")
+    gaps = []
+    withdrawn = False
+    for step in reads:
+        owner = step["itemId"]
+        reasons = source.query_limitations(owner)
+        failure = source.failed_query(owner)
+        if failure == "denied":
+            gaps.append("denied")
+        elif owner in binding.targets and failure:
+            if failure != step.get("outcome"):
+                raise ValueError("Inconsistent log failure")
+            gaps.extend((*reasons, failure))
+        elif owner in binding.targets and verified_log_read(state, owner, allow_partial=True, source=source):
+            gaps.extend(reasons)
+        elif "budget_exhausted" in reasons:
+            gaps.append("budget_exhausted")
+        if step.get("outcome") == "invalid" and failure != "invalid":
+            withdrawn = True
+
+    if source.pending_owners.intersection(binding.targets) and min(remaining.values()) == 0:
+        gaps.append("budget_exhausted")
+    gaps.extend(binding.gaps)
+    # A hidden citation cannot be checked a second time. Preserve its original
+    # time diagnostic only when the billed step records a withdrawal.
+    if withdrawn:
+        gaps.extend(gap for gap in previous if gap in ("invalid_query_time", "invalid_time"))
+        gaps.append("unsupported_claim")
+    return list(dict.fromkeys(gaps))
+
+
 def assertion_context(
     state: Investigation, binding: Binding, gaps: list[str], *, source: EvidenceSource | None = None,
 ) -> list[Evidence]:
@@ -564,16 +622,32 @@ def publish_report(
     if stop not in STOP_REASONS:
         stop, gaps = "evidence_gap", ["unsupported_claim"]
     gaps = [gap if gap in LIMITATIONS else "unsupported_claim" for gap in gaps]
-    if state["claims"] and not verified_binding(state, source=source).support:
+    binding = verified_binding(state, source=source)
+    if state["claims"] and not binding.support:
         # Once the inventory is gone, even the prior advice about logs or a calculation has expired.
         gaps, stop = ["invalid_binding"], "invalid_binding"
-    gaps = list(dict.fromkeys([*gaps, *propose_findings(state, source=source).gaps]))
+    rp = state["request"]["authority"] == "rp-reader"
+    proposals = propose_findings(state, source=source)
+    recorded = rp and bool(binding.support or valid_request(state["request"], source) and source.inventory_limitations)
+    if recorded:
+        prior = gaps
+        gaps = reviewed_read_limits(state, binding, source, prior)
+        if len(proposals.claims) > len(state["claims"]):
+            if "invalid_decision" in prior:
+                gaps.append("invalid_decision")
+            gaps.append("unsupported_claim")
+    gaps = list(dict.fromkeys([*gaps, *proposals.gaps]))
     for decision in decisions:
         if not decision["published"] and decision["reason"] not in gaps:
             gaps.append(decision["reason"])
-    if stop == "complete" and not gaps and state["request"]["authority"] == "rp-reader":
+    if recorded:
+        from .routing import select_next_check
+
+        stop = "denied" if "denied" in gaps else select_next_check(
+            [], gaps, state["remaining"], tried=state["steps"],
+        )["reason"]
+    if stop == "complete" and not gaps and rp:
         # An owner without assertions still needs an executed, fully covered query.
-        binding = verified_binding(state, source=source)
         if not binding.support:
             gaps.append("invalid_binding")
         elif any(not verified_log_read(state, owner, source=source) for owner in binding.targets):

@@ -18,7 +18,8 @@ from rp_analyzer_agent.shared.skills.attempts import valid_request
 from .execution import execute_read, unknown_coverage
 from .routing import resolve_checks, select_next_check
 from .verification import (
-    executed_read, propose_findings, publish_report, verified_binding, verified_log_read, verify_claims,
+    executed_read, propose_findings, publish_report, reviewed_read_limits, verified_binding, verified_log_read,
+    verify_claims,
 )
 
 
@@ -66,9 +67,11 @@ def revalidate_progress(state: Investigation, *, source: EvidenceSource) -> None
     if not valid_request(state["request"], source) or state["version"] != VERSION:
         raise ValueError("Incompatible investigation scope")
     has_inventory = bool(state["evidence"]) or bool(state["steps"] and state["steps"][0].get("outcome") == "complete")
-    if not has_inventory:
-        return
     binding = verified_binding(state, source=source)
+    if not has_inventory:
+        if state["steps"] and state["request"]["authority"] == "rp-reader" and "report" not in state:
+            state.update(claims=[], decisions=[], gaps=reviewed_read_limits(state, binding, source, []))
+        return
     if not binding.support:
         raise ValueError("Invalid original attempt")
     if state["request"]["authority"] != "rp-reader" or "report" in state:
@@ -85,27 +88,29 @@ def revalidate_progress(state: Investigation, *, source: EvidenceSource) -> None
     eligible = set(binding.targets)
     if eligible - searched != eligible & source.pending_owners:
         raise ValueError("Inconsistent pending log owners")
-    if (state["remaining"] != state["steps"][-1]["remaining"]
-            or any(state["limits"][key] > source.limits[key] for key in ("actions", "reads"))):
-        raise ValueError("Inconsistent investigation budget")
 
     # The next node may already be choose_check. Never let a previous decision
     # suppress a valid child, or let a stale claim make an invalid child eligible.
-    state["claims"] = propose_findings(state, source=source).claims
+    gaps = list(state.get("gaps", []))
+    retained = withdraw_unverified_queries(state, source, gaps)
+    state.update(steps=retained["steps"], evidence=retained["evidence"])
+    review = propose_findings(state, source=source)
+    state["gaps"] = list(dict.fromkeys(gaps + review.gaps))
+    state["claims"] = review.claims
     state["decisions"] = verify_claims(state | {"decisions": []}, source=source)
-
-
-def reviewed_stop(state: Investigation, stop: str, gaps: list[str]) -> str:
-    """A previous page failure can expire at final review, even after routing stopped."""
-    if stop in ("partial", "not_found", "unavailable", "timeout") and stop not in gaps:
-        return select_next_check([], gaps, state["remaining"], tried=state["steps"])["reason"]
-    return stop
+    if state.get("route", {}).get("action") == "stop":
+        # A saved terminal edge cannot be rerouted or prove an elapsed clock.
+        # Quarantine an unexplained stop instead of starting a fresh timer.
+        checks, denied = resolve_checks(state, source)
+        route = select_next_check(checks, state["gaps"] + denied, state["remaining"], tried=state["steps"])
+        if route["action"] == "run":
+            raise ValueError("Inconsistent stop with pending log reads")
 
 
 def revalidate_report(state: Investigation, *, source: EvidenceSource) -> Investigation:
     """Recheck a pending report after fresh worker authorization, without issuing another read.
 
-    The final route supplies the stop condition. Neither the previous report nor
+    Rebuild the RP stop from the visible reads. Neither the previous report nor
     a cached decision can restore unsupported text or evidence to the projection.
     """
     try:
@@ -135,7 +140,6 @@ def revalidate_report(state: Investigation, *, source: EvidenceSource) -> Invest
             stop, gaps = "invalid_binding", ["invalid_binding"]
         elif visible["evidence"]:
             visible = withdraw_unverified_queries(visible, source, gaps)
-            stop = reviewed_stop(visible, stop, gaps)
 
         reviewed = verify_claims(visible, publishing=True, source=source)
         approved = {d["claimId"] for d in reviewed if d["published"]}
@@ -169,6 +173,7 @@ def withdraw_unverified_queries(state: Investigation, source: EvidenceSource, ga
     rp = state["request"]["authority"] == "rp-reader"
     invalid = set()
     if rp and binding.support:
+        gaps[:] = reviewed_read_limits(state, binding, source, gaps)
         invalid = {row["id"] for row in state["evidence"]
                    if row["source"] == "items" and not source.matches_item(row)}
     owners = {row["itemId"] for row in state["evidence"] if row["source"] == "logs"}
@@ -185,19 +190,6 @@ def withdraw_unverified_queries(state: Investigation, source: EvidenceSource, ga
         if any(row["source"] == "logs" and "outcome" in row and not source.valid_query_time(row)
                for row in state["evidence"]):
             gaps.append("invalid_query_time")
-        if lost:
-            # Discard an obsolete paging failure only when no other owner shares it.
-            stale = {gap for owner in lost for gap in source.query_limitations(owner)}
-            active = set()
-            for step in attempts:
-                owner = step["itemId"]
-                if owner in lost:
-                    stale.add(step.get("outcome"))
-                else:
-                    active.add(step.get("outcome"))
-                    active.update(source.query_limitations(owner))
-            obsolete = (stale - active) & {"partial", "not_found", "timeout", "unavailable"}
-            gaps[:] = [gap for gap in gaps if gap not in obsolete]
         cited = {ref for step in state["steps"] if step.get("operation") == "logs"
                  and step.get("itemId") not in lost for ref in step.get("refs", [])}
         if any(row["source"] == "logs" and "assertion" in row and row["id"] not in cited
@@ -275,7 +267,8 @@ def build_graph(
                 checks, gaps = [], [rp.access_failure]
             else:
                 checks, gaps = resolve_checks(state, evidence_source)
-            gaps = list(dict.fromkeys(state["gaps"] + gaps))
+            if not rp or state["steps"]:
+                gaps = list(dict.fromkeys(state["gaps"] + gaps))
             if checks and clock() >= deadline:
                 gaps.append("budget_exhausted")
             route = select_next_check(checks, gaps, state["remaining"], tried=state["steps"])
@@ -319,8 +312,8 @@ def build_graph(
                 gaps = list(visible["gaps"])
                 retained = withdraw_unverified_queries(visible, rp, gaps)
                 if retained is not visible:
-                    visible = retained | {"gaps": gaps}
-                    access.update(steps=visible["steps"], evidence=visible["evidence"])
+                    access.update(steps=retained["steps"], evidence=retained["evidence"])
+                visible = retained | {"gaps": gaps}
             review = propose_findings(visible, **authority)
             decisions = verify_claims(visible | {"claims": review.claims}, **authority)
             for decision in decisions:
@@ -345,7 +338,7 @@ def build_graph(
         elif "denied" in state["gaps"]:
             route = route | {"reason": "denied"}
         gaps = list(dict.fromkeys(state["gaps"]))
-        stop = reviewed_stop(state, route["reason"], gaps) if rp else route["reason"]
+        stop = route["reason"]
         if stop not in ("complete", "evidence_gap") and stop not in gaps:
             gaps.append(stop)
         step = Step(

@@ -14,8 +14,8 @@ from rp_analyzer_agent.shared.skills.attempts import complete_item, event_gap, i
 
 from .access import HOST, PAGE_SIZE, Reader, Target, Transport, Unreadable, instant, require
 from .durable import DurableReader
-from .lineage import resolve_items
-from .logs import log_page_path, read_pages, within_owner
+from .lineage import RPReads, resolve_items
+from .logs import read_pages, within_owner
 
 
 class RecordedReads:
@@ -32,8 +32,20 @@ class RecordedReads:
     def get(self, operation: str, suffix: str, target: int, *, page: int | None = None,
             size: int = PAGE_SIZE) -> dict:
         saved = self.reader.cached_response(operation, suffix, target, page=page, size=size)
-        require(saved is not None, "unavailable")
+        if saved is None:
+            # A budget stop before the next GET leaves no response. A missing
+            # record with capacity to spare cannot establish a transport error.
+            self.reader.check_budget(3, operation, page)
+        require(saved is not None, "incompatible")
         return saved
+
+
+def failure_outcome(reason: str) -> str:
+    if reason == "not_found":
+        return "unavailable"
+    if reason == "budget_exhausted":
+        return "timeout"
+    return reason if reason in ("timeout", "unavailable", "denied") else "invalid"
 
 
 class RPSource:
@@ -59,6 +71,7 @@ class RPSource:
         # One binding and up to two log owners in this local profile.
         self.limits = Limits(actions=3, reads=3, seconds=seconds)
         self._items: dict[int, dict] = {}
+        self._inventory_failure: str | None = None
         self._queries: dict[int, dict] = {}
         self._query_failures: dict[int, str] = {}
         self._pending: dict[int, dict] = {}
@@ -109,24 +122,44 @@ class RPSource:
         self._digests = digests.copy()
         self.log_conflict = snapshot["log_conflict"]
         self._reader.access_failure = snapshot["access_failure"]
-        if snapshot["bound"] and not self.access_failure:
-            self._restore_reads(snapshot["denied_owners"])
+        if (snapshot["bound"] or self._started) and not self.access_failure:
+            self._restore_reads(snapshot["denied_owners"], bound=snapshot["bound"])
         else:
             self._reader.denied_owners.update(snapshot["denied_owners"])
             require(self.access_failure or not (self._pending or self._digests), "invalid_binding")
 
-    def _restore_reads(self, denied_owners: list[int]) -> None:
+    def _read_inventory(self, reader: RPReads) -> list[dict]:
+        """Normalize an incomplete hierarchy identically on first read and replay."""
+        try:
+            return resolve_items(reader, self._request)
+        except Unreadable as error:
+            self._inventory_failure = error.reason
+            raise
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError):
+            self._inventory_failure = "invalid_binding"
+            raise Unreadable("invalid_binding") from None
+
+    def _restore_reads(self, denied_owners: list[int], *, bound: bool) -> None:
         """Trust the revision's recorded responses, never a second copy of the graph evidence."""
         require(self._started and isinstance(self._reader, DurableReader), "invalid_binding")
         recorded = RecordedReads(self._reader)
+        if not bound:
+            require(not (denied_owners or self._pending or self._digests or self._log_owners or self.log_conflict),
+                    "incompatible")
         # A log-only 403 leaves the authorized hierarchy intact. Reinstate every
         # scoped denial before consulting even the first recorded log page.
         try:
-            items = resolve_items(recorded, self._request)
+            items = self._read_inventory(recorded)
+        except Unreadable as error:
+            if bound or error.reason in ("denied", "incompatible"):
+                raise
+            return
         finally:
             self._reader.denied_owners.update(denied_owners)
+        require(bound, "incompatible")
         self._items = {item["id"]: item for item in items}
         targets = {item["id"] for item in items if item["type"] == "STEP"} or {items[0]["id"]}
+        require(set(denied_owners) <= targets, "incompatible")
         for owner, row in self._pending.items():
             require(owner in targets and all(self._items[owner][key] == value for key, value in row.items()))
         # Revisit only successful or partial queries. A later page may be ahead of the
@@ -139,14 +172,26 @@ class RPSource:
             require(digests[key] == digest)
             self._queries[owner] = query
         require(all(self._log_owners.get(log) == owner for log, owner in owners.items()))
-        # A failed first page has no query digest. The public outcome "unavailable"
-        # can mean either 404 or 503. Recover only the owner's recorded reason.
+        # A rejected query has no digest. Reapply the page checks to separate
+        # a failed GET from a malformed response, even on a later page.
         if not self.log_conflict:
             failed = targets - self._pending.keys() - self._queries.keys() - self.denied_owners
             for owner in failed:
-                stored = self._reader.ledger.cached(self._reader.root + log_page_path(owner, 1))
-                if stored and stored[0] in ("not_found", "unavailable", "timeout"):
-                    self._query_failures[owner] = stored[0]
+                try:
+                    read_pages(recorded, self._request, self._items[owner], {}, owners)
+                except Unreadable as error:
+                    require(error.reason not in ("incompatible", "conflict", "denied"), "incompatible")
+                    self._query_failures[owner] = error.reason
+                else:
+                    raise Unreadable("incompatible")
+
+    @property
+    def inventory_limitations(self) -> tuple[str, ...]:
+        """Keep a failed attempt lookup distinct from a lost binding or a revoked identity."""
+        reason = self._inventory_failure
+        if not reason or self.access_failure:
+            return ()
+        return tuple(dict.fromkeys((reason, failure_outcome(reason))))
 
     @property
     def inventory_size(self) -> int:
@@ -155,6 +200,13 @@ class RPSource:
     @property
     def pending_owners(self) -> frozenset[int]:
         return frozenset(self._pending)
+
+    def failed_query(self, owner: int) -> str | None:
+        if owner in self.denied_owners:
+            return "denied"
+        if owner in self._query_failures:
+            return failure_outcome(self._query_failures[owner])
+        return None
 
     def query_limitations(self, owner: int) -> tuple[str, ...]:
         """Keep page failures associated with the read that produced them."""
@@ -262,7 +314,7 @@ class RPSource:
         try:
             if operation == "items" and not self._started and target == request["attemptId"]:
                 self._started = True
-                items = resolve_items(self._reader, request)
+                items = self._read_inventory(self._reader)
                 self._items = {item["id"]: deepcopy(item) for item in items}
                 owners = [item for item in items if item["type"] == "STEP"] or items[:1]
                 self._pending = {item["id"]: item.copy() for item in owners}
@@ -273,17 +325,14 @@ class RPSource:
             else:
                 raise PermissionError
         except Unreadable as error:
-            if operation == "logs" and error.reason in ("not_found", "unavailable", "timeout"):
+            if operation == "logs" and error.reason not in ("denied", "conflict"):
                 self._query_failures[target] = error.reason
             if error.reason == "conflict":
                 self.log_conflict = True
                 self._pending.clear()
                 self._digests.clear()
                 self._queries.clear()
-            outcome = {"not_found": "unavailable", "budget_exhausted": "timeout"}.get(error.reason, error.reason)
-            if outcome not in ("timeout", "unavailable", "denied"):
-                outcome = "invalid"
-            return dict(outcome=outcome, limitations=[error.reason])
+            return dict(outcome=failure_outcome(error.reason), limitations=[error.reason])
         except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError):
             return dict(outcome="invalid", limitations=["invalid_binding"])
         scope = {k: request[k] for k in ("instance", "project", "environment", "launchId", "attemptId")}

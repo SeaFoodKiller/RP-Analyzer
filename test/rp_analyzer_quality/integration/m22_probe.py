@@ -95,7 +95,7 @@ def after_review() -> None:
         state = checkpoint["channel_values"]
         steps = state.get("steps", [])
         if (self.ledger.generation == 1 and "branch:to:choose_check" in state
-                and state.get("decisions") and len(steps) in (1, 2)):
+                and state.get("decisions") and len(steps) in (1, 2, 3)):
             self.ledger.event("checkpoint", operation=f"review{len(steps)}", target=steps[-1]["itemId"],
                               node="review_findings", successor="choose_check", version=database.VERSION,
                               checkpoint_id=checkpoint["id"], remaining=self.ledger.left()[0])

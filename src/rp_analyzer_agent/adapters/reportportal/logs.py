@@ -68,7 +68,8 @@ def read_pages(reader: RPReads, request: Request, item: dict, digests: dict[str,
             require(total is None or total == reported, "invalid")
             total = reported
             for row in body["content"]:
-                require(item_id(row.get("id")) and "itemId" in row and consistent_ownership(row, request, owner))
+                require(item_id(row.get("id")) and "time" in row and "itemId" in row
+                        and consistent_ownership(row, request, owner))
                 when = instant(row["time"])
                 require(within_owner(item, when), "invalid_time")
                 # An observed owner survives later paging errors. A repeat within this
