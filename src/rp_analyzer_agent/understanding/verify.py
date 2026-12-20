@@ -1,0 +1,215 @@
+"""Support requires a location, an observation role and a consistent business scope."""
+
+from decimal import localcontext
+import re
+
+from .baseline import (
+    ACCOUNT, FIELDS, NEGATED, PREDICATES, STATUS, UNIT, comparisons, number, phase, subject, unit_name,
+)
+from .contract import EXCLUDED, INSTRUCTION, Visible, digest
+
+FORBIDDEN = re.compile(r"root cause|wrong price|because|caused by|incorrect price|price error|用错|根因|定价错误|由于|公司行动", re.I)
+TOKEN = re.compile(r"[\w .,:#+%/()×+−=-]{1,112}")
+NEEDS = (
+    (r"\bVA\b|variation adjustment|变动调整", r"engine (?:used|price|quote)|引擎用价",
+     "engine price version", "Check the engine quote version for this report revision."),
+    (r"give[- ]?up|转出|transfer", r"receiver confirmed|take.up confirmed|接收方已确认",
+     "receiving confirmation", "Check the receiving account acknowledgement and effective position."),
+    (r"\bWAITING\b|等待", r"blockers?\s*(?:for|:|=)|阻塞项",
+     "blockers", "Check the blocker list at the failed batch observation."),
+    (r"fractional|exercise|尾差|行权", r"(?:cash|尾差).{0,75}(?:SETTLED|PAID|已支付)",
+     "cash receipt", "Check the dated cash-leg receipt separately from the stock leg."),
+)
+
+
+def contains(text, token):
+    return bool(token and re.search(r"(?<![a-z0-9_])" + re.escape(token) + r"(?![a-z0-9_])", text, re.I))
+
+
+def quoted(fact, texts):
+    pieces = []
+    for e in fact["evidence"]:
+        text = texts.get(e["ref"], "")
+        if not (type(e["start"]) is type(e["end"]) is int and 0 <= e["start"] < e["end"] <= len(text)):
+            return []
+        if INSTRUCTION.search(text) or EXCLUDED.search(text):
+            return []
+        pieces.append(text[e["start"]:e["end"]])
+    return pieces
+
+
+def consistent_subject(who, cited, role):
+    if role == "entity" and who.lower() in ("account", "series", "business date", "business day", "report revision"):
+        return True
+    if role == "intent" and who == "test":
+        return True
+    if who == "test quote":
+        return bool(re.search(r"test.{0,35}quote|测试.{0,15}价", cited, re.I))
+    if who.lower() in ("request", "assertion", "status"):
+        return not re.search(ACCOUNT, cited)
+    return contains(cited, who)
+
+
+def supported_comparison(fact, pieces, texts):
+    """A value must be bound to the right role, unit and owner in its own observation."""
+    role, value, unit, who = (fact[k] for k in ("role", "value", "unit", "subject"))
+    if number(value) is not None and not unit:
+        return False
+    for citation, piece in zip(fact["evidence"], pieces):
+        full = texts[citation["ref"]]
+        if not contains(piece, value) or not re.search(rf"(?<!\w)({FIELDS[role]})(?![A-Za-z])", piece, re.I):
+            continue
+        if re.search(r"\b(?:previous|prior|stale|old|retry|re-run)\b|重试|旧版", full, re.I):
+            continue
+        if re.search(r"component|分项|组件", full, re.I) and re.search(r"total|合计|总额", who, re.I):
+            continue
+        matches = [(val, u, owner) for r, val, u, owner in comparisons(full) if r == role]
+        for val, u, owner in matches:
+            if owner and not contains(who, owner):
+                continue
+            local = re.findall(ACCOUNT, full)
+            if not owner and local and (len(set(local)) != 1 or not contains(who, local[0])):
+                continue
+            if not owner and len(matches) != 1:
+                continue
+            if fact["phase"] and phase(full) and not contains(full, fact["phase"]):
+                continue
+            if val.casefold() == value.casefold() and unit_name(u) == unit_name(unit):
+                if u and not contains(" ".join(pieces), u):
+                    continue
+                return True
+    return False
+
+
+def supports(fact, visible):
+    texts = visible.texts()
+    pieces = quoted(fact, texts)
+    if not pieces:
+        return "unresolved_span"
+    cited = " ".join(pieces)
+    full = " ".join(texts[e["ref"]] for e in fact["evidence"])
+    role, value, who, unit, when = (fact[k] for k in ("role", "value", "subject", "unit", "phase"))
+    if (not all(TOKEN.fullmatch(s) for s in (value, who, unit, when) if s)
+            or FORBIDDEN.search(" ".join([value, who, when])) or not value or not who):
+        return "unsafe_field"
+    if not consistent_subject(who, cited, role) or when and not contains(cited, when):
+        return "wrong_scope"
+    if role == "gap":
+        return None if any(value == key and re.search(signal, cited, re.I)
+                           and not re.search(proof, "\n".join(texts.values()), re.I)
+                           for signal, proof, key, _ in NEEDS) else "unsupported_gap"
+    if not contains(cited, value):
+        return "unsupported_value"
+    if unit and (not re.fullmatch(UNIT, unit, re.I) or not contains(cited, unit)):
+        return "wrong_unit"
+    if role in ("expected", "actual"):
+        return None if supported_comparison(fact, pieces, texts) else "unsupported_role"
+    if role == "intent":
+        return None if (any(e["ref"] == "scenario" for e in fact["evidence"])
+                        and contains(visible.scenario, value)) else "no_intent"
+    if any(e["ref"] == "scenario" for e in fact["evidence"]) and len(pieces) == 1:
+        return "plan_only"
+    if role == "entity":
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,42}", value):
+            return "uncontrolled_entity"
+        if who.lower() in ("business date", "business day") and not re.search(
+                r"(business (?:date|day)|biz|业务日|交易日).{0,8}" + re.escape(value), cited, re.I):
+            return "wrong_clock"
+        if who.lower() == "account" and not re.fullmatch(ACCOUNT, value) and not re.search(
+                r"(account|acct|账户)\s*[=: ]\s*" + re.escape(value) + r"\b", cited, re.I):
+            return "wrong_account"
+        if who.lower() == "series" and not re.fullmatch(r"SIM-[A-Z0-9-]+", value):
+            return "wrong_series"
+        return None
+    if NEGATED.search(full):
+        return "negative_or_uncertain"
+    if role in PREDICATES:
+        term = PREDICATES[role]
+        if not re.search(term, cited, re.I):
+            return "stage_missing"
+        if role == "effective" and re.search(r"request|accepted|pending|确认|申请", full, re.I):
+            return "stage_ambiguous"
+        if not re.fullmatch(term, value, re.I) and not (number(value) is not None and unit):
+            return "unverified_action"
+        if number(value) is not None and not re.search(
+                rf"(?:{term}).{{0,32}}?(?<![\d.+-]){re.escape(value)}\s*{re.escape(unit)}\b", cited, re.I):
+            return "unbound_quantity"
+        return None
+    if role == "observed":
+        if re.fullmatch(r"V\d+", value, re.I) and re.search(r"test|测试", who, re.I):
+            return None if re.search(r"(?:test|测试).{0,38}?" + re.escape(value), cited, re.I) else "wrong_source"
+        if (not re.fullmatch(STATUS, value, re.I) or list(comparisons(full))
+                or re.search(r"blocker|依赖|阻塞", full, re.I)):
+            return "not_observed"
+        return None
+    if role in ("before", "after"):
+        marker = r"before|initial|opened|原有|初始" if role == "before" else r"after|remaining|left|剩余"
+        if number(value) is not None and unit and re.search(
+                rf"(?:{marker})[^\d\n]{{0,35}}{re.escape(value)}\s*{re.escape(unit)}", cited, re.I):
+            return None
+    if role == "blocked_by" and re.search(
+            r"(?:blockers?|blocked by|阻塞项).{0,55}?(?:were |is |[=:：\[]\s*|, )" + re.escape(value), cited, re.I):
+        return None
+    if role == "order" and re.search(r"\bbefore\b|先于", cited, re.I):
+        if re.search(re.escape(who) + r"\s+(?:before|先于)\s+" + re.escape(value), cited, re.I):
+            return None
+    return "unverified_relation"
+
+
+def review(visible: Visible, raw: list[dict]):
+    approved, rejected, groups = [], [], {}
+    seen = set()
+    for fact in raw:
+        reason = supports(fact, visible)
+        if reason:
+            rejected.append(dict(candidate=digest(fact), reason=reason))
+            continue
+        key = tuple(fact[k] for k in ("role", "subject", "value", "unit", "phase"))
+        if key in seen:
+            continue
+        seen.add(key)
+        approved.append(fact)
+        if fact["role"] in ("expected", "actual"):
+            groups.setdefault((fact["subject"], fact["phase"]), []).append(fact)
+    # Discover contrary readings independently of the candidates. Dropping a
+    # disagreeing observation from the model output cannot resolve the conflict.
+    clashes, derived = [], []
+    for (who, when), rows in groups.items():
+        values = {"expected": set(), "actual": set()}
+        refs = []
+        for f in visible.fragments:
+            if who != "assertion" and subject(f.text) and not contains(f.text, who) and not contains(who, subject(f.text)):
+                continue
+            if when and phase(f.text) and phase(f.text) != when:
+                continue
+            for role, val, unit, owner in comparisons(f.text):
+                if owner and not contains(who, owner):
+                    continue
+                values[role].add((number(val) if number(val) is not None else val, unit_name(unit)))
+                refs.append(dict(ref=f.ref, start=0, end=len(f.text)))
+        if any(len(v) > 1 for v in values.values()):
+            clashes.append(dict(role="conflict", subject=who, value="contradictory observations",
+                                unit="", phase=when, evidence=refs))
+            approved = [f for f in approved if f not in rows]
+            continue
+        expected = [r for r in rows if r["role"] == "expected"]
+        actual = [r for r in rows if r["role"] == "actual"]
+        if len(expected) == len(actual) == 1 and visible.coverage == "complete":
+            a, b = expected[0], actual[0]
+            x, y = number(a["value"]), number(b["value"])
+            common = {e["ref"] for e in a["evidence"]} & {e["ref"] for e in b["evidence"]}
+            if (x is not None and y is not None and unit_name(a["unit"]) == unit_name(b["unit"]) and common
+                    and any({r for r, *_ in comparisons(visible.texts()[ref])} == {"expected", "actual"}
+                            for ref in common)):
+                with localcontext() as ctx:
+                    ctx.prec = 240
+                    delta = format(y-x, "f")
+                derived.append(a | dict(role="derived", value=delta,
+                                        evidence=a["evidence"] + [e for e in b["evidence"] if e not in a["evidence"]]))
+    return approved, rejected, clashes, derived
+
+
+def advice(visible):
+    scope = "\n".join(visible.texts().values())
+    return [(name, action) for trigger, proof, name, action in NEEDS
+            if re.search(trigger, scope, re.I) and not re.search(proof, scope, re.I)]

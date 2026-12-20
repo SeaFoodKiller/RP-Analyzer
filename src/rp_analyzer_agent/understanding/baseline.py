@@ -1,0 +1,155 @@
+"""Extract explicit comparisons, names and process observations without a provider."""
+
+from decimal import Decimal, InvalidOperation
+import json
+import re
+
+from .contract import INSTRUCTION, Visible
+
+NUMBER = r"[-+−]?\d+(?:,\d{3})*(?:\.\d+)?"
+UNIT = r"HKD|USD|CNY|RMB|港元|港币|张|股|shares?|lots?|contracts?|points?"
+STATUS = r"\b(?:PENDING|EXPIRED|ACCEPTED|REJECTED|CONFIRMED|EFFECTIVE|WAITING|READY|FAILED|COMPLETED|RELEASED|PAID|SETTLED|PASSED|BLOCKED|OPEN|CLOSED|DONE|SUCCESS|RUNNING|WAIT|PASS|FAIL|YES|NO)\b"
+FIELDS = {"expected": r"expected?|expectation|should(?: be)?|want(?:ed)?|exp|target|预期|期望|应为|应得",
+          "actual": r"actual(?:ly)?|observed|received|got|saw|seen|found|was|act|实测|实际|实得|读到|结果"}
+FIELDS["expected"] += r"|expect"
+ACCOUNT = r"\b(?:[A-Z]\w*-(?:HOUSE|CLIENT|OMNI|ACCT)\w*|ACCT[-_][A-Z\d_-]+)\b"
+SUBJECT = re.compile(ACCOUNT + r"|\b(?:account|acct|source|owner|账户|账号)\s*[=:：]?\s+([A-Z][\w-]{0,29})\b")
+PHASE = re.compile(r"\b(?:R\d+\s+revision\s+\d+|rev(?:ision)?[=: #]*\d+|R\d+|T[+-]\d+|\d\d:\d\d(?::\d\d)?)\b", re.I)
+PREDICATES = {
+    "accepted": r"\baccepted\b|已受理|受理成功",
+    "confirmed": r"\bconfirmed\b|已确认",
+    "effective": r"\b(?:effective|transferred|paid|settled)\b|已生效|已移仓|已支付",
+    "request": r"\b(?:requested|submitted|submit|give up|exercise|sent)\b|申请|提交|请求",
+}
+NEGATED = re.compile(r"\b(?:not|no|never|without|unconfirmed|cannot|would|could|planned|(?-i:if)|awaiting|unpaid)\b|未|尚无|没有|计划|不能", re.I)
+
+
+def number(value):
+    try:
+        if re.fullmatch(NUMBER, value):
+            return Decimal(value.replace("−", "-").replace(",", ""))
+    except InvalidOperation:
+        pass
+    return None
+
+
+def unit_name(value):
+    return {"港币": "HKD", "港元": "HKD", "张": "lots", "lot": "lots", "contracts": "lots",
+            "contract": "lots", "股": "shares", "share": "shares"}.get(value.lower(), value.upper()
+            if value.upper() in ("HKD", "CNY", "USD", "RMB") else value.lower())
+
+
+def subject(text):
+    if found := SUBJECT.search(text):
+        return found.group(1) or found.group()
+    return next((word for word in ("IF", "FO", "CCD", "VA", "Give-Up", "Exercise", "cash", "shares")
+                 if re.search(r"(?<!\w)" + word + r"(?!\w)", text, re.I)), "")
+
+
+def phase(text):
+    return m.group() if (m := PHASE.search(text)) else ""
+
+
+def role_name(text):
+    return next((r for r, term in FIELDS.items() if re.fullmatch(term, text.strip(), re.I)), None)
+
+
+def measurement(value, default=""):
+    found = re.fullmatch(rf"\s*({UNIT})?\s*({NUMBER}|{STATUS})\s*({UNIT})?\s*", str(value), re.I)
+    if found and not (found[1] and found[3] and found[1].lower() != found[3].lower()):
+        return found[2], found[1] or found[3] or default
+    return None
+
+
+def table_rows(text):
+    header = None
+    for line in text.splitlines():
+        if "|" not in line and "\t" not in line:
+            continue
+        cells = [x.strip() for x in re.split(r"[|\t]", line.strip().strip("|"))]
+        if any(role_name(c) for c in cells):
+            header = cells
+        elif header and len(cells) == len(header) and len(set(header)) == len(header):
+            yield dict(zip(header, cells))
+
+
+def comparisons(text):
+    """Only recognize named fields. Preserve the row identity of tabular observations."""
+    rows = list(table_rows(text))
+    if "{" in text:
+        try:
+            obj, _ = json.JSONDecoder().raw_decode(text[text.index("{"):])
+            if isinstance(obj, dict) and "assertion" not in obj:
+                rows.append(obj)
+        except ValueError:
+            pass
+    for row in rows:
+        fields = {k.lower(): str(v) for k, v in row.items()}
+        owner = next((fields[k] for k in ("account", "acct", "subject", "batch", "账户") if k in fields), "")
+        for key, value in fields.items():
+            if role := role_name(key):
+                result = measurement(value, fields.get("unit", fields.get("currency", "")))
+                if result:
+                    yield role, *result, owner
+    if rows:
+        return
+    for role, term in FIELDS.items():
+        pattern = rf"(?<![A-Za-z])(?:{term})(?![a-z])[\s'\"=:：>~]*(?:is |of |为)?\s*({UNIT})?\s*({NUMBER}|{STATUS})(?![\d.]\d)\s*({UNIT})?"
+        for m in re.finditer(pattern, text, re.I):
+            if NEGATED.search(text[max(0,m.start()-9):m.start()]):
+                continue
+            yield role, m[2], m[1] or m[3] or "", ""
+
+
+def span(ref, text):
+    return dict(ref=ref, start=0, end=len(text))
+
+
+def explicit(visible: Visible) -> list[dict]:
+    """A literal baseline. No grading code, lookup by fixture ID or model answer."""
+    rows = []
+    names = {s for f in visible.fragments if (s := subject(f.text)) and re.fullmatch(ACCOUNT, s)}
+    sole = next(iter(names)) if len(names) == 1 else ""
+    support = next((span(f.ref, f.text) for f in visible.fragments if sole and sole in f.text), None)
+
+    def add(role, who, value, unit="", when="", extra=None):
+        if value and who:
+            rows.append(dict(role=role, subject=who, value=value, unit=unit, phase=when,
+                             evidence=[cite] + ([extra] if extra and extra != cite else [])))
+
+    cite = span("scenario", visible.scenario)
+    add("intent", subject(visible.scenario) or "test", visible.scenario)
+    for f in visible.fragments:
+        text = f.text
+        if INSTRUCTION.search(text):
+            continue
+        cite = span(f.ref, text)
+        who = subject(text) or sole
+        extra = support if who == sole and who not in text else None
+        date = re.search(r"(?:business (?:day|date)|biz(?: date)?|业务日|交易日)\s*[=:：]?\s*(\d{4}-\d\d-\d\d)", text, re.I)
+        if date:
+            add("entity", "business date", date[1])
+        for name in re.findall(ACCOUNT, text):
+            add("entity", "account", name)
+        for name in re.findall(r"\bSIM-[A-Z0-9-]+\b", text):
+            add("entity", "series", name)
+        if m := re.search(r"\b(?:test|tester|测试端).{0,38}?\b(V\d+)\b", text, re.I):
+            add("observed", "test quote", m[1])
+        for role, value, unit, owner in comparisons(text):
+            add(role, owner or who or "assertion", value, unit, phase(text), extra)
+        if f.kind == "assertion" or any(True for _ in comparisons(text)):
+            continue
+        for match in re.finditer(STATUS, text):
+            add("observed", who or "status", match[0], "", phase(text), extra)
+        for role, term in PREDICATES.items():
+            if (m := re.search(term, text, re.I)) and not NEGATED.search(text):
+                amount = re.search(rf"({NUMBER})\s*({UNIT})\b", text, re.I)
+                if role == "request" and amount:
+                    add(role, who or "request", amount[1], amount[2], phase(text), extra)
+                else:
+                    add(role, who or "request", m[0], "", phase(text), extra)
+        for match in re.finditer(rf"(?:before|initial|opened|原有|初始)[^\n]{{0,40}}?({NUMBER})\s*(lots?|张|shares?|股)\b", text, re.I):
+            add("before", who, match[1], match[2], phase(text), extra)
+        if m := re.search(r"(?:blocked by|blockers?|阻塞项)[ :=：\[]+([A-Z][A-Z0-9_-]+)", text):
+            add("blocked_by", who, m[1], "", phase(text), extra)
+    return rows
