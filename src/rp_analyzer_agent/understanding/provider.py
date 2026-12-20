@@ -12,8 +12,8 @@ ORIGIN = "https://generativelanguage.googleapis.com"
 MODEL = "gemini-3.8-flash"
 SDK = "3.6.1"
 TIMEOUT = 60
-CONFIG = dict(temperature=0.0, maxOutputTokens=8192, responseMimeType="application/json",
-              responseJsonSchema=RESPONSE, thinkingConfig=dict(thinking_level="MEDIUM"))
+CONFIG = dict(temperature=0.2, maxOutputTokens=4096, responseMimeType="application/json",
+              responseJsonSchema=RESPONSE, thinkingConfig=dict(thinking_level="LOW"))
 
 
 def request_body(arm, visible: Visible):

@@ -101,7 +101,7 @@ def approve_payload(visible: Visible) -> None:
         raise ValueError("Out-of-scope fields or labels")
 
 
-def select(visible: Visible, limit: int = 24000) -> tuple[Visible, dict[str, int], list[str]]:
+def select(visible: Visible, limit: int = 24000) -> tuple[Visible, dict[str, tuple[str, int]], list[str]]:
     """Keep the failure, preconditions and table headings. Return offsets into the unchanged input."""
     sources, gaps = {}, []
     pieces = []

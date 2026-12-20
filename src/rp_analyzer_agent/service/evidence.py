@@ -35,7 +35,7 @@ class ProjectGET(LocalGET):
         self.port = int(self.host.rsplit(":", 1)[1])
 
     def __call__(self, path: str, timeout: float) -> dict:
-        reply = super().__call__(path, min(timeout, 2.0))
+        reply = super().__call__(path, min(timeout, 6.0 if self.project.log_profile != "off" else 2.0))
         sample = self.project.local_admin_sample
         if sample and reply.get("status") == 200:
             body = reply["body"]

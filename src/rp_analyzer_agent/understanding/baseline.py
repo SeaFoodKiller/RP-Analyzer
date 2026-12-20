@@ -8,13 +8,13 @@ from .contract import INSTRUCTION, Visible
 
 NUMBER = r"[-+−]?\d+(?:,\d{3})*(?:\.\d+)?"
 UNIT = r"HKD|USD|CNY|RMB|港元|港币|张|股|shares?|lots?|contracts?|points?"
-STATUS = r"\b(?:PENDING|EXPIRED|ACCEPTED|REJECTED|CONFIRMED|EFFECTIVE|WAITING|READY|FAILED|COMPLETED|RELEASED|PAID|SETTLED|PASSED|BLOCKED|OPEN|CLOSED|DONE|SUCCESS|RUNNING|WAIT|PASS|FAIL|YES|NO)\b"
+STATUS = r"\b(?:PENDING|EXPIRED|ACCEPTED|REJECTED|CONFIRMED|EFFECTIVE|WAITING|READY|FAILED|COMPLETED|RELEASED|PAID|SETTLED|PASSED|BLOCKED|OPEN|CLOSED|DONE|SUCCESS|RUNNING|WAIT|PASS|FAIL|CHECKING_FAILED|PROCESSING|DELAY|UNKNOWN|YES|NO)\b"
 FIELDS = {"expected": r"expected?|expectation|should(?: be)?|want(?:ed)?|exp|target|预期|期望|应为|应得",
           "actual": r"actual(?:ly)?|observed|received|got|saw|seen|found|was|act|实测|实际|实得|读到|结果"}
 FIELDS["expected"] += r"|expect"
 ACCOUNT = r"\b(?:[A-Z]\w*-(?:HOUSE|CLIENT|OMNI|ACCT)\w*|ACCT[-_][A-Z\d_-]+)\b"
-SUBJECT = re.compile(ACCOUNT + r"|\b(?:account|acct|source|owner|账户|账号)\s*[=:：]?\s+([A-Z][\w-]{0,29})\b")
-PHASE = re.compile(r"\b(?:R\d+\s+revision\s+\d+|rev(?:ision)?[=: #]*\d+|R\d+|T[+-]\d+|\d\d:\d\d(?::\d\d)?)\b", re.I)
+SUBJECT = re.compile(ACCOUNT + r"|\b(?i:account|acct|source|owner|账户|账号)\s*[=:：]?\s+([A-Z][\w-]{0,29})\b")
+PHASE = re.compile(r"\b(?:check #\d+|R\d+\s+revision\s+\d+|rev(?:ision)?[=: #]*\d+|R\d+|T[+-]\d+|\d\d:\d\d(?::\d\d)?)\b", re.I)
 PREDICATES = {
     "accepted": r"\baccepted\b|已受理|受理成功",
     "confirmed": r"\bconfirmed\b|已确认",
@@ -42,6 +42,9 @@ def unit_name(value):
 def subject(text):
     if found := SUBJECT.search(text):
         return found.group(1) or found.group()
+    if match := re.search(r"\b(?:G\d+|\d+:\d+\b(?!:))", text):
+        if not re.fullmatch(r"\d\d:\d\d", match[0]) and not re.search(r"\d\d:\d\d:\d\d", text):
+            return match[0]
     return next((word for word in ("IF", "FO", "CCD", "VA", "Give-Up", "Exercise", "cash", "shares")
                  if re.search(r"(?<!\w)" + word + r"(?!\w)", text, re.I)), "")
 
@@ -76,6 +79,11 @@ def table_rows(text):
 def comparisons(text):
     """Only recognize named fields. Preserve the row identity of tabular observations."""
     rows = list(table_rows(text))
+    if re.search(r"\b(?:expected|actual)=", text, re.I):
+        fields = re.split(r"\s+/\s+(?=\w+=)|::\s*", text)
+        row = dict(group.split("=", 1) for group in fields if "=" in group)
+        if row:
+            rows.append(row)
     if "{" in text:
         try:
             obj, _ = json.JSONDecoder().raw_decode(text[text.index("{"):])
@@ -90,7 +98,8 @@ def comparisons(text):
             if role := role_name(key):
                 result = measurement(value, fields.get("unit", fields.get("currency", "")))
                 if result:
-                    yield role, *result, owner
+                    value, unit = result
+                    yield role, value, "" if unit.lower() == "status" else unit, owner
     if rows:
         return
     for role, term in FIELDS.items():
@@ -121,7 +130,7 @@ def explicit(visible: Visible) -> list[dict]:
     add("intent", subject(visible.scenario) or "test", visible.scenario)
     for f in visible.fragments:
         text = f.text
-        if INSTRUCTION.search(text):
+        if f.kind in ("step", "heading") or INSTRUCTION.search(text):
             continue
         cite = span(f.ref, text)
         who = subject(text) or sole
@@ -150,6 +159,6 @@ def explicit(visible: Visible) -> list[dict]:
                     add(role, who or "request", m[0], "", phase(text), extra)
         for match in re.finditer(rf"(?:before|initial|opened|原有|初始)[^\n]{{0,40}}?({NUMBER})\s*(lots?|张|shares?|股)\b", text, re.I):
             add("before", who, match[1], match[2], phase(text), extra)
-        if m := re.search(r"(?:blocked by|blockers?|阻塞项)[ :=：\[]+([A-Z][A-Z0-9_-]+)", text):
+        if m := re.search(r"(?:[Bb]locked by|[Bb]lockers?(?: for .{1,30}? were)?|阻塞项)[ :=：\[]+([A-Z][A-Z0-9_:, -]+)", text):
             add("blocked_by", who, m[1], "", phase(text), extra)
     return rows

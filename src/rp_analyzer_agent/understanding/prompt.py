@@ -15,7 +15,12 @@ measurement and put the numeric part only in value. Keep test and system observa
 Do not compute differences. For intent use the test objective. Use role gap for missing evidence
 and conflict for contradictory records. Cite the observations creating the uncertainty. Do not
 infer order from identifiers or from co-occurrence. Unknown terms have no implied meaning.
-Use short literal terms present in the evidence, not paraphrases. Use an empty string for an
+Use short literal terms present in the evidence, not paraphrases. When citing a comparison,
+include the WHOLE short assertion including its subject, both labels and units, for BOTH facts.
+For a table cite headers with the exact row. Use the account or series identifier and report
+scope in subject, with the printed revision or check number as phase when present. Use an exact
+substring for each field. No additional keys. Limit each subject to 80 and value to 112 characters.
+Give priority to the assertion, then the observed actions, identifiers, intent and gaps. Use an empty string for an
 unspecified phase or unit. Cite exact contiguous, uniquely locatable quotes in their original
 language. Include the role word and number together, row keys and headers for a table, and a
 second citation for subject or scope where needed. The scenario title has ref scenario.

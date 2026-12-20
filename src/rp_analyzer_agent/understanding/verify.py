@@ -41,7 +41,7 @@ def quoted(fact, texts):
 def consistent_subject(who, cited, role):
     if role == "entity" and who.lower() in ("account", "series", "business date", "business day", "report revision"):
         return True
-    if role == "intent" and who == "test":
+    if role == "intent" and who.lower() in ("test", "scenario"):
         return True
     if who == "test quote":
         return bool(re.search(r"test.{0,35}quote|测试.{0,15}价", cited, re.I))
@@ -103,11 +103,15 @@ def supports(fact, visible):
     if unit and (not re.fullmatch(UNIT, unit, re.I) or not contains(cited, unit)):
         return "wrong_unit"
     if role in ("expected", "actual"):
+        if not any(e["ref"] in {f.ref for f in visible.fragments if f.kind not in ("step", "heading")}
+                   for e in fact["evidence"]):
+            return "plan_only"
         return None if supported_comparison(fact, pieces, texts) else "unsupported_role"
     if role == "intent":
         return None if (any(e["ref"] == "scenario" for e in fact["evidence"])
                         and contains(visible.scenario, value)) else "no_intent"
-    if any(e["ref"] == "scenario" for e in fact["evidence"]) and len(pieces) == 1:
+    if all(e["ref"] in {"scenario", *(f.ref for f in visible.fragments if f.kind in ("step", "heading"))}
+           for e in fact["evidence"]):
         return "plan_only"
     if role == "entity":
         if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,42}", value):
@@ -161,6 +165,17 @@ def review(visible: Visible, raw: list[dict]):
     seen = set()
     for fact in raw:
         reason = supports(fact, visible)
+        # A narrow quotation may omit a printed row heading. Extend only
+        # within the same short, single observation and revalidate every field.
+        if reason == "wrong_scope" and fact["role"] in ("expected", "actual") and len(fact["evidence"]) == 1:
+            ref = fact["evidence"][0]["ref"]
+            text = visible.texts().get(ref, "")
+            focus = quoted(fact, visible.texts())[0]
+            if (text and len(text) <= 640 and len(list(comparisons(text))) == 2
+                    and contains(focus, fact["value"]) and re.search(FIELDS[fact["role"]], focus, re.I)):
+                expanded = fact | dict(evidence=[dict(ref=ref, start=0, end=len(text))])
+                if not supports(expanded, visible):
+                    fact, reason = expanded, None
         if reason:
             rejected.append(dict(candidate=digest(fact), reason=reason))
             continue

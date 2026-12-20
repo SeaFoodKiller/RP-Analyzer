@@ -60,6 +60,15 @@ def domain_item(row: dict, mapping: str, *, nested: bool = False) -> dict:
     )
 
 
+def compare_prior(reader, summary, failed):
+    # RP 5.15.6 flattens the prior nested-step flag on retry links.
+    # Require the direct item and its independently verified child list.
+    if (getattr(reader, "text_enabled", False) and failed.get("hasNestedSteps") is True
+            and summary.get("hasNestedSteps") is False):
+        summary = {k: v for k, v in summary.items() if k != "hasNestedSteps"}
+    same_record(summary, failed)
+
+
 def corroborate_retry(reader: RPReads, request: Request, failed: dict) -> dict:
     """A missing launch on a prior attempt needs a single corroborating final and suite."""
     launch = request["launchId"]
@@ -79,7 +88,7 @@ def corroborate_retry(reader: RPReads, request: Request, failed: dict) -> dict:
             uuids.add(row["uuid"])
             if row["id"] == failed["id"] or row["uuid"] == failed["uuid"]:
                 require(row is not final and len(final["retries"]) == 1)
-                same_record(row, failed)
+                compare_prior(reader, row, failed)
                 candidates.append(final)
     require(len(candidates) == 1)
     final, = candidates
@@ -160,7 +169,7 @@ def resolve_items(reader: RPReads, request: Request) -> list[dict]:
         require(detail["retries"] == final["retries"])
         link, = detail["retries"]
         check_item(link, request, prior=True)
-        same_record(link, failed)
+        compare_prior(reader, link, failed)
         retry = domain_item(detail, "final_attempt")
         retry["retries"] = [{key: link[key] for key in ("id", "uuid", "status")}]
         if launch["status"] == "PASSED":
