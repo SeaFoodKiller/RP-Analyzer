@@ -32,6 +32,16 @@ class Caller(Identity):
     grants: dict[Alias, list[Operation]]
 
 
+class LocalS1(BaseModel):
+    """Explicit single-target exception for the authorized local synthetic drill."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    launch_id: int = Field(ge=1, le=2**63-1)
+    failed_item_id: int = Field(ge=1, le=2**63-1)
+    launch_uuid: Identifier
+    item_uuid: Identifier
+
+
 class Project(Identity):
     project: Alias
     binding_id: Identifier
@@ -40,6 +50,7 @@ class Project(Identity):
     environment: Identifier
     rp_project: Identifier
     origin: str
+    local_admin_sample: LocalS1 | None = None
 
     @field_validator("origin")
     @classmethod
@@ -72,6 +83,13 @@ class Settings(BaseModel):
             if len(values) != len(set(values)):
                 raise ValueError("Ambiguous binding or identity")
 
+        for project in self.projects:
+            if project.local_admin_sample and not (
+                len(self.projects) == 1 and project.origin == "http://rp-2607.localhost:18080"
+                and project.instance == "local-rp-2607" and project.environment == "sim"
+                and project.rp_project == project.reader_id + "_personal"
+            ):
+                raise ValueError("Local S1 requires a dedicated personal project")
         names = [p.project for p in self.projects]
         unique(names)
         unique(p.binding_id for p in self.projects)

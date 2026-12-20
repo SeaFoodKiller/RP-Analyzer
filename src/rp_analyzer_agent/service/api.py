@@ -95,7 +95,14 @@ def authorized(request: Request, alias: str):
     project = access.authorize(settings, token if scheme.lower() == "bearer" else "", alias)
     with connect() as db:
         verify_binding(db, project)
+        request.state.storage_available = True
         yield db, access, project, settings
+        if access.operation == "report":
+            # A slow authorization round trip can straddle a service grant change.
+            current = Access(access.request_id, access.operation)
+            binding = current.authorize(settings_now(), token, alias)
+            if binding.scope() != project.scope() or current.caller_id != access.caller_id:
+                raise Refusal(403, "FORBIDDEN")
         access.audit(db, "ok")
 
 
@@ -122,7 +129,7 @@ async def error_response(request: Request, exc):
     else:
         failure = Refusal(422, "INVALID_REQUEST")
     access = getattr(request.state, "access", None)
-    if access and failure.status != 503:
+    if access and (failure.status != 503 or getattr(request.state, "storage_available", False)):
         await run_in_threadpool(audit_failure, access, failure.code)
     body = Error(code=failure.code, request_id=access.request_id if access else uuid4().hex)
     return JSONResponse(body.model_dump(), status_code=failure.status)

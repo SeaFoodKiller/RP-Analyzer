@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
-from rp_analyzer_agent.recovery.database import digest, ensure
+from rp_analyzer_agent.recovery.database import digest
 from .config import Project, Settings, Operation
 from .messages import Status, Submit, Revise
 from .storage import VERSION, healthy, verify_binding

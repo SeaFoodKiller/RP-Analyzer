@@ -2,8 +2,9 @@
 
 from dataclasses import asdict, dataclass
 from functools import partial
+import re
 from time import monotonic
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from rp_analyzer_agent.adapters.reportportal import RPSource
 from rp_analyzer_agent.adapters.reportportal.access import LocalGET, Reader, Target, Unreadable, require
@@ -28,12 +29,27 @@ class ProjectGET(LocalGET):
 
     def __init__(self, project: Project):
         super().__init__(project.secret())
+        self.project = project
         self.origin = project.origin
         self.host = self.origin.removeprefix("http://")
         self.port = int(self.host.rsplit(":", 1)[1])
 
     def __call__(self, path: str, timeout: float) -> dict:
-        return super().__call__(path, min(timeout, 2.0))
+        reply = super().__call__(path, min(timeout, 2.0))
+        sample = self.project.local_admin_sample
+        if sample and reply.get("status") == 200:
+            body = reply["body"]
+            root = "/api/v1/" + self.project.rp_project
+            if path == f"{root}/launch/{sample.launch_id}":
+                markers = [a.get("value") for a in body.get("attributes", []) if a.get("key") == "pf.seed_run"]
+                require(len(markers) == 1 and re.fullmatch("m20-s1-[0-9a-f]{32}", markers[0]))
+                prefix = f"rp-analyzer-m20-s1/{self.project.rp_project}/{markers[0]}/"
+                require(body.get("name") == "rp-analyzer-m20-s1" and body.get("mode") == "DEBUG"
+                        and body.get("uuid") == sample.launch_uuid == str(uuid5(NAMESPACE_URL, prefix + "launch"))
+                        and sample.item_uuid == str(uuid5(NAMESPACE_URL, prefix + "parent")))
+            elif path == f"{root}/item/{sample.failed_item_id}":
+                require(body.get("uuid") == sample.item_uuid)
+        return reply
 
 
 class ProjectReader(DurableReader):
@@ -42,8 +58,12 @@ class ProjectReader(DurableReader):
         ensure(type(transport) is ProjectGET)
         self.mode, self.instance = "http", transport.origin
         self.withheld = set()
+        self.sample = transport.project.local_admin_sample
 
     def verify_identity(self, body: dict) -> None:
+        if getattr(self, "sample", None):
+            # No ordinary-account fallback. This separate profile requires the M2 role pair.
+            return Reader.verify_identity(self, body)
         projects = body.get("assignedProjects")
         require(body.get("userId") == self.target.reader and body.get("userRole") == "USER"
                 and isinstance(projects, dict) and isinstance(projects.get(self.target.project), dict)
@@ -101,6 +121,9 @@ def current_project(db, settings: Settings, row: dict) -> Project:
     verify_binding(db, project)
     ensure(all(row["spec"].get(k) == v for k, v in project.scope().items()))
     ensure(row["spec"]["policy"] == "rp-service-1")
+    if sample := project.local_admin_sample:
+        ensure((sample.launch_id, sample.failed_item_id) == (row["launch_id"], row["failed_item_id"]),
+               "INVALID_TARGET")
     return project
 
 
@@ -207,6 +230,8 @@ class ViewAccess:
 def authorize_view(db, row: dict, project: Project) -> None:
     """Check the exact published identity and access to each disclosed range afresh."""
     ensure(row["state"] == "committed" and row["version"] == VERSION and row["target"])
+    if sample := project.local_admin_sample:
+        ensure((sample.launch_id, sample.failed_item_id) == (row["launch_id"], row["failed_item_id"]), "denied")
     ensure(project.enabled and all(row["spec"].get(k) == v for k, v in project.scope().items()), "denied")
     verify_binding(db, project)
     ids = row["job"], row["revision"]

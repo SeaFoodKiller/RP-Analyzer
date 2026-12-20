@@ -8,7 +8,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from rp_analyzer_agent.recovery.database import DDL, TABLES, digest, ensure, layout
+from rp_analyzer_agent.recovery.database import DDL, TABLES, ensure, layout
 from .config import Project, Settings
 
 VERSION = "service-1"

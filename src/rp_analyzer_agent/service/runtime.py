@@ -14,6 +14,7 @@ from rp_analyzer_agent.recovery.database import Stop
 
 
 def heartbeat(db, worker_id: str) -> None:
+    db.execute("DELETE FROM heartbeats WHERE seen < clock_timestamp() - interval '2 minutes'")
     db.execute("""INSERT INTO heartbeats(worker) VALUES(%s)
                   ON CONFLICT(worker) DO UPDATE SET seen=clock_timestamp()""", (worker_id,))
 
