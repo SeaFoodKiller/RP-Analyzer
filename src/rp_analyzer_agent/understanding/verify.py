@@ -212,13 +212,13 @@ def reported_totals(fragment):
     if (is_plan(fragment) or EXCLUDED.search(text) or INSTRUCTION.search(text)
             or NEGATED.search(text) or re.search(r"\b(?:old|prior|stale|retry|previous)\b", text, re.I)):
         return
-    header = re.search(r"\bReport\s+(R\d+\s+revision\s+\d+)\b", text, re.I)
-    if header:
-        for match in re.finditer(
-                rf"({ACCOUNT})\s+VA (?:account )?total\s*[=:]?\s*({NUMBER})\s*({UNIT})\b", text):
-            if match.start() >= header.end():
-                yield (match[1], header[1], number(match[2]), unit_name(match[3]),
-                       dict(ref=fragment.ref, start=header.start(), end=match.end()))
+    headers = list(re.finditer(r"\bReport\s+(R\d+\s+revision\s+\d+)\b", text, re.I))
+    total = re.compile(rf"({ACCOUNT})\s+VA (?:account )?total\s*[=:]?\s*({NUMBER})\s*({UNIT})\b")
+    for i, header in enumerate(headers):
+        end = headers[i+1].start() if i+1 < len(headers) else len(text)
+        for match in total.finditer(text, header.end(), end):
+            yield (match[1], header[1], number(match[2]), unit_name(match[3]),
+                   dict(ref=fragment.ref, start=header.start(), end=match.end()))
     if not re.search(r"\bPublished VA\b", text, re.I):
         return
     rows = list(table_rows(text, required_columns={"report", "revision", "account", "total", "currency"}))

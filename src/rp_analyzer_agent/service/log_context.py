@@ -142,6 +142,28 @@ def experiment(ledger, project, row):
     return send
 
 
+def describe_observation(fact, visible):
+    """Only controlled scope and time tokens from the cited observation may supplement a claim."""
+    evidence = fact["evidence"][0]
+    text = visible.texts()[evidence["ref"]][evidence["start"]:evidence["end"]]
+    subject, role, phase = (fact[k] for k in ("subject", "role", "phase"))
+    if role in ("expected", "actual", "derived"):
+        if "VA account total" in text and "total" not in subject:
+            subject += " VA account total"
+        if match := re.search(r"\bSource ([A-Z]) / ([A-Z]{2,5}) (long|short) lots at close\b", text):
+            if subject == match[1]:
+                subject += f" {match[2]} {match[3]} position at close"
+    if role in ("observed", "blocked_by", "accepted", "effective"):
+        if time := re.search(r"\b\d\d:\d\d:\d\d HKT\b", text):
+            phase = time[0] if phase in time[0] else (phase+" "+time[0]).strip()
+        if date := re.search(r"^(?:As of )?(\d{4}-\d\d-\d\d)\b", text):
+            if date[1] not in phase:
+                phase = (phase+" "+date[1]).strip()
+    label = "" if role.casefold() == fact["value"].casefold() else role
+    summary = " ".join(t for t in (subject, label, fact["value"], fact["unit"], phase) if t)
+    return summary + (" (actual minus expected, decimal)" if role == "derived" else "")
+
+
 def interpret_authorized(ledger, project, row, result, source, *, only_local=False):
     if source.log_conflict or not verified_binding(result, source=source).support:
         return
@@ -186,9 +208,7 @@ def interpret_authorized(ledger, project, row, result, source, *, only_local=Fal
         else:
             if any(len(f[k]) > 64 or len(f[k].split()) > 7 for k in ("value", "subject", "phase")):
                 continue
-            summary = " ".join(t for t in (f["subject"], role, f["value"], f["unit"], f["phase"]) if t)
-            if role == "derived":
-                summary += " (actual minus expected, decimal)"
+            summary = describe_observation(f, visible)
         citations = list(dict.fromkeys(f'{refs[e["ref"]]}:cp:{e["start"]}-{e["end"]}' for e in f["evidence"]))
         if citations:
             facts.append(dict(claim_id=f"observation:{len(facts)+1}", kind=role, summary=summary,
