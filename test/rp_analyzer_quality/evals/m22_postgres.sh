@@ -2,6 +2,7 @@
 # Use only the local daemon and resources created under this run's random labels.
 set -eu
 umask 077
+. "$(dirname "$0")/../../../ci/local_docker.sh"
 
 owned_containers() {
     docker container ls --all --quiet --no-trunc --filter "label=rp-analyzer=$1" \
@@ -27,6 +28,7 @@ cleanup_store() {
     fi
     owner=$(cat owner) || return 1
     test "${#owner}" = 32 && printf '%s\n' "$owner" | grep -Eq '^[0-9a-f]{32}$' || return 1
+    pin_local_docker || return 1
     daemon=$(docker info --format '{{.ID}}') || return 1
     test -n "$daemon" && test "$daemon" = "$(cat daemon)" || return 1
     # The job can be cancelled before docker run returns its ID.
@@ -42,10 +44,7 @@ if test "$1" = --cleanup; then
 fi
 
 command -v openssl >/dev/null
-case "${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}" in
-    unix://*) ;;
-    *) echo "Local Docker required" >&2; exit 1 ;;
-esac
+pin_local_docker
 docker image inspect postgres:18.6 >/dev/null
 mkdir "$1"
 cd "$1"

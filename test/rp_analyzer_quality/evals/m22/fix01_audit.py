@@ -83,6 +83,17 @@ def reconcile_worker(key: str, case: dict, observed: dict) -> dict:
               "refunded or invented launch")
         same([attempts[1]["outcome"], attempts[1]["saved_at"] is None],
              ["not_sent", False] if key == "db_expired" else ["unknown", True], "fenced settlement")
+        if key == "db_expired":
+            # The supervisor shortens the deadline after the launch reservation, before resume.
+            launch = attempts[1]
+            check(prior and job == original | dict(deadline=job["deadline"])
+                  and job["deadline"] <= original["deadline"], "changed expiry job")
+            check(prior["attempts"][1] == launch | dict(outcome="unknown", saved_at=None, checksum=None),
+                  "changed expiry reservation")
+            check(all(launch[field] == reply[field] == job[field]
+                      for field in ("job", "revision", "execution", "generation")), "wrong expiry owner")
+            check(attempts[0]["saved_at"] <= launch["reserved_at"] <= job["deadline"] <= launch["saved_at"],
+                  "invalid expiry settlement order")
     else:
         verify_suite(name, attempts, case)
         if legacy:

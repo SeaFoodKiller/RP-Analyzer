@@ -4,7 +4,7 @@ import argparse
 from collections import Counter
 from collections.abc import Iterator
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from shutil import copytree
@@ -102,6 +102,16 @@ def dispatch_controls(history: Path, sources: dict) -> None:
         record = read(history / "native" / key / "observations.json")
         expired = key == "dispatch_expired"
         start = datetime.fromisoformat(record["sql"]["attempts"][1]["reserved_at"])
+        if expired:
+            deadline = datetime.fromisoformat(record["sql"]["job"]["deadline"])
+            for offset in (-1, 0, 1):
+                row = deepcopy(record)
+                settled = deadline.astimezone(timezone(timedelta(hours=8))) + timedelta(microseconds=offset)
+                row["sql"]["attempts"][1]["saved_at"] = settled.isoformat()
+                actual = audit_native(key, sources[key], row)
+                same(actual["grade"], int(offset >= 0), "expiry boundary")
+                same(actual["errors"], {"budget": "invalid_budget"} if offset < 0 else {}, "expiry attribution")
+                print(key, "settlement", offset, "us", actual["status"])
         for control in ("equal", "early", "deadline", "generation", "worker", "late", "settled"):
             if control in ("late", "settled") and not expired:
                 continue

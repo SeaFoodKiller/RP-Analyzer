@@ -27,6 +27,14 @@ BOUND_ARCHIVE = {
     "native": "bc52ad4800985294ee2e1113e0101f2ad5dc39d6412dbb9eca5c26d155626ddf",
 }
 
+# The closeout comparison also predates the stricter expiry check. Retain
+# its exact receipts for regrading, with the original bindings still required.
+CLOSEOUT_ARCHIVE = {
+    "baseline": "57d0f875446ed290587c80a0a8de8e585e6eb481e79acb61d57613a09f474b7b",
+    "candidate": "74b427c376d67304aa2bad5063daf08a34b520852fea44d8d3461b631546b9b5",
+    "native": "5e51c3c89362920e91dbef8836bcfa6b1232ace404d393fb2b9dbdaa60a076dd",
+}
+
 
 def fingerprint(*files: str) -> str:
     root = Path(__file__).resolve().parents[2]
@@ -112,7 +120,7 @@ def verified_arm(folder: Path, arm: str, bundle: dict, plan: dict, *, out: Path 
         fingerprint = digest([plan, arm, app, receipts])
         archived = fingerprint == ARCHIVE[arm]
         if not archived:
-            same(fingerprint, BOUND_ARCHIVE[arm], "unrecognized historical receipts")
+            check(fingerprint in (BOUND_ARCHIVE[arm], CLOSEOUT_ARCHIVE[arm]), "unrecognized historical receipts")
     for row in rows:
         key = row["key"]
         observed, saved = receipts[key]

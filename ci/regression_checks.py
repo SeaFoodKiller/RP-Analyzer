@@ -4,6 +4,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -109,6 +110,88 @@ class RegressionGate(unittest.TestCase):
         repeated = unittest.TestSuite([fixture("unit"), fixture("unit")])
         with patch.object(suite, "run", repeated.run):
             self.assertNotEqual(0, self.run_groups()[0])
+
+
+class LocalDocker(unittest.TestCase):
+    """Engine calls stop at a fake image lookup or list an empty local store."""
+
+    def setUp(self):
+        self.work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.store = self.work / "store"
+        self.store.mkdir()
+        (self.store / "owner").write_text("a" * 32)
+        (self.store / "daemon").write_text("local")
+        pg = Path("test/rp_analyzer_quality/evals/m22_postgres.sh").resolve()
+        self.setup = [pg, self.work / "new"]
+        self.cleanup = [pg, "--cleanup", self.store]
+        self.linux = [Path("ci/regression.sh").resolve(), "linux"]
+        self.stub("git", 'test "$1" = status')
+        self.stub("openssl", "exit 1")
+        self.stub("docker", """
+if test "$1" = context; then
+    case "$*" in
+        *" -- default") echo "${DOCKER_HOST:-unix:///var/run/docker.sock}" ;;
+        *" -- remote") echo ssh://remote ;;
+        *" -- local") echo unix:///named.sock ;;
+        *" -- missing") echo unix:///stale.sock; exit 1 ;;
+        *) echo "${DOCKER_HOST:-$CURRENT}" ;;
+    esac
+    exit
+fi
+echo "$DOCKER_CONTEXT|$DOCKER_HOST|$1" >> "$LOG"
+case "$1" in
+    image) exit 81 ;;
+    info) echo local ;;
+    container) test "$2" = ls ;;
+    *) exit 82 ;;
+esac
+""")
+
+    def stub(self, name: str, body: str) -> None:
+        path = self.work / name
+        path.write_text("#!/bin/sh\n" + body + "\n")
+        path.chmod(0o700)
+
+    def run_entry(self, entry, *, context="", host="", current="unix:///active.sock"):
+        log = self.work / "calls"
+        log.write_text("")
+        env = dict(PATH=f"{self.work}:/usr/bin:/bin", LOG=log, CURRENT=current,
+                   DOCKER_CONTEXT=context, DOCKER_HOST=host, M2_A_WORK=self.work, M2_A_WHEELS=self.work)
+        result = subprocess.run(["sh", *entry], cwd=self.store, env=env, capture_output=True, timeout=10)
+        return result.returncode, log.read_text().splitlines()
+
+    def test_remote_context_blocks_even_first_engine_read_and_revokes_login(self):
+        login = self.store / "pg.env"
+        login.touch()
+        for entry in (self.setup, self.linux, self.cleanup):
+            with self.subTest(entry=entry):
+                self.assertEqual((1, []), self.run_entry(entry, context="remote", host="unix:///direct.sock"))
+        self.assertFalse(login.exists())
+        self.assertTrue((self.store / "owner").exists())
+
+    def test_missing_or_nonlocal_endpoint_never_uses_a_fallback(self):
+        for selection in (dict(context="missing"), dict(host="tcp://remote:2375"),
+                          dict(current=""), dict(current="unix://relative"), dict(current="ssh://remote"),
+                          dict(current="unix:///a.sock\nssh://remote"), dict(host="unix:///a.sock,unix:///b.sock"),
+                          dict(context="default", host="tcp://remote:2375")):
+            with self.subTest(**selection):
+                self.assertEqual((1, []), self.run_entry(self.setup, **selection))
+
+    def test_engine_calls_use_the_selected_socket_with_context_cleared(self):
+        self.assertEqual((81, ["|unix:///var/run/docker.sock|image"]),
+                         self.run_entry(self.setup, context="default", current="ssh://remote"))
+        for entry in (self.setup, self.linux):
+            with self.subTest(entry=entry):
+                self.assertEqual((81, ["|unix:///named.sock|image"]),
+                                 self.run_entry(entry, context="local", host="ssh://remote"))
+                self.assertEqual((81, ["|unix:///direct.sock|image"]),
+                                 self.run_entry(entry, host="unix:///direct.sock", current="ssh://remote"))
+
+    def test_cleanup_pins_the_active_socket_and_checks_daemon_before_listing(self):
+        calls = [f"|unix:///active.sock|{op}" for op in ("info", "container", "container")]
+        self.assertEqual((0, calls), self.run_entry(self.cleanup))
+        (self.store / "daemon").write_text("other")
+        self.assertEqual((1, calls[:1]), self.run_entry(self.cleanup))
 
 
 if __name__ == "__main__":

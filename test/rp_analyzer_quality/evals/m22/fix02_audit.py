@@ -233,7 +233,7 @@ def dispatch_checks(key: str, case: dict, observed: dict) -> dict:
             checksum = digest([old["job"], 1, row["seq"], old["snapshot"], row["path"], row["outcome"], None])
             same(row["checksum"], None if row["outcome"] == "unknown" else checksum, "settlement checksum")
 
-        # Only compare SQL instants. Recording a non-send can finish after expiry.
+        # Compare only SQL instants. Only the expiry probe settles its reserved launch.
         admitted, deadline = instant(old["admitted_at"]), instant(job["deadline"])
         start = instant(reserved["reserved_at"])
         check(admitted.tzinfo and admitted + timedelta(seconds=120) == instant(old["deadline"])
@@ -243,7 +243,7 @@ def dispatch_checks(key: str, case: dict, observed: dict) -> dict:
         check(observed["timing"]["sample_left"] <= (deadline - start).total_seconds(),
               "sample exceeds reserved SQL window")
         if not unresolved:
-            check(start <= instant(reserved["saved_at"]), "settled before reservation")
+            check(deadline <= instant(reserved["saved_at"]), "expiry settled before SQL deadline")
 
     def terminal():
         sql, prior = observed["sql"], observed["before"]

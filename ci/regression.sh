@@ -2,6 +2,7 @@
 # A clean checkout, preloaded dependency cache or wheelhouse, and local disposable Docker.
 set -eu
 umask 077
+. "$(dirname "$0")/local_docker.sh"
 mode=${1:-all}
 case "$mode" in
     all|linux) ;;
@@ -92,6 +93,8 @@ native() {
 # socket nor host credentials. Only it and PostgreSQL share a loopback device.
 linux_job() {
     : "${M2_A_WHEELS:?set M2_A_WHEELS to a read-only Linux wheel directory}"
+    step=docker
+    pin_local_docker
     image=${M2_A_IMAGE:-local/rp-m20:py312-arm}
     docker image inspect --format '{{.Id}}' "$image" > "$work/runtime-image"
     mkdir "$work/linux"
@@ -167,6 +170,7 @@ case "$mode" in
         if test "$mode" = guest; then
             login_file=/pg.env
         else
+            pin_local_docker
             store="$work/pg"
             sh "$pg" "$store" >"$work/store.log" 2>&1
             login_file="$store/pg.env"
