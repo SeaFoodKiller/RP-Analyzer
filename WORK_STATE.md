@@ -1,5 +1,26 @@
 # M3.1 · Work state · 20 December 2026
 
+## 当前交接
+
+**已完成一线执行，工程未通过。** 决策版本 T2 为 `cbe63eda7ed81561c43f14f83c42635ceba866ee`，本地交接 H 为该提交的文档子提交。没有推送、合并、部署或启动 M3.2。等待第二线 Architecture Review。原工作目录及两个独立受测检出不需要切换版本。
+
+| 工作包 | 退出结果 |
+| --- | --- |
+| A | PASS。冷安装和基线方法清单一致，研究版本已冻结 |
+| B | PASS。四族 48 个事件，96 份输入与 942 个检查点 |
+| C | PASS。普通成员读取四条真实失败，另有一次首败重试和一次调查接管 |
+| D | PASS。原次、范围、内容变更、读数和时限控制完成 |
+| E | PASS。B 与 C 仅词表不同 |
+| F | PASS。真实调用记录完整，保留一次未知送达，不补发 |
+| G | FAIL。主体误绑、交付范围、反证与报告复核四项待处理 |
+| H | PASS。两轮各 544/544 键独立评分及 Phoenix 回读，T2 的主差为 −5.21 个百分点 |
+
+没有未完成的实验键。含开发的全部模型尝试为 924 次，已知 1,470,985 个 Token，3 次用量未知，费用未知。请勿启动新调度器。T2 历史兼容性 43/43，T1 的 reopened 首次超时后原限额复验通过。报告评分器退出 1 表示有需要复核的关键告警，工程检查器退出 1 表示存在失败。下一条安全命令是在本分支根目录执行 `git diff --name-only HEAD^ HEAD`。可使用[运行指南](docs/phases/M3_1_RUNBOOK.md)中的 status 命令复核原账本。
+
+[联合交接](docs/phases/M3_1_HANDOFF.md) · [独立报告](docs/evaluation/M3_1_INDEPENDENT.md) · 证据目录 `/Users/nick/.codex/worktrees/m31/proof/cbe63eda7ed8`。以下是原始阶段记录，未完成数量只表示当时的进度。
+
+## Initial checkpoint
+
 Local branch `m3/3.1-log-understanding` in m31/rp-analyzer-agent. Analyzer B is `4363d693048ac64f10bc609a92e6c518f1a2991d`. MCS producer checkout is `3e7fe9fe614fe2e626ae763e67066646aaaccd67`, documentation child of `01a7db10710778dea0131a1d385e81744f53897c`. The earlier administrator exception is excluded. Dedicated loopback ports requested are 18931 for MCS, 18081 for RP and 16131 for Phoenix. Each disposable PostgreSQL and API chooses its own port.
 
 | Package | Owner, initial status and evidence |
@@ -42,3 +63,15 @@ T2 is the sole decision study irrespective of relative results. A fresh full 544
 ## Pre-freeze recheck · 20:53 CST
 
 The two-header counterexample initially associated the later amount with the first report revision. Bound each published amount and its code-point span to the corresponding header, tested both orders. Test plans cannot supply actions. The original assertion and same-revision account total now support the observation jointly, with conflict suppressing the amount and difference. Same-amount components cannot confirm or refute the total. Added more specific next checks for batches and exercise and kept the missing-receipt cases separate. Both archive and synthetic suites passed all eight public cases. See proof/parity/semantics-* and proof/second-analysis*. T1 30/30 service fault tests passed and the recorded first study has 496 entries, 403 complete sends and 6 in flight as of 20:53:37. T1 and T2 remain undisclosed. The study status command uses the first twelve characters of the corresponding tested commit in each output path.
+
+## T2 · 20:57 CST
+
+The decision study is frozen at T2 `cbe63eda7ed81561c43f14f83c42635ceba866ee`. Detached wheel installed in m31-verified/rp-analyzer-agent. Formal study `b5e3caf0bf7d88283785434fc8652f745bcf7b4463d1e948ebf8015142804bd5`. Only tested revision and wheel bytes differ between the two pre-execution manifests. See proof/cbe63eda7ed8/amendment.json. T1 sealed with 544 keys, 448 physical calls and 701,919 tokens. T1 recovered first revision but the second drill stopped before target with one unknown retry-link GET at charge 39. T1 controlled faults 30/30, legacy M3.0 replay 42/43 with a 45-second interruption timeout in reopened. Keep that evidence.
+
+T2 got 88/88 offline tests including grading controls, another 19/19 service tests, 8/8 real archived RP counterexamples, 8 producer controls and identical 942 checkpoint results. T2 compiled 553/553 older methods and passed the native PostgreSQL controls. Both dev and pilot are sealed at 96 entries and 64 physical calls, 96,584 tokens before confirm. No inspection of candidate outputs. For scheduler health, use `.venv/bin/python -B -m test.rp_analyzer_quality.m31.study status --out ../../m31/private/study-cbe63eda7ed8` from m31-verified/rp-analyzer-agent. The first T1 drill reached the original and then stopped in revision 2 on the clock guard, the second did not reach the forced interruption after a different receipt. Use a fresh isolated database for the T2 drill, then controlled service faults and compatibility. Only documentation changes follow T2.
+
+## 21:05 CST · formal execution closed
+
+T2 had one delivery_unknown at 21:00:57. At the completed stop all 300 existing debits and original rows reconciled. Waited 64.998 seconds and manually authorized the frozen transient recovery mode. Existing debit identities exactly preserved. Resumed the 148 unattempted slots only. T1 and T2 both finished their 544 keys with 448 dispatches each. T2 ended 21:05:14 with 447 matching model receipts, 1 unobserved reply and 702,954 known tokens. Retained the unknown as a failure. Study and debug totals are 924 attempts, 1,470,985 known tokens, 3 unknown usages and unknown USD cost. No more real sends. Independent grading can now access both sealed runs.
+
+At T2, all four live originals plus the J02 restored report committed with 507 charged HTTP reads. Replay matched all five consumer reports. 30/30 controlled service cases passed. 3,036 simulated HTTP entries reconcile to 2,343 worker reads and 693 report-view reads. 158 actions and 20 publications, 10 intentional preventions. One synthetic SDK POST, zero external calls from that suite. Evidence in proof/cbe63eda7ed8. Only the independent scoring, telemetry reconciliation, final legacy check and document handoff remain.

@@ -101,3 +101,14 @@ At `505c1ae33198110a7dd2519090b820982a57341b`, REC-01 and M22-R1 through R3 rema
 | M2-CO-08 | Verified scoped withdrawal, unknown sends, source comparison, stale-writer fencing and clock-order stops. No guarantee of an atomic external GET, snapshot consistency between checks or independently recoverable historical timing after withdrawal. |
 
 The Linux clock observation at `c4c16d4` remains unexplained. The first 13/14 and the later 14/14 are separately retained. A controlled reversal of 664,854 microseconds remains invalid. M2-CO-05, 07 and 09 are unchanged. No site, model, judge, deployment or later-phase work follows from this handoff.
+
+### M3.1 local evidence · 20 December 2026
+
+**In review** · Tested `cbe63eda7ed81561c43f14f83c42635ceba866ee` · [Joint handoff](M3_1_HANDOFF.md) · [Reproduction](M3_1_RUNBOOK.md)
+
+| Owner and trigger | Evidence and remaining limit |
+| --- | --- |
+| RP and recovery owners · M2-CO-02 and M2-CO-04 | Four isolated Cucumber failures with separate ordinary writer and reader identities, including a native passing retry. [Archived controls](../../test/rp_analyzer_quality/m31/test_rp_semantics.py) distinguish the original report total from the component. The application issues GETs. The MEMBER role does not establish platform-enforced read-only access. M21-R4 and M21-R5 remain open outside this sample. |
+| Runtime owner · M2-CO-06 and M2-CO-08 | The first candidate stopped before a forced interruption on CLOCK_UNCERTAIN. A second attempt stopped short of the intended marker after a pending retry-link read. Separate the local arm64 host and its emulated amd64 disposable database from the historic Linux result. Keep the clock and lease fences. Verify native database timing and load before any service sizing or availability claim. |
+| Investigation owner · before extending the log profile | A missing owner can hide opposition. Withhold comparisons on scoped loss while retaining unrelated observations. [Fault controls](../../test/rp_analyzer_quality/m31/faults/README.md) cover a parent and direct child steps. General nesting, an atomic RP snapshot and arbitrary report dialects remain unverified. |
+| Evaluation owner · before any change to the model decision | [Independent evaluation](../evaluation/M3_1_INDEPENDENT.md) uses synthetic inputs and a fixed rubric. Repeated calls and paired evidence deletions share events. Any follow-up informed by the revealed results needs new confirmation events. Separate credential provisioning, fee verification and company-data authorization remain outside this local experiment. |
