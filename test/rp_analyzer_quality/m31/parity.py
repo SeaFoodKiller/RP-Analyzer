@@ -26,7 +26,8 @@ from rp_analyzer_agent.understanding.contract import Visible, canonical, digest,
 from rp_analyzer_agent.understanding.interpret import interpret
 from rp_analyzer_agent.understanding.provider import empty_receipt
 
-FAMILIES = ("J02", "J03", "J12", "J19")
+INTENTS = {"J02": "variation adjustment", "J03": "source position",
+           "J12": "whole shares", "J19": "batch readiness"}
 
 
 def check(condition, reason: str):
@@ -96,6 +97,44 @@ def fixed_response(visible: Visible, ledger, result, source) -> str:
     return digest(json.loads(response))
 
 
+def check_spans(business: dict, owner: int, originals: dict[str, str]) -> int:
+    """Check half-open offsets against raw RP text, including the scenario prefix."""
+    check(business["coverage"] == "complete" and not business["fallback"], "incomplete interpretation")
+    intent, = [fact for fact in business["facts"] if fact["kind"] == "intent"]
+    title = f"item:{owner}"
+    check(intent["evidence_refs"] == [f"{title}:cp:0-{len(originals[title])}"], "intent misses scenario text")
+    spans = 0
+    for fact in business["facts"]:
+        for citation in fact["evidence_refs"]:
+            ref, extent = citation.split(":cp:")
+            start, end = map(int, extent.split("-"))
+            check(ref in originals and 0 <= start < end <= len(originals[ref]), "outside original observation")
+            spans += 1
+    return spans
+
+
+def check_capture(target: Target, pages: dict, ledger: ReplayLedger, visible: Visible, refs: dict) -> dict:
+    """Independently reconstruct permissible coordinates from the archive's original subtree."""
+    parent = target.original
+    owners = {r["id"] for path, r in pages.items() if "/item/" in path and r.get("parent") == parent}
+    check(len(owners) >= 4 and visible.coverage == "complete", "incomplete original hierarchy")
+    owners.add(parent)
+    originals = {f"item:{owner}": pages[f"/api/v1/{target.project}/item/{owner}"]["name"] for owner in owners}
+    paths = set()
+    for path, page in pages.items():
+        if "/log?" not in path or not any(f"filter.eq.item={o}&" in path for o in owners):
+            continue
+        paths.add(path)
+        for row in page["content"]:
+            originals[f"item:{row['itemId']}:page:{page['page']['number']}:log:{row['id']}"] = row.get("message")
+    observed = [e["path"] for e in ledger.entries if e["operation"] == "logs" and e["outcome"] == "ok"]
+    check(len(paths) == len(observed) and paths == set(observed), "original page coverage differs")
+    texts = visible.texts()
+    check(refs.keys() == texts.keys() and all(originals.get(refs[k]) == text for k, text in texts.items()),
+          "visible text differs from source")
+    return {refs[k]: text for k, text in texts.items()}
+
+
 def investigate_archive(locator: dict, pages: dict) -> dict:
     identity = pages["/api/users"]
     project, = identity["assignedProjects"]
@@ -117,9 +156,13 @@ def investigate_archive(locator: dict, pages: dict) -> dict:
     business = result["business"]
     check(business["context_digest"] == digest(visible.model_dump()), "context changed on interpretation")
     check({"expected", "actual"} <= {f["kind"] for f in business["facts"]}, "missing comparison")
+    originals = check_capture(target, pages, ledger, visible, refs)
+    spans = check_spans(business, target.original, originals)
     response = fixed_response(visible, ledger, result, source)
     return dict(business=business, cutoff=target.cutoff, fragments=len(visible.fragments),
-                coordinates=digest(refs), fixed_response=response,
+                limitations=result["report"]["limitations"], advice=result["report"]["nextCheck"],
+                hypotheses=[h.model_dump() for h in claims(result, "hypotheses")],
+                coordinates=digest(refs), fixed_response=response, spans=spans,
                 facts=[f.model_dump() for f in claims(result, "facts")]
                       + [Claim.model_validate(f).model_dump() for f in business["facts"]],
                 pages=[e["target"] for e in ledger.entries if e["operation"] == "logs"])
@@ -165,23 +208,33 @@ def check_publications(live: Path, name: str, loc: dict, replay: dict) -> int:
               f"{name} visible context differs")
         check(context["observations"] == replay["business"], f"{name} observations or decisions differ")
         check(report["facts"] == replay["facts"], f"{name} published facts or spans differ")
+        business = replay["business"]
+        check(report["hypotheses"] == replay["hypotheses"], "different hypotheses")
+        limitations = replay["limitations"] + business["omissions"] + [gap.replace(" ", "_") for gap in business["gaps"]]
+        if business["reason"]:
+            limitations.append(business["reason"])
+        check(set(limitations) == set(report["limitations"]), "different reported limitations")
+        check(report["next_check"] == (" ".join(business["next_check"]) or replay["advice"]), "different advice")
     return len(reports)
 
 
 def verify(lab: Path, live: Path | None, family: str | None = None) -> dict:
     locators = read(lab/"locators.json")
     results = {}
-    for name in (family,) if family else FAMILIES:
+    for name in (family,) if family else INTENTS:
         loc = locators[name]
         relative = loc["readback"]
         check(re.fullmatch(name + r"-[a-f0-9]{32}/readback\.json", relative)
               and (lab/relative).resolve() == lab.resolve()/relative, "invalid archive path")
         pages = read(lab/relative)
         replay = investigate_archive(loc, pages)
+        intent, = [f for f in replay["facts"] if f["kind"] == "intent"]
+        check(INTENTS[name] in intent["summary"].lower(), f"{name} missing specific intent")
         matched = check_publications(live, name, loc, replay) if live else 0
         results[name] = dict(matched_revisions=matched, context_digest=replay["business"]["context_digest"],
+                             coverage=replay["business"]["coverage"],
                              fragments=replay["fragments"], pages=len(replay["pages"]),
-                             facts=len(replay["facts"]), facts_sha256=digest(replay["facts"]),
+                             facts=len(replay["facts"]), spans=replay["spans"], facts_sha256=digest(replay["facts"]),
                              coordinates_sha256=replay["coordinates"], fixed_response_sha256=replay["fixed_response"])
         if name == "J02":
             results[name]["edited_contexts"] = check_retry_isolation(loc, pages, replay)
@@ -194,6 +247,6 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--live", type=Path, help="Read saved service receipts from this local directory")
     mode.add_argument("--archive-only", action="store_true", help="Replay without a service parity verdict")
-    parser.add_argument("--family", choices=FAMILIES)
+    parser.add_argument("--family", choices=INTENTS)
     args = parser.parse_args()
     print(json.dumps(verify(args.lab, args.live, args.family), indent=2))
