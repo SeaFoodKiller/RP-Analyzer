@@ -71,13 +71,13 @@ def measurement(value, default=""):
     return None
 
 
-def table_rows(text):
+def table_rows(text, *, required_columns=None):
     header = None
     for line in text.splitlines():
         if "|" not in line and "\t" not in line:
             continue
         cells = [x.strip() for x in re.split(r"[|\t]", line.strip().strip("|"))]
-        if any(role_name(c) for c in cells):
+        if (required_columns <= set(cells) if required_columns else any(role_name(c) for c in cells)):
             header = cells
         elif header and len(cells) == len(header) and len(set(header)) == len(header):
             yield dict(zip(header, cells))

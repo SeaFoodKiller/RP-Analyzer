@@ -221,7 +221,7 @@ def reported_totals(fragment):
                        dict(ref=fragment.ref, start=header.start(), end=match.end()))
     if not re.search(r"\bPublished VA\b", text, re.I):
         return
-    rows = list(table_rows(text))
+    rows = list(table_rows(text, required_columns={"report", "revision", "account", "total", "currency"}))
     if "{" in text:
         try:
             row = json.loads(text[text.index("{"):])

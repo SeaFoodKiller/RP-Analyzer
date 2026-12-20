@@ -181,3 +181,38 @@ class EvidenceChecks(TestCase):
         phases = [f["phase"] for f in interpret(v)["report"] if f["role"] == "observed"]
         self.assertEqual(phases, ["check #1", "check #2"])
         self.assertEqual(len([f for f in facts(v) if f[0] in ("order", "blocked_by")]), 0)
+
+    def test_plan_never_supports_request_or_confirmation(self):
+        plan = "Test plan — ACCT-01 requested exercise and confirmed."
+        v = view(plan, "ACCT-01 requested 4 lots.")
+        self.assertEqual([("request", "4")], [f for f in facts(v) if f[0] in ("request","confirmed")])
+        for role, word in [("request", "requested"), ("confirmed", "confirmed")]:
+            self.assertEqual(supports(datum(v, role=role, value=word, unit=""), v), "plan_only")
+
+    def test_total_conflict_removes_the_difference_and_preserves_raw(self):
+        assertion = "ACCT-01 VA account total R2 revision 2. Expected 900 HKD, actual 800 HKD."
+        observation = "Report R2 revision 2, 2026-02-01. ACCT-01 VA total 800 HKD. Component 800 HKD."
+        v = view(observation, assertion)
+        result = interpret(v)
+        def refs(stage):
+            actual = next(f for f in result[stage] if f["role"] == "actual")
+            return {e["ref"] for e in actual["evidence"]}
+        self.assertEqual(refs("raw"), {"s1"})
+        self.assertEqual(refs("verified"), {"s0","s1"})
+        contrary = observation.replace("total 800", "total 801")
+        conflict = facts(view(contrary, assertion))
+        self.assertIn(("conflict", "contradictory observations"), conflict)
+        self.assertFalse({r for r, _ in conflict} & {"actual","derived"})
+        for adjacent in (observation.replace("Component 800","Component 801"),
+                         contrary.replace("ACCT-01", "ACCT-02"), contrary.replace("R2", "R1"),
+                         contrary.replace("revision 2", "revision 1"), contrary.replace("HKD","USD")):
+            self.assertIn(("derived", "-100"), facts(view(adjacent, assertion)))
+
+    def test_structured_counterevidence_uses_the_total_only(self):
+        check = "ACCT-01 VA account total R2 revision 2. Expected 900 HKD, actual 800 HKD."
+        for statement in [
+            'Published VA {"report":2,"revision":2,"account":"ACCT-01","total":"801","component":"800","currency":"HKD"}',
+            "Published VA\nreport|revision|account|total|component|currency\n2|2|ACCT-01|801|800|HKD",
+        ]:
+            self.assertIn(("conflict","contradictory observations"), facts(view(statement, check)))
+            self.assertIn(("derived","-100"), facts(view(statement.replace("801","800"), check)))
