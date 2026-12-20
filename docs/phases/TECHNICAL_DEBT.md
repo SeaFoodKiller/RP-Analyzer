@@ -1,6 +1,6 @@
 # RP Analyzer · Technical debt and site checks
 
-[Roadmap](README.md) · [M2 work orders](M2_TASKS.md) · [Integrated baseline](https://github.com/SeaFoodKiller/RP-Analyzer/pull/4) · Updated 2026-12-19 · [M2 carryover](#m2-carryover)
+[Roadmap](README.md) · [M2 work orders](M2_TASKS.md) · [Integrated baseline](https://github.com/SeaFoodKiller/RP-Analyzer/pull/4) · Updated 2026-12-20 · [M2 carryover](#m2-carryover)
 
 At the start of a work order, check the trigger for each open item. In the handoff, update affected entries with the tested revision, a regression test and independent evidence. Mark a fix **In review** until reviewed. Keep closed IDs for traceability. Unrelated work can proceed.
 
@@ -85,4 +85,8 @@ At `505c1ae33198110a7dd2519090b820982a57341b`, REC-01 and M22-R1 through R3 rema
 
 **M2-L2-01 and M2-L2-02 · In review.** At `c4c16d4`, local Docker operations use the validated socket and both expiry probes require a settlement at or after the effective SQL deadline. See the [follow-up handoff](M2_L2_HANDOFF.md) and [independent evaluation](../evaluation/M2_L2_INDEPENDENT.md). M2-CO-05 still requires both site runs. M2-CO-08 retains its transport limits. The expiry changes affect evaluation only.
 
-**Linux clock ordering · Open observation.** The first FIX-04 Linux run at `c4c16d4` failed 1 of 14 checks after SQL and worker timestamps moved backward. An isolated rerun passed all 14. The runtime owner should check clock behavior on the target Runner during M2-CO-05. Keep the failed sample and strict ordering check until the cause is known.
+#### M2-CO-10 · Linux clock ordering · Open
+
+The [first Linux FIX-04 run](M2_L2_HANDOFF.md#evidence) at `c4c16d4` passed 13/14. In `denied_distinct_review_a_intact`, the SQL timestamp for reservation 21 was 664,854 microseconds earlier than the settlement of request 20. Worker timestamps also moved backward. An isolated rerun at the same revision passed 14/14. The cause remains unknown. Keep both results and the strict ordering check.
+
+The recovery owner will cover this in **M3.0-D, test D04** while other work proceeds in parallel. Reproduce the backward step in a controlled recovery test and compare it with an ordered run. Verify that the time reversal cannot extend a lease, restore budget or permit publication of an unverified report. The runtime owner will also check the target Runner during M2-CO-05. Keep this item open pending independent evidence and a documented disposition of the timing risk.
