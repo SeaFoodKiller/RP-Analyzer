@@ -102,7 +102,7 @@ def run_one(settings: Settings, emit: Callable[[dict], None]) -> bool:
             except Stop as error:
                 if str(error) in ("paused", "stale"):
                     return True
-                reason = str(error).upper()
+                reason = "ACCESS_REVOKED" if str(error) == "denied" else str(error).upper()
             except (ValueError, TypeError, AttributeError, KeyError, IndexError, OverflowError):
                 reason = "INCOMPATIBLE"
             except psycopg.Error:

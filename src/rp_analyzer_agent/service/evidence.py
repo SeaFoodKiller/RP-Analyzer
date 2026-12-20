@@ -86,7 +86,13 @@ class ProjectSource(RPSource):
             if step.get("operation") == "logs" and step["itemId"] in lost:
                 step.update(outcome="denied", refs=[], coverage=unknown_coverage())
         state["reader_state"] = self.snapshot()
-        state.update(claims=[], decisions=[])
+        # Preserve the graph's original approval of independent claims. Neither
+        # earlier decisions nor references for a withdrawn owner may reappear.
+        visible = {item["id"] for item in state["evidence"]}
+        state["claims"] = [claim for claim in state["claims"]
+                           if set(claim["support"] + claim["oppose"]) <= visible]
+        retained = {claim["id"] for claim in state["claims"]}
+        state["decisions"] = [d for d in state["decisions"] if d["claimId"] in retained]
 
 
 def current_project(db, settings: Settings, row: dict) -> Project:
@@ -142,7 +148,18 @@ def compare_sources(ledger: ServiceLedger, reader: ProjectReader, purpose: str) 
     entries = ledger.journal()
     denied = {e["target"] for e in entries if e["operation"] == "logs" and e["outcome"] == "denied"
               and e["response"] == {"status": 403}}
-    for entry in observed(entries):
+    # A worker may have died between persisting a changed response and
+    # retiring the revision. Later matching GETs cannot erase that conflict.
+    originals = observed(entries)
+    if purpose == "resume":
+        pinned = {e["path"]: digest(e["response"]) for e in originals}
+        for entry in entries:
+            if entry["purpose"] in ("resume", "publish") and entry["operation"] != "identity":
+                if entry["outcome"] == "ok":
+                    ensure(pinned.get(entry["path"]) == digest(entry["response"]), "SOURCE_CHANGED")
+                elif entry["outcome"] in ("not_found", "invalid", "invalid_binding"):
+                    raise Stop("SOURCE_CHANGED")
+    for entry in originals:
         operation = entry["operation"]
         if operation == "logs" and entry["target"] in denied:
             continue
