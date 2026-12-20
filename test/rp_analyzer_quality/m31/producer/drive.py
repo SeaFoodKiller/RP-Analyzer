@@ -27,7 +27,7 @@ def checkpoint(log: TestLog, step: int) -> Record:
         log.batch(step, state)
     elif run.family == "J12":
         log.exercise(step, state)
-    result = dict(fragments=log.fragments[before:])
+    result = {"fragments": log.fragments[before:]}
     if step == 4:
         result.update({k: run.receipt["assertion"][k] for k in ("expected", "actual", "unit")})
         result.update(run_ref=run.client.run, revision=str(state["revision"]))

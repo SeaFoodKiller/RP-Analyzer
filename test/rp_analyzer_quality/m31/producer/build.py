@@ -15,9 +15,21 @@ from drive import checkpoint
 from logs import TestLog, require
 from recipes import DEV, TITLES, Record
 
-COLUMNS = "case_id split family event view source_group style input_sha256 gold_sha256 gold_units".split()
+COLUMNS = [
+    "case_id",
+    "split",
+    "family",
+    "event",
+    "view",
+    "source_group",
+    "style",
+    "input_sha256",
+    "gold_sha256",
+    "gold_units",
+]
 PRIVATE = re.compile(
-    r"\b(?:J02|J03|J12|J19|dev|pilot|confirm|rich|limited|fault|counterfactual|force_quote)\b", re.I
+    r"\b(?:J02|J03|J12|J19|dev|pilot|confirm|rich|limited|fault|counterfactual|force_quote)\b",
+    re.IGNORECASE,
 )
 
 
@@ -61,13 +73,13 @@ def operation_signature(receipt: Record) -> Record:
             decisions.append(frame["gives"][cmd["request"]]["status"])
         elif cmd["op"] == "deliver":
             decisions.append([cmd["leg"], cmd.get("result", "OK")])
-    return dict(
-        family=family,
-        sequence=[c["op"] for c in commands],
-        states=decisions,
-        operands=parameters,
-        checkpoint=receipt["assertion"]["seq"],
-    )
+    return {
+        "family": family,
+        "sequence": [c["op"] for c in commands],
+        "states": decisions,
+        "operands": parameters,
+        "checkpoint": receipt["assertion"]["seq"],
+    }
 
 
 def visible_pair(log: TestLog) -> dict[str, Record]:
@@ -79,7 +91,7 @@ def visible_pair(log: TestLog) -> dict[str, Record]:
     paired = {}
     for view in ("rich", "limited"):
         fragments = [f for f in log.fragments if view == "rich" or f["ref"] not in erased]
-        visible = dict(scenario=TITLES[family], coverage="complete", fragments=fragments)
+        visible = {"scenario": TITLES[family], "coverage": "complete", "fragments": fragments}
         require(fragments[-1]["kind"] == "assertion", "missing assertion")
         require(not PRIVATE.search(canonical(visible).decode()), "private label in visible input")
         paired[view] = visible
@@ -108,7 +120,7 @@ def build(out: Path, held: Record | None) -> None:
     out.mkdir(mode=0o700)
     (out / "inputs").mkdir()
     (out / "events").mkdir()
-    (out / "plan.json").write_bytes(canonical(dict(events=events, templates=templates)))
+    (out / "plan.json").write_bytes(canonical({"events": events, "templates": templates}))
     lab = verified_lab()
     fingerprints, inputs, run_ids = set(), set(), set()
     with (out / "inputs.csv").open("x", newline="") as table:
@@ -129,16 +141,16 @@ def build(out: Path, held: Record | None) -> None:
                 inputs.add(sha)
                 (out / "inputs" / f"{case_id}.json").write_bytes(data)
                 writer.writerow(
-                    dict(
-                        case_id=case_id,
-                        split=split,
-                        family=family,
-                        event=event,
-                        view=view,
-                        source_group=record["source_group"],
-                        style=record["style"],
-                        input_sha256=sha,
-                    )
+                    {
+                        "case_id": case_id,
+                        "split": split,
+                        "family": family,
+                        "event": event,
+                        "view": view,
+                        "source_group": record["source_group"],
+                        "style": record["style"],
+                        "input_sha256": sha,
+                    }
                 )
             table.flush()
     # Outside study slots, test the same visible account discrepancy with a distinct quote history.

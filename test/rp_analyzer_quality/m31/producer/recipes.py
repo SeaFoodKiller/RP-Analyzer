@@ -17,24 +17,24 @@ TITLES = {
 
 DEV = {
     "J02": [
-        dict(style="narrative", carry=1, new=1, lag="effective", version=2),
-        dict(style="table", carry=2, new=1, lag="known", version=3, applied=True),
-        dict(style="json", carry=1, new=3, lag="none", version=2, applied=True),
+        {"style": "narrative", "carry": 1, "new": 1, "lag": "effective", "version": 2},
+        {"style": "table", "carry": 2, "new": 1, "lag": "known", "version": 3, "applied": True},
+        {"style": "json", "carry": 1, "new": 3, "lag": "none", "version": 2, "applied": True},
     ],
     "J03": [
-        dict(style="narrative", parts=[4, 6], request=[1], replies=[]),
-        dict(style="json", parts=[4, 6], request=[1], replies=[1]),
-        dict(style="dsl", parts=[4, 6], request=[1], replies=[-1]),
+        {"style": "narrative", "parts": [4, 6], "request": [1], "replies": []},
+        {"style": "json", "parts": [4, 6], "request": [1], "replies": [1]},
+        {"style": "dsl", "parts": [4, 6], "request": [1], "replies": [-1]},
     ],
     "J19": [
-        dict(style="narrative", checks=["IF", "17:10", "IF", "bad", "IF"]),
-        dict(style="table", checks=["IF", "17:10", "IF"]),
-        dict(style="dsl", checks=["IF", "start", "IF", "17:10", "IF"], noise=96),
+        {"style": "narrative", "checks": ["IF", "17:10", "IF", "bad", "IF"]},
+        {"style": "table", "checks": ["IF", "17:10", "IF"]},
+        {"style": "dsl", "checks": ["IF", "start", "IF", "17:10", "IF"], "noise": 96},
     ],
     "J12": [
-        dict(style="narrative", held=6, exercised=5, fix="120.50", receipt="OK"),
-        dict(style="table", held=6, exercised=5, fix="100.50", receipt="DELAY"),
-        dict(style="json", held=7, exercised=3, fix="114.25", receipt="LOST"),
+        {"style": "narrative", "held": 6, "exercised": 5, "fix": "120.50", "receipt": "OK"},
+        {"style": "table", "held": 6, "exercised": 5, "fix": "100.50", "receipt": "DELAY"},
+        {"style": "json", "held": 7, "exercised": 3, "fix": "114.25", "receipt": "LOST"},
     ],
 }
 
@@ -57,7 +57,7 @@ def quote_commands(journey: Journey, params: Record) -> tuple[list[Record], int,
     if params.get("counterfactual"):
         tape[-1]["force_quote"] = "V1"
     if params["version"] == 3:
-        tape.append(dict(op="report_correct", report=2, reason="Reissue daily positions"))
+        tape.append({"op": "report_correct", "report": 2, "reason": "Reissue daily positions"})
     return tape, 12, 15
 
 
@@ -66,7 +66,7 @@ def transfer_commands(journey: Journey, params: Record) -> tuple[list[Record], i
     tape[5]["lots"] = sum(params["parts"])
     tape[6]["parts"] = params["parts"]
     requests = [dict(tape[7], request=f"G{i}", leg=f"M6:B:{i}") for i in params["request"]]
-    decisions = [dict(op="take", request=f"G{abs(i)}", accept=i > 0) for i in params["replies"]]
+    decisions = [{"op": "take", "request": f"G{abs(i)}", "accept": i > 0} for i in params["replies"]]
     return tape[:7] + requests + decisions + tape[8:11], 7, 7 + len(requests)
 
 
@@ -75,18 +75,18 @@ def batch_commands(journey: Journey, params: Record) -> tuple[list[Record], int,
     first_if = True
     for operation in params["checks"]:
         if operation == "IF":
-            command = dict(op="check", scope="IF", dependencies=["FO"])
+            command = {"op": "check", "scope": "IF", "dependencies": ["FO"]}
             if first_if:
                 command["gate"] = params.get("gate", "17:00:00")
                 first_if = False
         elif ":" in operation:
-            command = dict(op="clock", at=operation + ":00")
+            command = {"op": "clock", "at": operation + ":00"}
         elif operation == "bad":
-            command = dict(op="check", scope="FO", valid=False)
+            command = {"op": "check", "scope": "FO", "valid": False}
         elif operation == "release":
-            command = dict(op="check", scope="FO")
+            command = {"op": "check", "scope": "FO"}
         else:
-            command = dict(op="check", scope="FO", action=operation)
+            command = {"op": "check", "scope": "FO", "action": operation}
         tape.append(command)
     return tape, 17, len(tape) - 1
 
@@ -97,7 +97,7 @@ def exercise_commands(journey: Journey, params: Record) -> tuple[list[Record], i
     tape[6]["value"] = params["fix"]
     tape[-1].update(result=params["receipt"], ref="F1")
     if params.get("confirm"):
-        tape.append(dict(op="confirm_delivery", ref="F1"))
+        tape.append({"op": "confirm_delivery", "ref": "F1"})
     return tape, 5, 10
 
 

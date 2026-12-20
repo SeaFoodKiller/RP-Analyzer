@@ -57,19 +57,19 @@ class Execution:
         self.family = event.split("-")[1]
         commands, self.given, self.when = instructions(journey, self.family, params)
         self.client = client_type()
-        self.receipt = dict(
-            event=event,
-            parameters=params,
-            style=params["style"],
-            mcs_sha=MCS_SHA,
-            run_ref=self.client.run,
-            source_group=digest(commands),
-            commands=commands,
-            responses=[],
-            snapshots={},
-            sources={},
-            removed_refs=[],
-        )
+        self.receipt = {
+            "event": event,
+            "parameters": params,
+            "style": params["style"],
+            "mcs_sha": MCS_SHA,
+            "run_ref": self.client.run,
+            "source_group": digest(commands),
+            "commands": commands,
+            "responses": [],
+            "snapshots": {},
+            "sources": {},
+            "removed_refs": [],
+        }
         self.end = len(commands)
 
     def advance(self, until: int) -> Record:
@@ -80,7 +80,7 @@ class Execution:
             seq = len(record["responses"])
             if self.family == "J19" and seq == 7 and cmd["op"] == "exercise":
                 # The pinned J19 journey deliberately attempts a forbidden FO exercise.
-                if ack != dict(ok=False, code="MANUAL_NOT_APPLICABLE", seq=7):
+                if ack != {"ok": False, "code": "MANUAL_NOT_APPLICABLE", "seq": 7}:
                     raise RuntimeError("unexpected FO exercise outcome")
                 state = self.client.state(seq)
                 if state != record["snapshots"]["6"]:

@@ -51,7 +51,7 @@ class TestLog:
     ) -> None:
         ref = "s" + str(len(self.fragments) + 1)
         text = describe(self.r["style"], label, prose, fields, self.templates)
-        self.fragments.append(dict(ref=ref, kind=kind, text=text))
+        self.fragments.append({"ref": ref, "kind": kind, "text": text})
         self.r["sources"][ref] = paths
         if removable:
             self.r["removed_refs"].append(ref)
@@ -62,7 +62,7 @@ class TestLog:
         require(control == actual and expected != actual, "invalid comparison or control")
         if self.control:
             expected = control
-        values = dict(subject=subject, expected=expected, actual=actual, unit=unit)
+        values = {"subject": subject, "expected": expected, "actual": actual, "unit": unit}
         self.r["assertion"] = dict(**values, control=control, seq=self.run.end)
         text = "{subject}. Expected {expected} {unit}, actual {actual} {unit}."
         if unit == "status":
@@ -172,9 +172,11 @@ class TestLog:
             added = (price - Decimal(state["trades"]["M02"]["input"]["price"])) * self.p["new"]
             return number((carried + added) * unit)
 
-        self.r["construction"] = dict(
-            test_quote=test_quote, control_quote=applied, basis=["quotes.V0", "trades.M02.input.price"]
-        )
+        self.r["construction"] = {
+            "test_quote": test_quote,
+            "control_quote": applied,
+            "basis": ["quotes.V0", "trades.M02.input.price"],
+        }
         self.compare(
             f"A-HOUSE VA account total R{version} revision {version}",
             va(selected),
@@ -335,7 +337,7 @@ class TestLog:
             if step == 2 and self.p.get("noise"):
                 noise = "\n".join(f"printer {n} heartbeat ok" for n in range(self.p["noise"]))
                 ref = "s" + str(len(self.fragments) + 1)
-                self.fragments.append(dict(ref=ref, kind="log", text=noise))
+                self.fragments.append({"ref": ref, "kind": "log", "text": noise})
                 self.r["sources"][ref] = ["parameters.noise"]
             return
         task = state["tasks"]["IF"]
