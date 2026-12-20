@@ -77,7 +77,7 @@ class Project(Identity):
             exclude.update(("log_profile", "approved_study"))
         fields = self.model_dump(exclude=exclude)
         if self.log_profile != "off":
-            fields["interpretation_version"] = "original-log-v1"
+            fields["interpretation_version"] = "original-log-v2"
         return fields
 
 

@@ -135,7 +135,7 @@ def check_capture(target: Target, pages: dict, ledger: ReplayLedger, visible: Vi
     return {refs[k]: text for k, text in texts.items()}
 
 
-def investigate_archive(locator: dict, pages: dict) -> dict:
+def investigate_archive(locator: dict, pages: dict, *, expect_conflict=False) -> dict:
     identity = pages["/api/users"]
     project, = identity["assignedProjects"]
     launch = pages[f"/api/v1/{project}/launch/{locator['launch_id']}"]
@@ -155,7 +155,11 @@ def investigate_archive(locator: dict, pages: dict) -> dict:
     log_context.interpret_authorized(ledger, SimpleNamespace(log_profile="A"), {}, result, source, only_local=True)
     business = result["business"]
     check(business["context_digest"] == digest(visible.model_dump()), "context changed on interpretation")
-    check({"expected", "actual"} <= {f["kind"] for f in business["facts"]}, "missing comparison")
+    kinds = {f["kind"] for f in business["facts"]}
+    if expect_conflict:
+        check("conflict" in kinds and not kinds & {"actual", "derived"}, "unresolved conflict")
+    else:
+        check({"expected", "actual"} <= kinds, "missing comparison")
     originals = check_capture(target, pages, ledger, visible, refs)
     spans = check_spans(business, target.original, originals)
     response = fixed_response(visible, ledger, result, source)
@@ -179,7 +183,7 @@ def check_retry_isolation(locator: dict, pages: dict, original: dict) -> dict:
         record, = [r for path, page in changed.items() if "/log?" in path for r in page["content"]
                    if r["itemId"] in children and "actual 800 HKD" in r.get("message", "")]
         record["message"] = record["message"].replace("actual 800 HKD", "actual 801 HKD")
-        replay = investigate_archive(locator, changed)
+        replay = investigate_archive(locator, changed, expect_conflict=role == "original")
         if role == "retry":
             check(not set(original["pages"]) & (children | {parent}), "read retry logs")
             check(replay == original, "retry changed original")

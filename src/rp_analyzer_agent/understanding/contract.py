@@ -27,6 +27,12 @@ class Fragment(Contract):
     text: str = Field(min_length=1, max_length=512_000)
 
 
+def is_plan(fragment: Fragment) -> bool:
+    """A test writer's plan is not a system event, even if logged at INFO."""
+    return fragment.kind in ("step", "heading", "plan") or bool(re.match(
+        r"\s*(?:(?:test|scenario)\s+(?:plan|objective|intent)|planned|测试计划|测试目标)\b", fragment.text, re.I))
+
+
 class Visible(Contract):
     scenario: str = Field(min_length=1, max_length=512)
     coverage: Literal["complete", "partial", "denied", "empty", "timeout", "invalid", "unavailable", "changed"]

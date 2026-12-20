@@ -193,7 +193,15 @@ def interpret_authorized(ledger, project, row, result, source, *, only_local=Fal
         if citations:
             facts.append(dict(claim_id=f"observation:{len(facts)+1}", kind=role, summary=summary,
                               evidence_refs=citations))
+    next_check = report["next_check"]
+    if any(f["kind"] == "conflict" for f in facts):
+        next_check = ["Compare the cited source record and assertion at the same revision before using either amount."]
+    elif not next_check and any(f["kind"] == "actual" for f in facts):
+        if re.search(r"exercise|行权", visible.scenario, re.I):
+            next_check = ["Check the whole-share rounding rule against the original delivery allocation."]
+        elif re.search(r"readiness|\bCCD\b", visible.scenario, re.I):
+            next_check = ["Compare the failed check's blocker list with the upstream status in the same CCD cycle."]
     result["business"] = dict(facts=facts, context_digest=digest(visible.model_dump()), profile=arm,
                               omissions=omissions, coverage=report["coverage"], reason=report["reason"],
-                              fallback=report["fallback"], gaps=report["gaps"], next_check=report["next_check"],
+                              fallback=report["fallback"], gaps=report["gaps"], next_check=next_check,
                               decisions=report["dropped"])

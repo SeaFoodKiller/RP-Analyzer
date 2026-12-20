@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 import json
 import re
 
-from .contract import INSTRUCTION, Visible
+from .contract import INSTRUCTION, Visible, is_plan
 
 NUMBER = r"[-+−]?\d+(?:,\d{3})*(?:\.\d+)?"
 UNIT = r"HKD|USD|CNY|RMB|港元|港币|张|股|shares?|lots?|contracts?|points?"
@@ -132,9 +132,9 @@ def explicit(visible: Visible) -> list[dict]:
     rows = []
     if not visible.fragments:
         return rows
-    names = {s for f in visible.fragments if (s := subject(f.text)) and re.fullmatch(ACCOUNT, s)}
+    names = {s for f in visible.fragments if not is_plan(f) and (s := subject(f.text)) and re.fullmatch(ACCOUNT, s)}
     sole = next(iter(names)) if len(names) == 1 else ""
-    support = next((span(f.ref, f.text) for f in visible.fragments if sole and sole in f.text), None)
+    support = next((span(f.ref, f.text) for f in visible.fragments if not is_plan(f) and sole and sole in f.text), None)
 
     def add(role, who, value, unit="", when="", extra=None):
         if value and who:
@@ -145,7 +145,7 @@ def explicit(visible: Visible) -> list[dict]:
     add("intent", subject(visible.scenario) or "test", visible.scenario)
     for f in visible.fragments:
         text = f.text
-        if f.kind in ("step", "heading") or INSTRUCTION.search(text):
+        if is_plan(f) or INSTRUCTION.search(text):
             continue
         cite = span(f.ref, text)
         who = subject(text) or sole
@@ -177,6 +177,8 @@ def explicit(visible: Visible) -> list[dict]:
             add("observed", who or "status", match[0], "", phase(text), extra)
         for role, term in PREDICATES.items():
             if (m := re.search(term, text, re.I)) and not NEGATED.search(text):
+                if role == "request" and re.fullmatch(r"exercise", m[0], re.I) and f.kind != "request":
+                    continue
                 amount = re.search(rf"({NUMBER})\s*(?:of those )?({UNIT})\b", text, re.I)
                 if role == "request" and amount:
                     route = re.search(r"\bfrom [A-Z] to [A-Z]\b", text)

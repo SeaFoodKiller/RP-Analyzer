@@ -1,12 +1,13 @@
 """Support requires a location, an observation role and a consistent business scope."""
 
 from decimal import localcontext
+import json
 import re
 
 from .baseline import (
-    ACCOUNT, FIELDS, NEGATED, PREDICATES, STATUS, UNIT, comparisons, number, phase, subject, unit_name,
+    ACCOUNT, FIELDS, NEGATED, NUMBER, PREDICATES, STATUS, UNIT, comparisons, number, phase, subject, table_rows, unit_name,
 )
-from .contract import EXCLUDED, INSTRUCTION, Visible, digest
+from .contract import EXCLUDED, INSTRUCTION, Visible, digest, is_plan
 
 FORBIDDEN = re.compile(r"root cause|wrong price|because|caused by|incorrect price|price error|用错|根因|定价错误|由于|公司行动", re.I)
 TOKEN = re.compile(r"[\w .,:#+%/()×+−=-]{1,112}")
@@ -57,7 +58,7 @@ def supported_comparison(fact, pieces, texts, fact_scope):
         return False
     for citation, piece in zip(fact["evidence"], pieces):
         full = texts[citation["ref"]]
-        if (not any(f.ref == citation["ref"] and f.kind not in ("step", "heading") for f in fact_scope)
+        if (not any(f.ref == citation["ref"] and not is_plan(f) for f in fact_scope)
                 or NEGATED.search(full)):
             continue
         if not contains(piece, value) or not re.search(rf"(?<!\w)({FIELDS[role]})(?![A-Za-z])", piece, re.I):
@@ -107,6 +108,9 @@ def supports(fact, visible):
         return "unsafe_field"
     if not consistent_subject(who, cited, role) or when and not contains(cited, when):
         return "wrong_scope"
+    if role != "intent" and any(is_plan(f) and any(e["ref"] == f.ref for e in fact["evidence"])
+                                for f in visible.fragments):
+        return "plan_only"
     if role == "gap":
         return None if any(value == key and re.search(signal, cited, re.I)
                            and not re.search(proof, "\n".join(texts.values()), re.I)
@@ -116,14 +120,14 @@ def supports(fact, visible):
     if unit and (not re.fullmatch(UNIT, unit, re.I) or not contains(cited, unit)):
         return "wrong_unit"
     if role in ("expected", "actual"):
-        if not any(e["ref"] in {f.ref for f in visible.fragments if f.kind not in ("step", "heading")}
+        if not any(e["ref"] in {f.ref for f in visible.fragments if not is_plan(f)}
                    for e in fact["evidence"]):
             return "plan_only"
         return None if supported_comparison(fact, pieces, texts, visible.fragments) else "unsupported_role"
     if role == "intent":
         return None if (any(e["ref"] == "scenario" for e in fact["evidence"])
                         and contains(visible.scenario, value)) else "no_intent"
-    if all(e["ref"] in {"scenario", *(f.ref for f in visible.fragments if f.kind in ("step", "heading"))}
+    if all(e["ref"] in {"scenario", *(f.ref for f in visible.fragments if is_plan(f))}
            for e in fact["evidence"]):
         return "plan_only"
     if role == "entity":
@@ -144,7 +148,7 @@ def supports(fact, visible):
         # Do not join a subject from one event to an unrelated state from another.
         if not any(contains(piece, value) and consistent_subject(who, piece, role)
                    and (not when or contains(piece, when))
-                   and any(f.ref == e["ref"] and f.kind not in ("step", "heading") for f in visible.fragments)
+                   and any(f.ref == e["ref"] and not is_plan(f) for f in visible.fragments)
                    for e, piece in zip(fact["evidence"], pieces)):
             return "cross_event"
         if len(set(re.findall(ACCOUNT, full))) > 1:
@@ -153,6 +157,9 @@ def supports(fact, visible):
             return "ambiguous_leg"
     if role in PREDICATES:
         term = PREDICATES[role]
+        if (role == "request" and value.lower() == "exercise"
+                and not re.search(r"requested|submitted", cited, re.I)):
+            return "stage_missing"
         if not re.search(term, cited, re.I):
             return "stage_missing"
         if role == "effective" and re.search(r"request|accepted|pending|确认|申请", full, re.I):
@@ -199,10 +206,71 @@ def supports(fact, visible):
     return "unverified_relation"
 
 
+def reported_totals(fragment):
+    """Read the published total, never the component or the test's calculation."""
+    text = fragment.text
+    if (is_plan(fragment) or EXCLUDED.search(text) or INSTRUCTION.search(text)
+            or NEGATED.search(text) or re.search(r"\b(?:old|prior|stale|retry|previous)\b", text, re.I)):
+        return
+    header = re.search(r"\bReport\s+(R\d+\s+revision\s+\d+)\b", text, re.I)
+    if header:
+        for match in re.finditer(
+                rf"({ACCOUNT})\s+VA (?:account )?total\s*[=:]?\s*({NUMBER})\s*({UNIT})\b", text):
+            if match.start() >= header.end():
+                yield (match[1], header[1], number(match[2]), unit_name(match[3]),
+                       dict(ref=fragment.ref, start=header.start(), end=match.end()))
+    if not re.search(r"\bPublished VA\b", text, re.I):
+        return
+    rows = list(table_rows(text))
+    if "{" in text:
+        try:
+            row = json.loads(text[text.index("{"):])
+            if isinstance(row, dict):
+                rows.append(row)
+        except (ValueError, RecursionError):
+            return
+    for row in rows:
+        account, amount = str(row.get("account", "")), number(str(row.get("total", "")))
+        currency = str(row.get("currency", ""))
+        report, rev = str(row.get("report", "")), str(row.get("revision", ""))
+        if (re.fullmatch(ACCOUNT, account) and amount is not None and re.fullmatch(UNIT, currency)
+                and report.isdecimal() and rev.isdecimal()):
+            yield (account, f"R{report} revision {rev}", amount, unit_name(currency),
+                   dict(ref=fragment.ref, start=0, end=len(text)))
+
+
+def corroborate_totals(visible, rows, values, refs):
+    """Bind the assertion's account and revision before adding independent support or opposition."""
+    texts = visible.texts()
+    keys = set()
+    for fact in rows:
+        for citation in fact["evidence"]:
+            text = texts[citation["ref"]]
+            if not re.search(r"\bVA (?:account )?total\b", text, re.I) or not list(comparisons(text)):
+                continue
+            for account in re.findall(ACCOUNT, text):
+                if contains(fact["subject"], account) and phase(text):
+                    keys.add((account, phase(text).casefold(), unit_name(fact["unit"])))
+    if len(keys) != 1:
+        return
+    for fragment in visible.fragments:
+        for account, rev, value, currency, citation in reported_totals(fragment):
+            if (account, rev.casefold(), currency) not in keys:
+                continue
+            values["actual"].add((value, currency))
+            refs.append(citation)
+            for fact in rows:
+                if (fact["role"] == "actual" and number(fact["value"]) == value
+                        and citation not in fact["evidence"]):
+                    fact["evidence"] = [*fact["evidence"], citation]
+
+
 def review(visible: Visible, raw: list[dict]):
     approved, rejected, groups = [], [], {}
     seen = set()
-    for fact in raw:
+    for candidate in raw:
+        # Verified citations may be expanded. Keep the raw proposal and the dispatch receipt immutable.
+        fact = candidate.copy()
         reason = supports(fact, visible)
         # A narrow quotation may omit a printed row heading. Extend only
         # within the same short, single observation and revalidate every field.
@@ -236,13 +304,14 @@ def review(visible: Visible, raw: list[dict]):
                 continue
             if when and phase(f.text) and phase(f.text) != when:
                 continue
-            if f.kind in ("step", "heading") or INSTRUCTION.search(f.text) or EXCLUDED.search(f.text):
+            if is_plan(f) or INSTRUCTION.search(f.text) or EXCLUDED.search(f.text):
                 continue
             for role, val, unit, owner in comparisons(f.text):
                 if owner and not contains(who, owner):
                     continue
                 values[role].add((number(val) if number(val) is not None else val, unit_name(unit)))
                 refs.append(dict(ref=f.ref, start=0, end=len(f.text)))
+        corroborate_totals(visible, rows, values, refs)
         if any(len(v) > 1 for v in values.values()):
             clashes.append(dict(role="conflict", subject=who, value="contradictory observations",
                                 unit="", phase=when, evidence=refs))
