@@ -12,7 +12,7 @@ def interpret(original: Visible, arm="A", send=None) -> dict:
     selected, mapping, omissions = select(original)
     if arm == "A":
         receipt = empty_receipt() | dict(raw=explicit(selected))
-    elif not send or not selected.fragments or omissions:
+    elif not send or not selected.fragments or "untrusted_instruction" in omissions:
         receipt = empty_receipt() | dict(outcome="UNSENT", reason="disabled_or_incomplete")
     else:
         receipt = send(selected, arm)

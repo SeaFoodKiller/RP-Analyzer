@@ -132,7 +132,8 @@ def enqueue(db, settings, project, access, job, revision, launch, item, scope):
     """, (project.binding_id,)).fetchone()
     if usage["total"] >= settings.capacity or usage["local"] >= settings.project_capacity:
         raise Refusal(429, "CAPACITY")
-    spec = dict(**project.scope(), policy="rp-service-1", actions=3, reads=3,
+    actions = 8 if project.log_profile != "off" else 3
+    spec = dict(**project.scope(), policy="rp-service-1", actions=actions, reads=actions,
                 http_limit=settings.http_limit, seconds=settings.seconds)
     db.execute("""
         INSERT INTO jobs(job,revision,parent,actor,request_key,spec,snapshot,version,admitted_at,deadline,

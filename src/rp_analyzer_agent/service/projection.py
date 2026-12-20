@@ -59,9 +59,24 @@ def read_report(db, row: dict, project: Project) -> Report:
         if str(error) == "denied":
             raise Refusal(403, "FORBIDDEN") from None
         raise
+    business = result.get("business")
+    facts = claims(result, "facts")
+    limitations = list(report["limitations"])
+    advice = report["nextCheck"]
+    if business:
+        facts.extend(Claim.model_validate(fact) for fact in business["facts"])
+        limitations += business["omissions"] + [gap.replace(" ", "_") for gap in business["gaps"]]
+        if business["coverage"] != "complete":
+            limitations.append("incomplete_context")
+        if business["fallback"]:
+            limitations.append("model_fallback")
+        if business["reason"]:
+            limitations.append(business["reason"])
+        if business["next_check"]:
+            advice = " ".join(business["next_check"])
     return Report(investigation_id=ids[0], revision=ids[1], project=project.project, report_id=report_id,
                   launch_id=row["launch_id"], failed_item_id=row["failed_item_id"],
                   cutoff=instant(report["cutoff"]), committed_at=saved["committed_at"],
-                  outcome=report["stopReason"].upper(), facts=claims(result, "facts"),
-                  hypotheses=claims(result, "hypotheses"), limitations=report["limitations"],
-                  next_check=report["nextCheck"])
+                  outcome=report["stopReason"].upper(), facts=facts,
+                  hypotheses=claims(result, "hypotheses"), limitations=list(dict.fromkeys(limitations)),
+                  next_check=advice)

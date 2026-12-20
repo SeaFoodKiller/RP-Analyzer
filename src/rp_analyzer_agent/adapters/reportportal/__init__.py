@@ -24,6 +24,7 @@ class RecordedReads:
     def __init__(self, reader: DurableReader):
         self.reader = reader
         self.target = reader.target
+        self.text_enabled = getattr(reader, "text_enabled", False)
 
     @property
     def revoked(self) -> bool:
@@ -80,6 +81,14 @@ class RPSource:
         self.log_conflict = False
         self._started = False
         self._closed = False
+
+    @property
+    def text_enabled(self):
+        return getattr(self._reader, "text_enabled", False)
+
+    def log_items(self, items):
+        nested = [item for item in items if item["type"] == "STEP"]
+        return items[:1] + nested if self.text_enabled else (nested or items[:1])
 
     def _withdrawn_ownership(self) -> str | None:
         """Retain a consistency check for ID reservations that cannot be replayed after a 403."""
@@ -169,7 +178,7 @@ class RPSource:
             self._reader.denied_owners.update(denied_owners)
         require(bound, "incompatible")
         self._items = {item["id"]: item for item in items}
-        targets = {item["id"] for item in items if item["type"] == "STEP"} or {items[0]["id"]}
+        targets = {item["id"] for item in self.log_items(items)}
         require(set(denied_owners) <= targets, "incompatible")
         for owner, row in self._pending.items():
             require(owner in targets and all(self._items[owner][key] == value for key, value in row.items()))
@@ -330,7 +339,7 @@ class RPSource:
                 self._started = True
                 items = self._read_inventory(self._reader)
                 self._items = {item["id"]: deepcopy(item) for item in items}
-                owners = [item for item in items if item["type"] == "STEP"] or items[:1]
+                owners = self.log_items(items)
                 self._pending = {item["id"]: item.copy() for item in owners}
                 result = dict(outcome="ok", items=items)
             elif operation == "logs" and target in self._pending:

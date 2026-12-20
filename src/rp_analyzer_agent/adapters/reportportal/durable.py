@@ -153,6 +153,9 @@ class DurableReader(Reader):
             unpack_page(response, page, size)
         return replay_response(operation, response)
 
+    def project_response(self, operation, body):
+        return retain_response(operation, body)
+
     def _attempt(self, operation: str, path: str, *, target: int | None = None, page: int | None = None,
                  size: int = PAGE_SIZE, transport: Transport | None = None) -> dict:
         # Budget checks may stop before reserving a slot. Only the sender can save its outcome.
@@ -179,7 +182,7 @@ class DurableReader(Reader):
 
         try:
             body = super()._attempt(operation, path, target=target, page=page, size=size, transport=send)
-            retained = None if operation == "identity" else retain_response(operation, body)
+            retained = None if operation == "identity" else self.project_response(operation, body)
         except Unreadable as error:
             if reserved and not dispatched:
                 self.ledger.save("not_sent")

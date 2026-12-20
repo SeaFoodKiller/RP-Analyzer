@@ -63,7 +63,7 @@ def investigate(ledger: ServiceLedger, row: dict, settings: Settings) -> None:
         graph = build_graph(source.request, evidence_source=source, limits=source.limits,
                             checkpointer=saver, before_read=ledger.action)
         graph.invoke(None if prior else initial_state(source.request, source.limits),
-                     config=saver.config, durability="sync")
+                     config=saver.config | {"recursion_limit": 3 * source.limits["actions"] + 5}, durability="sync")
     if source.access_failure:
         raise Unreadable(source.access_failure)
     with ledger.owned() as latest:
@@ -79,6 +79,19 @@ def investigate(ledger: ServiceLedger, row: dict, settings: Settings) -> None:
     if source.access_failure:
         raise Unreadable(source.access_failure)
     result = revalidate_report(values, source=source)
+    if source.text_enabled and result["evidence"]:
+        from .log_context import interpret_authorized
+        interpret_authorized(ledger, project, row, result, source)
+        ledger.event("interpreted")
+        # The source and access can change while an extractor is running.
+        project = current_project(ledger.db, load_settings(), row)
+        denied = compare_sources(ledger, reader(project, ledger), "publish")
+        if denied:
+            source.withdraw(values, denied)
+            result = revalidate_report(values, source=source)
+            interpret_authorized(ledger, project, row, result, source, only_local=True)
+        ledger.purpose = "final"
+        reader(project, ledger).check_membership()
     ledger.publish(result)
 
 

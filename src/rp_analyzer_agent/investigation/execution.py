@@ -217,7 +217,7 @@ def execute_read(
     # Check failures before inspecting even a single field of a stale result.
     gaps = ()
     if request["authority"] == "rp-reader":
-        allowed = {"not_found", "invalid_binding", "invalid_assertion", "invalid_time",
+        allowed = {"not_found", "ambiguous_order", "invalid_binding", "invalid_assertion", "invalid_time",
                    "invalid_scope", "partial", "timeout", "unavailable", "budget_exhausted"}
         gaps = tuple(g for g in payload.get("limitations", []) if g in allowed)
     if outcome in ("denied", "timeout", "unavailable", "invalid"):

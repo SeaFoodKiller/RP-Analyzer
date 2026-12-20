@@ -114,6 +114,7 @@ class ServiceLedger(Ledger):
         self.deadline = row["deadline"]
         self.target = row["target"]
         self.purpose = "observe"
+        self.fragments = {}
         # LangGraph checkpoints and pending writes can arrive on different threads.
         self.lock = RLock()
 

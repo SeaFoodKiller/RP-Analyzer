@@ -51,6 +51,16 @@ class Project(Identity):
     rp_project: Identifier
     origin: str
     local_admin_sample: LocalS1 | None = None
+    log_profile: Literal["off", "A", "B", "C"] = "off"
+    approved_study: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+    @model_validator(mode="after")
+    def check_analysis(self):
+        if self.log_profile != "off" and (self.local_admin_sample or self.environment != "m31"):
+            raise ValueError("Log analysis needs an ordinary synthetic project")
+        if (self.log_profile in ("B", "C")) != bool(self.approved_study):
+            raise ValueError("Bind the exact approved study")
+        return self
 
     @field_validator("origin")
     @classmethod
@@ -62,7 +72,10 @@ class Project(Identity):
         return value
 
     def scope(self) -> dict:
-        return self.model_dump(exclude={"credential_ref", "enabled", "project"})
+        exclude = {"credential_ref", "enabled", "project"}
+        if self.log_profile == "off":
+            exclude.update(("log_profile", "approved_study"))
+        return self.model_dump(exclude=exclude)
 
 
 class Settings(BaseModel):

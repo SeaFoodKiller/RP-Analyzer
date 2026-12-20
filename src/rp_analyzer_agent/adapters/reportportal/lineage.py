@@ -85,8 +85,8 @@ def corroborate_retry(reader: RPReads, request: Request, failed: dict) -> dict:
     final, = candidates
     check_attempt(final)
     require(final["testCaseId"] == failed["testCaseId"] and final["parent"] == failed["parent"]
-            and final["type"] == failed["type"] and final["hasNestedSteps"] is False
-            and failed["hasNestedSteps"] is False)
+            and final["type"] == failed["type"] and (getattr(reader, "text_enabled", False)
+                or not final["hasNestedSteps"] and not failed["hasNestedSteps"]))
     require(instant(failed["endTime"]) < instant(final["startTime"]), "invalid_time")
     return final
 
@@ -125,7 +125,8 @@ def resolve_items(reader: RPReads, request: Request) -> list[dict]:
     target = reader.target
     launch = reader.get("launch", f"/launch/{target.launch}", target.launch)
     require(item_id(launch["id"]) and launch["id"] == target.launch and launch["uuid"] == target.launch_uuid
-            and launch["status"] == "FAILED" and type(launch["hasRetries"]) is bool
+            and (launch["status"] == "FAILED" or (getattr(reader, "text_enabled", False)
+                 and launch["status"] == "PASSED" and launch["hasRetries"])) and type(launch["hasRetries"]) is bool
             and consistent_ownership(launch, request, target.original), "invalid_scope")
     require(instant(launch["startTime"]) == instant(target.start)
             and instant(launch["endTime"]) == instant(target.cutoff), "invalid_time")
@@ -162,7 +163,12 @@ def resolve_items(reader: RPReads, request: Request) -> list[dict]:
         same_record(link, failed)
         retry = domain_item(detail, "final_attempt")
         retry["retries"] = [{key: link[key] for key in ("id", "uuid", "status")}]
-        return [domain_item(failed, "prior_attempt"), retry]
+        if launch["status"] == "PASSED":
+            require(final["status"] == "PASSED")
+        items = [domain_item(failed, "prior_attempt"), retry]
+        if failed["hasNestedSteps"]:
+            items.extend(nested_steps(reader, request, failed, suite))
+        return items
 
     items = [domain_item(failed, "suite_attempt")]
     if failed["hasNestedSteps"]:

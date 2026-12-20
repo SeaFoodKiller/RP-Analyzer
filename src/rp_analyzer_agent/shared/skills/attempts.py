@@ -129,7 +129,7 @@ def owns_retry(request: Request, failed: Evidence, final: Evidence, link: dict) 
     )
 
 
-def bind_failed_attempt(request: Request, evidence: list[Evidence]) -> Binding:
+def bind_failed_attempt(request: Request, evidence: list[Evidence], *, parent_logs=False) -> Binding:
     items = [row for row in evidence if row["source"] == "items"]
     attempts = [item for item in items if item["itemId"] == request["attemptId"]]
     if len(attempts) != 1:
@@ -162,7 +162,7 @@ def bind_failed_attempt(request: Request, evidence: list[Evidence]) -> Binding:
     ]
     if not children and not failed.get("hasChildren") and not failed.get("hasNestedSteps"):
         return Binding(support, retry, (failed["itemId"],), gaps)
-    targets = []
+    targets = [failed["itemId"]] if parent_logs else []
     for child in children:
         if child.get("launchId") != request["launchId"]:
             gaps += ("crossed_launch",)

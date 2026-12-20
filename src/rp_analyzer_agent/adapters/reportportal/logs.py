@@ -79,7 +79,10 @@ def read_pages(reader: RPReads, request: Request, item: dict, digests: dict[str,
                         raise Unreadable("conflict")
                     raise Unreadable("invalid_binding")
                 owners[row["id"]] = owner
-                require(previous is None or when < previous, "invalid_time")
+                if previous == when and getattr(reader, "text_enabled", False):
+                    gaps.append("ambiguous_order")
+                else:
+                    require(previous is None or when < previous, "invalid_time")
                 previous = when
                 ordered.append([row["id"], owner, row["time"]])
                 log = dict(id=row["id"], itemId=owner, time=when.isoformat(), page=page)

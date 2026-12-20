@@ -59,6 +59,15 @@ class ProjectReader(DurableReader):
         self.mode, self.instance = "http", transport.origin
         self.withheld = set()
         self.sample = transport.project.local_admin_sample
+        self.text_enabled = transport.project.log_profile != "off"
+
+    def project_response(self, operation, body):
+        retained = super().project_response(operation, body)
+        if self.text_enabled:
+            from .log_context import capture
+            capture(self.ledger.fragments, operation, body, retained)
+        self.latest = retained
+        return retained
 
     def verify_identity(self, body: dict) -> None:
         if getattr(self, "sample", None):
@@ -137,7 +146,9 @@ def locate(ledger: ServiceLedger, row: dict, project: Project, reader: ProjectRe
     launch, original = row["launch_id"], row["failed_item_id"]
     try:
         run = reader.get("launch", f"/launch/{launch}", launch)
-        require_finished(run)
+        if not (reader.text_enabled and run.get("hasRetries") is True
+                and run.get("status") == "PASSED" and run.get("endTime")):
+            require_finished(run)
         item = reader.get("item", f"/item/{original}", original)
         require_finished(item)
         target = Target(project.reader_id, project.rp_project, project.environment, launch, run["uuid"],
@@ -148,6 +159,7 @@ def locate(ledger: ServiceLedger, row: dict, project: Project, reader: ProjectRe
             seconds=min(30, ledger.spec["seconds"]),
         )
         ensure(source.request["instance"] == ledger.spec["origin"] == reader.instance)
+        source.limits.update(actions=ledger.spec["actions"], reads=ledger.spec["reads"])
         source.bind_series(ledger)
         return source
     except Unreadable as error:
@@ -195,7 +207,10 @@ def compare_sources(ledger: ServiceLedger, reader: ProjectReader, purpose: str) 
             if not reader.revoked and error.reason in ("invalid", "invalid_binding", "not_found"):
                 raise Stop("SOURCE_CHANGED") from None
             raise
-        ensure(digest(retain_response(operation, fresh)) == digest(entry["response"]), "SOURCE_CHANGED")
+        # fresh() returns the stored projection replay. Consult this GET's
+        # independently acquired projection, including text fingerprints.
+        projection = reader.latest if getattr(reader, "text_enabled", False) else retain_response(operation, fresh)
+        ensure(digest(projection) == digest(entry["response"]), "SOURCE_CHANGED")
     ledger.purpose = "observe"
     return denied
 
@@ -206,6 +221,7 @@ class ViewAccess:
     def __init__(self, db, row):
         self.db = db
         self.ids = row["job"], row["revision"]
+        self.fragments = {}
         self.remaining = row["spec"]["http_limit"] + 1
         self.deadline = monotonic() + 30
 
@@ -245,6 +261,8 @@ def authorize_view(db, row: dict, project: Project) -> None:
             if entry["operation"] == "logs" and entry["target"] not in disclosed:
                 continue
             current = reader.fresh(entry)
+            if reader.text_enabled:
+                ensure(digest(reader.latest) == digest(entry["response"]), "unavailable")
             if entry["operation"] in ("launch", "item", "suite"):
                 ensure(current.get("id") == entry["target"]
                        and current.get("uuid") == entry["response"].get("uuid"), "unavailable")

@@ -80,7 +80,7 @@ def verified_binding(state: Investigation, *, source: EvidenceSource | None = No
                 or len(items) > coverage["total"]):
             return Binding(gaps=("invalid_binding",))
         confirmed = [item for item in items if source.matches_item(item)]
-        binding = bind_failed_attempt(request, confirmed)
+        binding = bind_failed_attempt(request, confirmed, parent_logs=source.text_enabled)
         if binding.support and len(confirmed) != coverage["total"]:
             return replace(binding, gaps=(*binding.gaps, "invalid_child"))
         return binding
@@ -396,7 +396,7 @@ def propose_findings(state: Investigation, *, source: EvidenceSource | None = No
     for row in evidence:
         if row.get("outcome") == "empty" and row["source"] == "logs":
             target = row["itemId"]
-            if target == request["attemptId"] and target in binding.targets:
+            if target == request["attemptId"] and binding.targets == (target,):
                 if verified_log_read(state, target, source=source) and verify_log_absence(row):
                     record("logs_empty", {"itemId": target}, [*support, row["id"]])
                 else:
