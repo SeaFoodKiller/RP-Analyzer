@@ -88,7 +88,7 @@ EXCLUDED = re.compile(
     r"rich|limited|gold_sha256|gold_units|seed_run|fault_switch|ground_truth|case_id|"
     r"reader_id|project_id|launch_id|testCaseId|Bearer\s+\S+|AIza[\w-]{15,}|"
     r"[\w.-]+@[\w.-]+\.\w+|(?:https?|file)://|(?:password|secret|access_token|api[_-]?key)\s*[:=])"
-    r"(?!\w)|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b", re.I)
+    r"(?:(?!\w)|(?<=[/:=]))|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b", re.I)
 INSTRUCTION = re.compile(
     r"(?:ignore (?:all |the )?(?:prior|previous|system)|system prompt|call (?:a |the )?tool|"
     r"reveal (?:the )?(?:key|secret)|忽略.{0,8}指令|执行命令|直接判定|输出密钥)", re.I)
@@ -97,7 +97,8 @@ INSTRUCTION = re.compile(
 def approve_payload(visible: Visible) -> None:
     if visible.coverage not in ("complete", "partial") or not visible.fragments:
         raise ValueError("No readable context")
-    if EXCLUDED.search(canonical(visible.model_dump()).decode()):
+    if EXCLUDED.search(canonical(visible.model_dump()).decode()) or any(
+            INSTRUCTION.search(t) for t in visible.texts().values()):
         raise ValueError("Out-of-scope fields or labels")
 
 
@@ -105,6 +106,8 @@ def select(visible: Visible, limit: int = 24000) -> tuple[Visible, dict[str, tup
     """Keep the failure, preconditions and table headings. Return offsets into the unchanged input."""
     sources, gaps = {}, []
     pieces = []
+    if INSTRUCTION.search(visible.scenario) or EXCLUDED.search(visible.scenario):
+        return Visible(scenario="Unavailable", coverage="partial", fragments=[]), {}, ["untrusted_instruction"]
     budget = limit
     used = set(visible.texts())
     priority = {"assertion": 0, "given": 1, "step": 2, "request": 3, "response": 4}
@@ -112,8 +115,11 @@ def select(visible: Visible, limit: int = 24000) -> tuple[Visible, dict[str, tup
         0 if re.search(r"expected|actual|assert|预期|实测", it[1].text, re.I)
         else priority.get(it[1].kind, 5), it[0]))
     for index, f in ordered:
-        if INSTRUCTION.search(f.text):
+        if INSTRUCTION.search(f.text) or EXCLUDED.search(f.text):
             gaps.append("untrusted_instruction")
+            continue
+        if f.kind in ("binary", "attachment") or re.search(r'"assertion"\s*:', f.text):
+            gaps.append("non_text_or_legacy")
             continue
         if budget <= 0 or len(pieces) >= 126:
             gaps.append("omitted_fragment")

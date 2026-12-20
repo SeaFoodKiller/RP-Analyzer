@@ -117,6 +117,8 @@ def span(ref, text):
 def explicit(visible: Visible) -> list[dict]:
     """A literal baseline. No grading code, lookup by fixture ID or model answer."""
     rows = []
+    if not visible.fragments:
+        return rows
     names = {s for f in visible.fragments if (s := subject(f.text)) and re.fullmatch(ACCOUNT, s)}
     sole = next(iter(names)) if len(names) == 1 else ""
     support = next((span(f.ref, f.text) for f in visible.fragments if sole and sole in f.text), None)

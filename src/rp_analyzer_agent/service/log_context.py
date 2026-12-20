@@ -55,7 +55,10 @@ def materialize(ledger, result, source):
                if verified_log_read(result, owner, allow_partial=True, source=source)}
     coverage = "complete" if (allowed == set(binding.targets) and not binding.gaps
                               and all(verified_log_read(result, o, source=source) for o in allowed)) else "partial"
-    records, names, omitted = [], {}, []
+    records, names = [], {}
+    omitted = [f"unread_item_{item}" for item in sorted(source.pending_owners.intersection(binding.targets))]
+    if source.denied_owners:
+        omitted.append("comparison_withheld")
     for entry in ledger.journal():
         if entry["purpose"] != "observe" or entry["outcome"] != "ok":
             continue
@@ -96,7 +99,7 @@ def materialize(ledger, result, source):
         kind = "assertion" if re.search(r"expected|actual|预期|实测", text, re.I) else "log"
         fragments.append(Fragment(ref=ref, kind=kind, text=text))
         refs[ref] = f"item:{owner}:page:{page}:log:{event}"
-    scenario = names.get(original, "Original failure").removeprefix("Scenario: ")
+    scenario = names.get(original, "Original failure")
     if not fragments:
         coverage = "partial" if coverage == "partial" or omitted else "empty"
     return Visible(scenario=scenario, coverage=coverage, fragments=fragments), refs, sorted(set(omitted))
@@ -161,8 +164,16 @@ def interpret_authorized(ledger, project, row, result, source, *, only_local=Fal
     facts = []
     for f in report["report"]:
         role = f["role"]
+        if (source.denied_owners and role in ("expected", "actual", "derived", "conflict", "gap")):
+            # A lost owner may have supplied the only counterexample.
+            continue
         if role == "intent":
-            summary = "Verify the selected scenario against its original observations."
+            goals = ((r"\bVA\b|variation adjustment", "Verify the reported variation adjustment."),
+                     (r"give.up|transfer", "Verify the source position after the transfer request."),
+                     (r"readiness|\bCCD\b", "Verify batch readiness at the observed check."),
+                     (r"exercise", "Verify whole shares on exercise separately from cash."))
+            summary = next((goal for pattern, goal in goals if re.search(pattern, visible.scenario, re.I)),
+                           "Verify the selected scenario against its original observations.")
         elif role == "conflict":
             summary = "The observations disagree. Check both cited sources."
         else:

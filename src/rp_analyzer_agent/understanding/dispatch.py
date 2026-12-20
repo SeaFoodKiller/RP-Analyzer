@@ -46,9 +46,14 @@ def extract(path: Path, proof: str, config: str, visible, arm: str, key: str, el
                 receipt = json.loads(prior["receipt"])
                 if digest([proof, config, source, payload, receipt]) != prior["checksum"]:
                     raise Ineligible("corrupt_receipt")
+                if not eligible():
+                    raise Ineligible()
                 return receipt
             if prior["state"] == "sent":
+                db.execute("INSERT OR IGNORE INTO stops VALUES (?,?,?)", (config, "delivery_unknown", time()))
+                db.commit()
                 return empty_receipt() | dict(calls=1, outcome="UNKNOWN", model_revision="UNOBSERVED",
+                                               request_sha256=payload, http_status=None,
                                                reason="unconfirmed_dispatch", halt=True)
         if db.execute("SELECT 1 FROM stops WHERE config=?", (config,)).fetchone():
             raise Ineligible("paused")

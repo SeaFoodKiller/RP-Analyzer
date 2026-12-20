@@ -174,7 +174,7 @@ def generate(visible, arm, key, before_send, *, wire=None):
     if transport.status != 200:
         wait = transport.retry_after
         return result | dict(outcome="ERROR", reason="http_error", halt=True, provider_class=transport.error,
-                             retry_after=wait if wait and wait.isdigit() else None)
+                             retry_after=wait if wait and len(wait) <= 10 and wait.isascii() and wait.isdigit() else None)
     if transport.envelope is None:
         return result | dict(outcome="INVALID", reason="missing_identity", halt=True)
     result["model_revision"] = MODEL
