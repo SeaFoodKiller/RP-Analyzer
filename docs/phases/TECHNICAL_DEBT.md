@@ -86,3 +86,18 @@ At `505c1ae33198110a7dd2519090b820982a57341b`, REC-01 and M22-R1 through R3 rema
 **M2-L2-01 and M2-L2-02 · In review.** At `c4c16d4`, local Docker operations use the validated socket and both expiry probes require a settlement at or after the effective SQL deadline. See the [follow-up handoff](M2_L2_HANDOFF.md) and [independent evaluation](../evaluation/M2_L2_INDEPENDENT.md). M2-CO-05 still requires both site runs. M2-CO-08 retains its transport limits. The expiry changes affect evaluation only.
 
 **Linux clock ordering · Open observation.** The first FIX-04 Linux run at `c4c16d4` failed 1 of 14 checks after SQL and worker timestamps moved backward. An isolated rerun passed all 14. The runtime owner should check clock behavior on the target Runner during M2-CO-05. Keep the failed sample and strict ordering check until the cause is known.
+
+### M3.0 local evidence · 20 December 2026
+
+**In review** at `884077e83a7069f7e2440e31a3f4c98bbe00707f`. See the [joint handoff](M3_0_HANDOFF.md), [service design](M3_0_SERVICE.md) and [independent evaluation](../evaluation/M3_0_INDEPENDENT.md). The historical entries above retain their original scope. No Owner acceptance is recorded here.
+
+| Item | Observed scope and outstanding decision |
+| --- | --- |
+| M2-CO-01 | One persisted original, two authorized callers, exact retries, scoped status and history, explicit reanalysis and immutable prior report. Sharing requires a current operation grant and the exact stored binding. Human authorization is a simulator contract. Review before offering the endpoint. |
+| M2-CO-02 | Local RP S1 with the Owner-authorized administrator exception. The resumed revision retained its original deadline, 12 charges and item checkpoint, then finished in generation 2 with one report. Mutation and revocation used a controlled source. Ordinary project access and concurrent changes on real RP remain open. |
+| M2-CO-03 | Only the [caller examples](../../examples/m30/) and [wire contract](m30-openapi.json) are supplied. External owners still control selection, timing, human authorization and integration. |
+| M2-CO-04 | The single historical S1 includes a child-owned assertion on page two. Independent direct reads agreed. Wider live retry coverage, ordinary account verification and company authorization remain open. M21-R4 and M21-R5 retain their original triggers. BFF stayed off. |
+| M2-CO-06 | Verified disposable-store admission limits, drain, pause, same-build readback, refusal of incompatible layouts and cleanup. Heavy concurrent disposable instances produced deadline and lease pressure. Do not infer throughput, production retention, backup, downgrade or restore compatibility. |
+| M2-CO-08 | Verified scoped withdrawal, unknown sends, source comparison, stale-writer fencing and clock-order stops. No guarantee of an atomic external GET, snapshot consistency between checks or independently recoverable historical timing after withdrawal. |
+
+The Linux clock observation at `c4c16d4` remains unexplained. The first 13/14 and the later 14/14 are separately retained. A controlled reversal of 664,854 microseconds remains invalid. M2-CO-05, 07 and 09 are unchanged. No site, model, judge, deployment or later-phase work follows from this handoff.
