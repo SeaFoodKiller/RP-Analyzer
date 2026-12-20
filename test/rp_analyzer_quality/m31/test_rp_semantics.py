@@ -93,7 +93,8 @@ class OriginalBusiness(unittest.TestCase):
                 self.assertEqual((0, len(row["message"])), (start, end))
             else:
                 cited = row["message"][start:end]
-                self.assertTrue(f"VA total {amount} HKD" in cited and "component" not in cited,
+                self.assertTrue(f"VA total {amount} HKD" in cited and "component" not in cited
+                                and "revision 7" not in cited,
                                 "The reference must isolate the account total")
 
     def test_actual_and_difference_cite_independent_report_and_assertion(self):
@@ -135,6 +136,24 @@ class OriginalBusiness(unittest.TestCase):
                 self.assertFalse(facts(result, "conflict"))
                 for kind in ("actual", "derived"):
                     self.assertEqual({assertion["id"]}, cited_logs(facts(result, kind)[0]))
+
+    def test_each_header_governs_only_its_own_total_within_one_log(self):
+        for matching_first in (True, False):
+            with self.subTest(matching_first=matching_first):
+                locator, pages, report, assertion = self.adjustment()
+                matching = report["message"]
+                other = re.sub(r"revision \d+", "revision 7", matching)
+                self.assertNotEqual(matching, other)
+                first, second = (matching, other) if matching_first else (other, matching)
+                report["message"] = first + "\n" + second.replace("total 800 HKD", "total 801 HKD")
+                result = parity.investigate_archive(locator, pages, expect_conflict=not matching_first)
+                if matching_first:
+                    self.assertFalse(facts(result, "conflict"))
+                    self.check_total_sources(facts(result, "actual")[0], report, assertion, "800")
+                    self.assertIn("-100 HKD", facts(result, "derived")[0]["summary"])
+                else:
+                    self.assertFalse(facts(result, "actual") or facts(result, "derived"))
+                    self.check_total_sources(facts(result, "conflict")[0], report, assertion, "801")
 
     def test_only_the_real_exercise_request_counts(self):
         locator, pages = self.case("J12")
