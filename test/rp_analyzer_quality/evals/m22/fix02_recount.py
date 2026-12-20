@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from copy import deepcopy
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -96,6 +97,24 @@ def reject_altered(fix: Path, inventory: dict) -> int:
     return len(tests)
 
 
+def check_expiry_receipt(fix: Path, inventory: dict) -> None:
+    """A real expiry may settle on the boundary. Only its owner can claim it."""
+    original = read_json(fix / "worker" / "db_expired" / "observations.json")
+    launch = original["sql"]["attempts"][1]
+    launch["saved_at"] = original["sql"]["job"]["deadline"]
+    replay_fix("db_expired", original, inventory)
+    early = datetime.fromisoformat(launch["saved_at"]) - timedelta(microseconds=1)
+    for field, value in (("saved_at", early.isoformat()), ("generation", True), ("generation", 1.0)):
+        sample = deepcopy(original)
+        row = sample["sql"]["attempts"][1] if field == "saved_at" else sample["replies"][0]
+        row[field] = value
+        try:
+            replay_fix("db_expired", sample, inventory)
+        except ValueError:
+            continue
+        raise ValueError("accepted invalid expiry " + field)
+
+
 def reject_missing_sibling(fix: Path, inventory: dict) -> None:
     """Remove A and both paid slots, renumber final access and balance both saved reports."""
     original = read_json(fix / "worker" / "stats_mid" / "observations.json")
@@ -156,6 +175,7 @@ def recount(connection, lane: str, roots: list[Path], inventory: dict) -> dict:
     if lane == "fix01":
         check_direct(roots[0], inventory)
         print("direct", len(DIRECT), "altered receipts rejected", reject_altered(roots[0], inventory))
+        check_expiry_receipt(roots[0], inventory)
         reject_missing_sibling(roots[0], inventory)
         print("coordinated sibling omission rejected")
     jobs = [(key, key, ".") for key in keys]

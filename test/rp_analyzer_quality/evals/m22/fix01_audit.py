@@ -90,8 +90,10 @@ def reconcile_worker(key: str, case: dict, observed: dict) -> dict:
                   and job["deadline"] <= original["deadline"], "changed expiry job")
             check(prior["attempts"][1] == launch | dict(outcome="unknown", saved_at=None, checksum=None),
                   "changed expiry reservation")
-            check(all(launch[field] == reply[field] == job[field]
-                      for field in ("job", "revision", "execution", "generation")), "wrong expiry owner")
+            expected_owner = [original["job"], 1, original["execution"], 1]
+            for row in (original, job, prior["attempts"][1], launch, reply):
+                same([row["job"], row["revision"], row["execution"], row["generation"]],
+                     expected_owner, "wrong expiry owner")
             check(attempts[0]["saved_at"] <= launch["reserved_at"] <= job["deadline"] <= launch["saved_at"],
                   "invalid expiry settlement order")
     else:
