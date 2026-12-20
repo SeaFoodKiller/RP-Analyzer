@@ -80,3 +80,9 @@ At `505c1ae33198110a7dd2519090b820982a57341b`, REC-01 and M22-R1 through R3 rema
 - **M2-CO-05** remains blocked at the site. Both local platforms ran 553 methods and 14 native cases each. The separate [quality job](../../.gitlab/ci/phoenix.yml) prepared identical summaries on both systems. The host Phoenix experiment verified 20 tasks and 220 CODE results. Neither target Runner job has run.
 - **M2-CO-06 and 08** retain operational and dispatch limits. Local stores and login files were cleaned. Pre-change denied snapshots without the withdrawn ownership check require explicit handling. Four such controls refused before a sibling GET or publication. No live migration or rollback is established.
 - **M2-CO-07** stays open. Synthetic teaching receipts now bind H7X4 to the correct input, installation, assignment and replay. No human or model study was reopened. M2-CO-01 through 04 and M2-CO-09 keep the same triggers, responsibilities and closing evidence above.
+
+### Second-line follow-up · 2026-12-20
+
+**M2-L2-01 and M2-L2-02 · In review.** At `c4c16d4`, local Docker operations use the validated socket and both expiry probes require a settlement at or after the effective SQL deadline. See the [follow-up handoff](M2_L2_HANDOFF.md) and [independent evaluation](../evaluation/M2_L2_INDEPENDENT.md). M2-CO-05 still requires both site runs. M2-CO-08 retains its transport limits. The expiry changes affect evaluation only.
+
+**Linux clock ordering · Open observation.** The first FIX-04 Linux run at `c4c16d4` failed 1 of 14 checks after SQL and worker timestamps moved backward. An isolated rerun passed all 14. The runtime owner should check clock behavior on the target Runner during M2-CO-05. Keep the failed sample and strict ordering check until the cause is known.
