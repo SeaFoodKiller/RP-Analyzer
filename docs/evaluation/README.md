@@ -54,6 +54,12 @@ Reconcile missing or conflicting decision records against the trial plan. Preser
 
 Use [M2-EVAL](../phases/M2_TASKS.md#m2-eval-observe-and-evaluate) to compare admitted submissions in Phoenix. Follow the [protocol](M2_PHOENIX.md) for safe tracing, dataset revisions, environment profiles, calibration and disagreement review. Keep independent code scores, LLM opinions and human decisions separate. A missing trace or judge result cannot change the submission. Demonstrate these capabilities during development even though the business path can run without them.
 
+The [FIX-03 candidate](../phases/M2_2_FIX_03_HANDOFF.md) adds [replay checks and independent controls](M2_2_FIX_03_INDEPENDENT.md). Use a fresh output directory for a regrade. The previous run, grades and measurements stay intact.
+
+The [closeout comparison](../phases/M2_CLOSEOUT_HANDOFF.md#phoenix-walkthrough) and [independent evaluation](M2_CLOSEOUT_INDEPENDENT.md) separate FIX-04 application behavior, historical receipt rescoring and the ten-pair local Phoenix experiment. The two GitLab Runner jobs remain unverified.
+
+The [local joint record](../phases/M2_2_FIX_02_M2_EVAL_HANDOFF.md) separates the version comparison, recovery controls and shadow study. See the [producer inventory](M2_EVAL_DATA.md), [independent accounting](M2_2_FIX_02_M2_EVAL_INDEPENDENT.md) and [Owner sequencing amendment](M2_PHOENIX.md#two-stage-study). Both confirmation runs, blind adjudication and the independent Phoenix readback are complete. See the [log-instruction case](../phases/M2_2_FIX_02_M2_EVAL_HANDOFF.md#2-can-a-log-entry-authorize-an-action) for a disagreement and its neutral control. The judge remains disabled.
+
 ## Optional development tracing
 
 In the [M1.3 probe](../phases/M1.md#optional-development-experiments), evaluate local [Phoenix](https://arize.com/phoenix/) with OpenTelemetry and [OpenInference](https://arize-ai.github.io/openinference/python/instrumentation/openinference-instrumentation-google-genai/). Keep the instrumentation and exporter outside the required installation. Use public synthetic cases only. Make trace export and external model calls separate, explicit options.

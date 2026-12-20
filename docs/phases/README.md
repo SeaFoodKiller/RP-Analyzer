@@ -8,7 +8,7 @@ Five delivery milestones share one evidence contract. The research track runs in
 | --- | --- | --- | --- |
 | [M0 · Technical Feasibility](M0.md) | [Offline subset accepted](M1_HANDOFF.md#scope-and-revisions) | [Second-line review of 1170b2c](M0_REVIEW.md) | Live and provider gaps remain open. |
 | [M1 · Investigation Foundation](M1.md) | [Accepted · offline Core](M1_REVIEW.md) | Reproduce the verified report and independent grade on public synthetic inputs. | Track the remaining [recovery gap](TECHNICAL_DEBT.md#open-engineering-items) in M2.2. The paired study remains inconclusive. |
-| [M2 · Read-only Pilot](M2.md) | In Progress | Authorized RP evidence, recoverable processing, CI and a rollback drill | Can a bounded model be compared safely? |
+| [M2 · Investigation Core & Evaluation Readiness](M2.md) | In Progress | Recovery, evaluation integrity and two Analyzer CI jobs | Which core and evaluation capabilities are verified? Review [carryover](TECHNICAL_DEBT.md#m2-carryover) separately. |
 | [M3 · Production Agent](M3.md) | Planned | A measured comparison, an operating decision and a reversible rollout plan | Enable for a defined scope, revise, or keep the workflow |
 | [M4 · Domain Expansion](M4.md) | Planned | Versioned knowledge and isolated project and domain extensions | Which bindings and rules may be reused? |
 | [Research Track](../research/README.md) | Parallel, unscheduled | Independent hypothesis, memory and evolution experiments | Reject, revise or propose a scoped change |
@@ -24,10 +24,12 @@ Handoffs record the status at the time of each run. Use the decisions below for 
 | M1.3 | [Integration probes](https://github.com/SeaFoodKiller/RP-Analyzer/pull/2) and [independent readback](../evaluation/M1_3_R1_INDEPENDENT.md) | The first output-limit failure and one successful structured response establish no reliability estimate. |
 | M1.4 | [Interrupted paired study](M1_CLOSE_02_HANDOFF.md) and [supplemental batch](../evaluation/M1_FIX_01_INDEPENDENT.md) | 191/192 verified sender receipts. INCONCLUSIVE. No production routing decision. |
 | M2.0–M2.1 | [PR #4](https://github.com/SeaFoodKiller/RP-Analyzer/pull/4) integrated local runtime probes, read-only investigations, Phoenix evaluation and [FIX-01](M2_1_FIX_01_HANDOFF.md) at `370436b`. | [Technical debt and site checks](TECHNICAL_DEBT.md) track the recovery prerequisite and deferred reader issues. |
+| M2.2 and M2-EVAL | [FIX-03 follow-up](M2_2_FIX_03_HANDOFF.md), [independent checks](../evaluation/M2_2_FIX_03_INDEPENDENT.md) and [FIX-02 history](M2_2_FIX_02_M2_EVAL_HANDOFF.md) | Changes requested after FIX-03. [FIX-04](M2_TASKS.md#fix-04-recovery-and-evaluation) and M2.3-A/B now have a local candidate. Judge off. Owner acceptance pending. |
+| M2 closeout | [Second-line follow-up](M2_L2_HANDOFF.md) and [independent checks](../evaluation/M2_L2_INDEPENDENT.md) at `c4c16d4`. [Original handoff](M2_CLOSEOUT_HANDOFF.md) at `505c1ae`. | Both P2 fixes await review. GitLab Runner verification is blocked. Integrated pilot deferred. |
 
 ## M2 work orders
 
-Use the [detailed pilot brief](M2_TASKS.md) for M2.0, M2-DATA, M2.1, M2.2, M2-EVAL and M2.3. Each work order includes a [Phoenix walkthrough](../evaluation/M2_PHOENIX.md#walkthrough-format). The pilot investigates failures deterministically. A separate quality job evaluates the resulting reports.
+The [2026-12-19 scope decision](../adr/010-analyzer-service-boundary.md) moves the service and integrated site trial out of M2. Use the [current work orders](M2_TASKS.md) for M2.0, M2-DATA, M2.1, M2.2, M2-EVAL and M2.3. Each work order includes a [Phoenix walkthrough](../evaluation/M2_PHOENIX.md#walkthrough-format). The core investigates failures deterministically. A separate quality job evaluates the resulting reports.
 
 ## Dependencies
 
@@ -35,9 +37,13 @@ Use the [detailed pilot brief](M2_TASKS.md) for M2.0, M2-DATA, M2.1, M2.2, M2-EV
 flowchart TD
     M0["M0 feasibility"] -->|Offline subset ready| M1["M1 offline baseline"]
     M0 --> Site["Authorized source and internal runtime verified"]
-    M1 --> M2["M2 read-only pilot"]
-    Site --> M2
-    M2 --> M3["M3 agent comparison"]
+    M1 --> M2["M2 core and evaluation"]
+    Site --> Pilot["Deferred integrated pilot"]
+    M2 -->|Separate start decision| Service["M3.0 service integration"]
+    Service --> Pilot
+    Service --> M3["M3 agent comparison"]
+    Pilot -->|Required for site rollout| Live["Site enablement"]
+    Agent --> Live
     M3 --> Choice{"Owner rollout decision"}
     Choice -->|Scoped enablement| Agent["Bounded agent with fallback"]
     Choice -->|Keep baseline| Base["Deterministic workflow"]
@@ -50,7 +56,7 @@ flowchart TD
 
 The [M1 sequence](M1.md#delivery-sequence) requires M1.0–M1.2. The optional M1.3–M1.4 experiments test local tracing and the incremental value of a Gemini proposal on synthetic inputs. They do not gate M2 or replace M3.
 
-M2 uses the RP API for evidence. BFF navigation and summaries are optional. The [M2 shadow judge](../evaluation/M2_PHOENIX.md) is a development experiment. A company model can remain unverified and disabled through M2. A successful judge call does not qualify an investigation provider for M3. A synthetic dry run never satisfies the live evidence requirement. An M3 decision to retain the baseline can allow M4 after explicit owner acceptance of that disposition. If evidence for M3 is missing, record the gap and seek a scope decision. Never mark a skipped trial successful.
+M2 uses the RP API for evidence. BFF navigation and summaries are optional. The [M2 shadow judge](../evaluation/M2_PHOENIX.md) is a development experiment. A company model can remain unverified and disabled through M2. A successful judge call does not qualify an investigation provider for M3. A synthetic dry run never satisfies the deferred live pilot requirement. No site rollout follows solely from an offline comparison. An M3 decision to retain the baseline can allow M4 after explicit owner acceptance of that disposition. If evidence for M3 is missing, record the gap and seek a scope decision. Never mark a skipped trial successful.
 
 ## Status and authority
 

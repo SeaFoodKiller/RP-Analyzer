@@ -6,7 +6,7 @@ RP Analyzer investigates a failed ReportPortal (RP) test. Its report should let 
 
 The map describes the target architecture. For implemented behavior, start with the [M1 investigation](../src/rp_analyzer_agent/investigation/__init__.py) and [offline walkthrough](../README.md#local-checks). The roadmap links each result to its tested revision. Design approval, milestone acceptance and deployment are separate decisions.
 
-For the read-only pilot, start with the [M2 design](phases/M2.md), assign a [work order](phases/M2_TASKS.md) and use the [Phoenix and shadow judge protocol](evaluation/M2_PHOENIX.md) for the walkthrough. [ADR-009](adr/009-phoenix-shadow-evaluation.md) explains why quality tooling stays outside investigation decisions.
+For investigation core and evaluation readiness, start with the [M2 design](phases/M2.md), assign a [work order](phases/M2_TASKS.md) and use the [Phoenix and shadow judge protocol](evaluation/M2_PHOENIX.md) for the walkthrough. [ADR-009](adr/009-phoenix-shadow-evaluation.md) explains why quality tooling stays outside investigation decisions.
 
 ## Owner review
 
@@ -15,7 +15,7 @@ For the read-only pilot, start with the [M2 design](phases/M2.md), assign a [wor
 | [Architecture map](architecture/README.md) and [principles](architecture/principles.md) | Can a reader distinguish an observed mismatch, a verified comparison and a proven mechanism? Who controls publication? |
 | [Delivery roadmap](phases/README.md) | Can the offline path progress with explicit site gaps? Which gaps block a live pilot or model use? |
 | [M0 feasibility](phases/M0.md) and [M1 foundation](phases/M1.md) | Which behaviors were reproduced and which risks carry into the pilot? |
-| [M2 pilot](phases/M2.md), [M3 agent](phases/M3.md) and [M4 expansion](phases/M4.md) | Can we recover a run, decline an unsafe rollout and extend to another project without weakening evidence requirements? |
+| [M2 core](phases/M2.md), [M3 agent](phases/M3.md) and [M4 expansion](phases/M4.md) | Can we recover a run, decline an unsafe rollout and extend to another project without weakening evidence requirements? |
 | [Evaluation](evaluation/README.md) and [research](research/README.md) | Can the experiment detect both a false diagnosis and an unnecessarily weak answer? Can a negative result close a study? |
 | [Decision records](adr/README.md) | Which proposals should be approved, revised or deferred? What evidence could reverse each choice? |
 
@@ -26,7 +26,7 @@ Review the **design** against a specific commit. Record the reviewer, date, scop
 | Decision | Evidence needed before commitment |
 | --- | --- |
 | Pilot source coverage | Verify direct RP reads for attempt identity, permissions and paging. Check BFF analysis and navigation independently where available. |
-| PostgreSQL isolation and recovery | M2 must demonstrate an isolated Analyzer database or schema on the existing instance, recovery and compatible rollback. |
+| PostgreSQL isolation and recovery | M2 verifies recovery on isolated test storage. Track site installation, compatible restore and the operating drill in [carryover](phases/TECHNICAL_DEBT.md#m2-carryover). |
 | Internal model, benefit threshold and rollout population | Define the threshold and population before M3 trials. Use the observed comparison to decide enablement. |
 | Additional memory, retrieval or evolution infrastructure | Require a measured improvement over the simplest working alternative and a scoped rollback. |
 

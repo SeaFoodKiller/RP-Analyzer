@@ -1,8 +1,10 @@
-# M2 · Read-only pilot task brief
+# M2 · Investigation Core & Evaluation Readiness
 
 **Design · Draft v0.4** · **Delivery · In Progress** · [Phase design](M2.md) · [Roadmap](README.md) · [Phoenix and judge protocol](../evaluation/M2_PHOENIX.md)
 
 A reader should be able to answer three questions after a failed test. Which attempt failed? What did the reader actually see? Can the same report be recovered after a crash without losing evidence or exceeding the original limits?
+
+**Owner amendment · 2026-12-19.** The active assignment is [FIX-04](#fix-04-recovery-and-evaluation) and [M2.3-A/B](#m23-gitlab-and-pilot-exit). Previous work orders and the original live prerequisites below preserve provenance. The new exit table supersedes the original pilot exit for this review. See [carryover](TECHNICAL_DEBT.md#m2-carryover) for the deferred obligations.
 
 ## Start here
 
@@ -33,7 +35,7 @@ Check [technical debt and site checks](TECHNICAL_DEBT.md) for the triggers that 
 | [M2.1](#m21-follow-a-real-failure) | Reader and first admitted examples available | One deterministic manual investigation with real RP evidence |
 | [M2.2](#m22-recover-and-publish-once) | Storage probe and investigation contract ready | Durable recovery and one publication per revision |
 | [M2-EVAL](#m2-eval-observe-and-evaluate) | Alongside M2.1 and M2.2 after Phoenix smoke and first admitted data | Native experiments, independent code scores, configurable shadow judge and calibration |
-| [M2.3](#m23-gitlab-and-pilot-exit) | CI scaffolding can start in M2.0. Final trial uses the integrated revision | GitLab Runner evidence, replay, pilot result and rollback |
+| [M2.3](#m23-gitlab-and-pilot-exit) | Develop alongside FIX-04. Verify one integrated revision | Analyzer build and regression, independent Phoenix evaluation and separate environment results |
 
 A missing live sample blocks that coverage claim. Continue other eligible work. Record a missing dependency separately from an unsuccessful attempt. The [exit decision](#handoff-and-exit-decision) lists what is needed for the full phase.
 
@@ -55,7 +57,7 @@ Produce three inventories. Record the generator or locator, revision, expected f
 | --- | --- | --- |
 | Recovery replay | Failure followed by success, exhausted retry, colliding names, two eligible children, child-owned assertion, second log page, complete empty, denied with stale rows, duplicate trigger, late revision and the [seven recovery scenarios](M2.md#recovery-and-independent-evaluation) | Rebuild from a clean checkout and compare the event sequence and cutoff. Remove a required case to prove the suite blocks. Admit a deliberately partial case alongside its complete control. |
 | Restricted RP sample | Stable authorized records for both retry outcomes, child evidence and a real second page. Several records may cover the set. | Validate IDs, scope, expected counts, page boundaries, retention and readback digest independently. A generic failure proves binding only. Record how to find the sample after rotation. |
-| Judge calibration | Public synthetic evidence and report variants for the [eight families](../evaluation/M2_PHOENIX.md#judge-calibration) | Independently label before model output. Keep related variants together when splitting data. Verify no answers or case names enter the model input. |
+| Judge calibration | Public synthetic evidence and report variants for the [eight families](../evaluation/M2_PHOENIX.md#judge-calibration) | Keep humans blind to all outputs. Follow the [two-stage study](../evaluation/M2_PHOENIX.md#two-stage-study) for this run. Keep related variants together when splitting data. Verify no answers or case names enter the model input. |
 
 Inspect existing Dashboard provisioning scripts for reuse. If records are missing, follow [live provisioning](../evaluation/TEST_DATA_PRODUCER.md#live-data-provisioning) with a separate authorized writer in a designated test project. Do not rely on the latest launches or inject faults into business RP.
 
@@ -94,6 +96,12 @@ Run every [recovery scenario](M2.md#recovery-and-independent-evaluation) with a 
 
 **Show in Phoenix** two executions linked to the same job after a forced restart. Reconcile the span sequence against actual reads, remaining budget and committed report count in the database. A missing span cannot prove a read never happened.
 
+**M2.2-FIX-01 · Changes requested.** [First-line handoff](M2_2_FIX_01_HANDOFF.md) and [independent evaluation](../evaluation/M2_2_FIX_01_INDEPENDENT.md) cover `7fd66c94fb72fde7c65a5ef0ed86366cb069d378`. Verify the admitted RP subject, nested owner and log window again on recovery. Validate Suite roots before projection and recheck ownership and time after reservation. Keep the 45 original assignments separate from 32 added worker trials and 24 direct checks. [M22-R1 through R3](TECHNICAL_DEBT.md#open-engineering-items) remain subject to joint review and the Owner decision.
+
+**FIX-02 · Local candidate.** The [new run](M2_2_FIX_02_M2_EVAL_HANDOFF.md) adds post-review restarts, capture-time checks, independent withdrawal of failed reads, post-sampling delay and a separate scorer audit. Keep the 21 new native assignments separate. Six also serve the ten-pair version comparison. The joint review identified one application and four evaluation findings.
+
+**FIX-03 · Changes requested.** The [local candidate](M2_2_FIX_03_HANDOFF.md) rebuilds limits from saved read outcomes and remaining charges. The [independent results](../evaluation/M2_2_FIX_03_INDEPENDENT.md) keep twelve PostgreSQL trials separate from the original sets. Replay checks time, ownership, authorization, dispatch, commit order and per-case grades. Offline substitutes verify that a provider or model conflict persists across a ledger restart. All historical evaluations remain intact.
+
 ## M2-EVAL Observe and evaluate
 
 Follow the [M2 evaluation protocol](../evaluation/M2_PHOENIX.md). Keep the approved quality runner and use Phoenix's native dataset, experiment, annotation and comparison features. Run the following alongside implementation.
@@ -105,29 +113,40 @@ Follow the [M2 evaluation protocol](../evaluation/M2_PHOENIX.md). Keep the appro
 
 **Show in Phoenix** one disagreement between a code rule, model or human. If none occurred, use a labeled teaching control, separate from measured results. Trace it back to the observation, annotate it and demonstrate a reviewed regression case in a new dataset revision.
 
+The Owner amended [this study](../evaluation/M2_PHOENIX.md#two-stage-study) on 2026-12-16. Keep the two confirmation runs separate. The exploratory proxy stays outside both runs. The independent human reference and both runs are frozen. Independent blind adjudication and the [public disagreement regression](M2_2_FIX_02_M2_EVAL_HANDOFF.md#2-can-a-log-entry-authorize-an-action) are complete. The independent reader verified 448 model annotations. Keep the judge disabled.
+
+## FIX-04 recovery and evaluation
+
+The first-line lead owns the follow-up to the [FIX-03 handoff](M2_2_FIX_03_HANDOFF.md) at `f13ed823e9f5a4c734b3fb8e9b3c8f739f59fdd0`. The tested code was `98467f67b4e2d86495fb7759714f409774a2f43f`. Use FIX-04 R1–R5 only for this review. Earlier M21 and M22 issue IDs retain their meaning.
+
+| ID | Required observation |
+|---|---|
+| R1 | A scoped 403 survives a cross-owner log conflict. Withhold both conflicting log claims, retain the refusal and do not reread a denied page. |
+| R2 | A failed query's observed ownership survives replay, or the incompatible checkpoint is refused. A stale copy may never make a conflicting sibling reportable. |
+| R3 | Dispatch grading checks authorization, reservation, settlement, deadline, execution and generation in the appropriate clock domains. Preserve valid expiry and takeover cases. |
+| R4 | Every retained completed item must have been captured at or after its end. Test equality, equivalent zones and one microsecond early. |
+| R5 | Teaching validates the assigned H7X4 input, application, observation and recomputed grade before writing. A valid C03 denial cannot substitute for it. Use synthetic tests with a mocked destination. |
+
+Use the original verifier on its matching historical records. Score admitted observations separately with the candidate verifier and explain each delta. Preserve the old plans, fingerprints, scores and study partitions.
+
 ## M2.3 GitLab and pilot exit
 
-Implement separate jobs with the same application entry point and pinned candidate. Deliver actual commands and invocation examples in the handoff. Use existing Runner facilities.
+**Revised work order · 2026-12-19.** Preserve this heading for earlier links. [ADR-010](../adr/010-analyzer-service-boundary.md) defines the boundary. Only the following two jobs belong to this work order. The integrated pilot remains open.
 
-| Job | Trigger and allowed dependencies | Acceptance evidence |
-| --- | --- | --- |
-| Build and regression | Merge request. Internal package source during installation, isolated tests, temporary Analyzer PostgreSQL for recovery. No site, Phoenix or model dependency | Expected test groups collected, no empty or missing groups, exit codes enforced, admitted replay and fault results |
-| Phoenix evaluation | Explicit development or quality job. Approved Phoenix destination and optional explicitly selected judge | Versioned experiment comparison and redacted results. Missing telemetry or judge execution is visible in this job. No second business investigation |
-| Site investigation | Explicit authorized launch, ordinary scoped reader, approved Analyzer storage and internal telemetry only | Same request via manual and CI paths, matching authorized evidence and a single committed result. Independent source reconciliation |
+| Job | Trigger and dependencies | Required evidence |
+|---|---|---|
+| A · Build and regression | Analyzer merge request. Approved build inputs, installed wheel, isolated tests, synthetic RP and disposable Analyzer PostgreSQL. No live site, collector or model dependency. | Version and wheel provenance, test identity and group counts, actual native recovery, deterministic grades, negative controls, exit propagation and a sanitized summary. |
+| B · Phoenix evaluation | Explicit quality job for a pinned revision using approved public synthetic inputs or previously admitted synthetic receipts. Judge off. | Independent grades, version comparison, approved redacted export and readback where configured, trace lookup and fault parity. An export retry reuses saved work. |
 
-Exercise duplicate delivery, CI retry, unavailable telemetry and a quality report that must not trigger another investigation. Verify no private traces, credentials, raw logs or hidden answers in artifacts. The internal environment must never contact Gemini, including on configuration errors.
-
-**Show in Phoenix** how to locate a CI trial by an opaque run ID, compare two experiment revisions, inspect the first divergent step and verify a retry did not republish. Rehearse stopping admission, draining work, restoring the last compatible build and quarantining incompatible checkpoints.
+A succeeds independently of B. A skipped B is not a verified B. Show that neither job triggers a business investigation. A missing Runner or Phoenix destination must be visible in the evidence, with a repeatable offline path. Keep secrets, raw traces, live samples and hidden labels out of artifacts.
 
 ## Handoff and exit decision
 
-Deliver one phase handoff and a linked independent report using the [review format](README.md#handoff-and-review). Include producer admission, tested and handoff SHAs, environments, commands, expected and actual counts, failures, skipped or blocked evidence, rollback and one [Phoenix walkthrough](../evaluation/M2_PHOENIX.md#walkthrough-format) per work order. Provide the actual result of each decision below.
+Record each applicable check as passed, failed or blocked. Distinguish a job definition, local Linux execution, real Runner execution, Phoenix readback and site evidence. Provide commands, counts, tested and handoff commits, provenance, independent results and a worked case. Link existing walkthroughs and demonstrate the changed paths.
 
-| Decision | Evidence required |
-| --- | --- |
-| Pilot | Authorized real sample, independent reconciliation, target installation, GitLab execution, all recovery scenarios and rollback. Meet the frozen site limits. Zero unauthorized disclosure, business writes, unsupported confirmations, duplicate publications or budget resets. |
-| Observability | Real Phoenix readback, experiment comparison, annotations, six walkthroughs, redaction checks and fault parity. A successful application run alone cannot close this work. |
-| Judge | Configuration and failure controls plus the local public calibration result. A poor judge can be rejected with the study complete. An unexecuted study stays open. Report internal endpoint readiness separately. |
-| Decision for M3 | Identify the accepted deterministic control, outstanding environment gaps and judge restrictions. Model-led investigation and production adoption require a separate decision. |
-
-Mark each requirement as passed, failed or blocked with its reason. Keep partial results and the original denominators. A blocked deliverable cannot silently become a pass. Second-line review recommends a disposition. Only the owner accepts a scope or records an exception.
+| Decision | Evidence and limit |
+|---|---|
+| Core | FIX-04 is verified against both nearest valid inputs and contradictions. No silent loss of permissions, claims, budget or publication identity. |
+| Evaluation | Demonstrate A and B separately. Preserve existing experiment history, original human references and adjudication. A rejected judge can be a completed study. It remains disabled. |
+| Scope | Record [carryover](TECHNICAL_DEBT.md#m2-carryover). No site job, production service, consumer integration or live model is authorized. Defer the integrated pilot and operational rollback to a separately commissioned phase. |
+| Disposition | The second line recommends a disposition. Only the Owner accepts a specific scope and revision or records an exception. Approval of the revised scope alone grants no rollout or M3 start. |

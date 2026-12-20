@@ -2,9 +2,9 @@
 
 **Status · Draft** · [Review guide](../README.md) · [Principles](principles.md) · [Decision records](../adr/README.md)
 
-This map describes the target design. The [M1 workflow](../../src/rp_analyzer_agent/investigation/__init__.py) uses deterministic LangGraph routing, [scoped reads](../../src/rp_analyzer_agent/investigation/execution.py) and [claim verification](../../src/rp_analyzer_agent/investigation/verification.py) on synthetic inputs. The [delivery evidence](../phases/README.md#delivery-evidence) identifies the tested revisions and the limits of the [M2 pilot plan](../phases/M2_TASKS.md).
+This map describes the target design. The [M1 workflow](../../src/rp_analyzer_agent/investigation/__init__.py) uses deterministic LangGraph routing, [scoped reads](../../src/rp_analyzer_agent/investigation/execution.py) and [claim verification](../../src/rp_analyzer_agent/investigation/verification.py) on synthetic inputs. The [delivery evidence](../phases/README.md#delivery-evidence) identifies the tested revisions and the limits of the [revised M2 scope](../phases/M2_TASKS.md).
 
-The [M1.3 probes](../../test/rp_analyzer_quality/evals/experiments/m13/README.md) tested Phoenix export and a separate Gemini request. The offline workflow runs independently of both. [M2.1](../phases/M2_1_HANDOFF.md) demonstrated read-only RP access on local synthetic records and a Phoenix experiment comparison. Durable recovery and production model integration remain planned capabilities.
+The [M1.3 probes](../../test/rp_analyzer_quality/evals/experiments/m13/README.md) tested Phoenix export and a separate Gemini request. The offline workflow runs independently of both. [M2.1](../phases/M2_1_HANDOFF.md) demonstrated read-only RP access on local synthetic records and a Phoenix experiment comparison. The [FIX-03 candidate](../phases/M2_2_FIX_03_HANDOFF.md) exercised PostgreSQL recovery against simulated RP. Integrated live recovery and production model use remain unverified.
 
 The [M1 design](../phases/M1.md) defines the offline baseline. [M2](../phases/M2.md) adds authorized sources, recovery and [Phoenix experiments](../evaluation/M2_PHOENIX.md). [M3](../phases/M3.md) tests whether to enable bounded exploration. [M4](../phases/M4.md) tests portability. The [research track](../research/README.md) runs independently.
 
@@ -17,11 +17,11 @@ The [M1 design](../phases/M1.md) defines the offline baseline. [M2](../phases/M2
 
 ## System context
 
-One Python application owns an investigation. The boxes below describe responsibilities inside and around it. Solid arrows show the proposed read-only pilot. Dashed arrows show optional integrations or later work. Integration and storage choices still need validation.
+One Python application owns an investigation. The boxes below describe responsibilities inside and around it. Solid arrows show the [target service boundary](../adr/010-analyzer-service-boundary.md) and read-only investigation path. Dashed arrows show optional integrations or later work. Integration and storage choices still need validation.
 
 ```mermaid
 flowchart TD
-    Trigger["Manual request or GitLab job"] --> Intake["Authorize and deduplicate"]
+    Trigger["External caller"] --> API["Analyzer Service · proposed"] --> Intake["Authorize and deduplicate"]
     Profile["Project profile and policy"] --> Intake
     Intake --> Graph["LangGraph investigation"]
     Cap["Shared skills and domain pack"] --> Graph

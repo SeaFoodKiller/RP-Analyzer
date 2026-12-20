@@ -5,7 +5,9 @@ from dataclasses import dataclass
 from rp_analyzer_agent.contracts import (
     AMOUNT_RULE, VERSION, Budget, EvidenceSource, Investigation, Operation, Route, Step,
 )
-from rp_analyzer_agent.shared.skills.attempts import bind_failed_attempt, valid_request
+from rp_analyzer_agent.shared.skills.attempts import valid_request
+
+from .verification import verified_binding
 
 
 @dataclass(frozen=True)
@@ -27,7 +29,7 @@ class Skill:
         )
 
 
-def applicable_checks(state: Investigation) -> list[Skill]:
+def applicable_checks(state: Investigation, *, source: EvidenceSource | None = None) -> list[Skill]:
     """One explicit prerequisite per handler. Never probe availability by reading."""
     request, steps = state["request"], state["steps"]
     target = request["attemptId"]
@@ -36,7 +38,9 @@ def applicable_checks(state: Investigation) -> list[Skill]:
     facts = {d["claimId"] for d in state["decisions"] if d["disposition"] == "verified"}
     if "attempt_failed" not in facts:
         return []
-    binding = bind_failed_attempt(request, state["evidence"])
+    binding = verified_binding(state, source=source)
+    if not binding.support:
+        return []
     searched = {step["itemId"] for step in steps if step.get("operation") == "logs"}
     checks = [
         Skill("read_attempt_logs", "logs", item, "attempt_failed", "assertion")
@@ -54,7 +58,7 @@ def applicable_checks(state: Investigation) -> list[Skill]:
 def resolve_checks(state: Investigation, source: EvidenceSource) -> tuple[list[Skill], list[str]]:
     if not valid_request(state["request"], source):
         return [], ["invalid_scope"]
-    checks = applicable_checks(state)
+    checks = applicable_checks(state, source=source)
     permitted = [check for check in checks if source.permitted(check.operation) is True]
     return permitted, ["denied"] if len(checks) != len(permitted) else []
 
