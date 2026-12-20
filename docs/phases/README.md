@@ -9,6 +9,7 @@ Five delivery milestones share one evidence contract. The research track runs in
 | [M0 · Technical Feasibility](M0.md) | [Offline subset accepted](M1_HANDOFF.md#scope-and-revisions) | [Second-line review of 1170b2c](M0_REVIEW.md) | Live and provider gaps remain open. |
 | [M1 · Investigation Foundation](M1.md) | [Accepted · offline Core](M1_REVIEW.md) | Reproduce the verified report and independent grade on public synthetic inputs. | Track the remaining [recovery gap](TECHNICAL_DEBT.md#open-engineering-items) in M2.2. The paired study remains inconclusive. |
 | [M2 · Investigation Core & Evaluation Readiness](M2.md) | In Progress | Recovery, evaluation integrity and two Analyzer CI jobs | Which core and evaluation capabilities are verified? Review [carryover](TECHNICAL_DEBT.md#m2-carryover) separately. |
+| [M3.0 · Local service](M3_0_SERVICE.md) | In Progress | One durable failure investigation shared across authorized callers | Architecture Review required. |
 | [M3 · Production Agent](M3.md) | Planned | A measured comparison, an operating decision and a reversible rollout plan | Enable for a defined scope, revise, or keep the workflow |
 | [M4 · Domain Expansion](M4.md) | Planned | Versioned knowledge and isolated project and domain extensions | Which bindings and rules may be reused? |
 | [Research Track](../research/README.md) | Parallel, unscheduled | Independent hypothesis, memory and evolution experiments | Reject, revise or propose a scoped change |

@@ -21,9 +21,9 @@ One Python application owns an investigation. The boxes below describe responsib
 
 ```mermaid
 flowchart TD
-    Trigger["External caller"] --> API["Analyzer Service · proposed"] --> Intake["Authorize and deduplicate"]
+    Trigger["External caller"] --> API["Analyzer Service · local M3.0"] --> Intake["Authorize and deduplicate"]
     Profile["Project profile and policy"] --> Intake
-    Intake --> Graph["LangGraph investigation"]
+    Intake --> Queue["PostgreSQL admission and lease"] --> Worker["Independent worker"] --> Graph["LangGraph investigation"]
     Cap["Shared skills and domain pack"] --> Graph
     Graph --> Tools["Authorized read-only tools"]
     Tools --> RP["ReportPortal API evidence"]
