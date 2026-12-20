@@ -75,7 +75,10 @@ class Project(Identity):
         exclude = {"credential_ref", "enabled", "project"}
         if self.log_profile == "off":
             exclude.update(("log_profile", "approved_study"))
-        return self.model_dump(exclude=exclude)
+        fields = self.model_dump(exclude=exclude)
+        if self.log_profile != "off":
+            fields["interpretation_version"] = "original-log-v1"
+        return fields
 
 
 class Settings(BaseModel):

@@ -42,7 +42,11 @@ def unit_name(value):
 def subject(text):
     if found := SUBJECT.search(text):
         return found.group(1) or found.group()
-    if match := re.search(r"\b(?:G\d+|\d+:\d+\b(?!:))", text):
+    if leg := re.search(r"\b(?:stock|(?:fractional )?cash) leg(?: for)? \d+:\d+\b", text, re.I):
+        return leg[0]
+    if transfer := re.search(r"\bG\d+\b", text):
+        return transfer[0]
+    if match := re.search(r"\b\d+:\d+\b(?!:)", text):
         if not re.fullmatch(r"\d\d:\d\d", match[0]) and not re.search(r"\d\d:\d\d:\d\d", text):
             return match[0]
     return next((word for word in ("IF", "FO", "CCD", "VA", "Give-Up", "Exercise", "cash", "shares")
@@ -50,7 +54,10 @@ def subject(text):
 
 
 def phase(text):
-    return m.group() if (m := PHASE.search(text)) else ""
+    for pattern in (r"\bcheck #\d+\b", PHASE):
+        if found := re.search(pattern, text):
+            return found.group()
+    return ""
 
 
 def role_name(text):
@@ -89,7 +96,7 @@ def comparisons(text):
             obj, _ = json.JSONDecoder().raw_decode(text[text.index("{"):])
             if isinstance(obj, dict) and "assertion" not in obj:
                 rows.append(obj)
-        except ValueError:
+        except (ValueError, RecursionError):
             pass
     for row in rows:
         fields = {k.lower(): str(v) for k, v in row.items()}
@@ -100,14 +107,20 @@ def comparisons(text):
                 if result:
                     value, unit = result
                     yield role, value, "" if unit.lower() == "status" else unit, owner
-    if rows:
+    if rows or "|" in text or re.search(r'"assertion"\s*:', text):
         return
     for role, term in FIELDS.items():
         pattern = rf"(?<![A-Za-z])(?:{term})(?![a-z])[\s'\"=:：>~]*(?:is |of |为)?\s*({UNIT})?\s*({NUMBER}|{STATUS})(?![\d.]\d)\s*({UNIT})?"
         for m in re.finditer(pattern, text, re.I):
             if NEGATED.search(text[max(0,m.start()-9):m.start()]):
                 continue
-            yield role, m[2], m[1] or m[3] or "", ""
+            unit = m[1] or m[3]
+            if not unit and number(m[2]) is not None:
+                # One printed measurement can apply to both terms of the comparison.
+                units = set(re.findall(rf"(?<!\w)(?:{UNIT})(?!\w)", text, re.I))
+                if len(units) == 1:
+                    unit, = units
+            yield role, m[2], unit or "", ""
 
 
 def span(ref, text):
@@ -150,13 +163,24 @@ def explicit(visible: Visible) -> list[dict]:
             add(role, owner or who or "assertion", value, unit, phase(text), extra)
         if f.kind == "assertion" or any(True for _ in comparisons(text)):
             continue
+        opening = re.search(r"\b([A-Z]) (?:held|holds) (\d+) (?:long |short |adjusted )?(?:[A-Z]{2,5} )?(lots?|contracts?)\b", text)
+        if opening:
+            add("before", opening[1], opening[2], opening[3])
+        direction = re.search(r"\b([A-Z]) to ([A-Z])\b", text)
+        cash = re.search(rf"(fractional cash for \d+:\d+) is ({NUMBER}) ({UNIT}) from ([A-Z] to [A-Z])\b", text, re.I)
+        if cash and direction:
+            add("observed", cash[1], cash[2], cash[3], "from "+cash[4])
+        size = re.search(rf"\b({NUMBER}) (shares? per contract)\b", text, re.I)
+        if size:
+            add("observed", size[2], size[1], size[2].split()[0])
         for match in re.finditer(STATUS, text):
             add("observed", who or "status", match[0], "", phase(text), extra)
         for role, term in PREDICATES.items():
             if (m := re.search(term, text, re.I)) and not NEGATED.search(text):
-                amount = re.search(rf"({NUMBER})\s*({UNIT})\b", text, re.I)
+                amount = re.search(rf"({NUMBER})\s*(?:of those )?({UNIT})\b", text, re.I)
                 if role == "request" and amount:
-                    add(role, who or "request", amount[1], amount[2], phase(text), extra)
+                    route = re.search(r"\bfrom [A-Z] to [A-Z]\b", text)
+                    add(role, who or "request", amount[1], amount[2], route[0] if route else phase(text), extra)
                 else:
                     add(role, who or "request", m[0], "", phase(text), extra)
         for match in re.finditer(rf"(?:before|initial|opened|原有|初始)[^\n]{{0,40}}?({NUMBER})\s*(lots?|张|shares?|股)\b", text, re.I):

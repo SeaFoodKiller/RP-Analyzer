@@ -8,7 +8,7 @@ import re
 
 from rp_analyzer_agent.investigation.verification import verified_binding, verified_log_read
 from rp_analyzer_agent.recovery.database import ensure
-from rp_analyzer_agent.understanding.contract import Fragment, Visible, digest, EXCLUDED, INSTRUCTION
+from rp_analyzer_agent.understanding.contract import Fragment, Visible, digest, EXCLUDED, INSTRUCTION, select
 from rp_analyzer_agent.understanding.interpret import interpret
 from .config import load_settings
 
@@ -148,6 +148,13 @@ def interpret_authorized(ledger, project, row, result, source, *, only_local=Fal
     visible, refs, omissions = materialize(ledger, result, source)
     if not visible.fragments:
         return
+    selected, coordinates, _ = select(visible)
+    retained = {ref for ref, _ in coordinates.values()}
+    selected_refs = set(selected.texts())
+    for fragment in visible.fragments:
+        if fragment.ref not in retained or fragment.ref not in selected_refs:
+            state = "clipped" if fragment.ref in retained else "omitted"
+            omissions.append(state+"_"+refs[fragment.ref].replace(":", "_"))
     arm = project.log_profile
     send = None
     if arm != "A" and not only_local and visible.coverage == "complete" and not source.denied_owners:
@@ -164,7 +171,7 @@ def interpret_authorized(ledger, project, row, result, source, *, only_local=Fal
     facts = []
     for f in report["report"]:
         role = f["role"]
-        if (source.denied_owners and role in ("expected", "actual", "derived", "conflict", "gap")):
+        if source.denied_owners and role in ("expected", "actual", "derived", "conflict", "gap"):
             # A lost owner may have supplied the only counterexample.
             continue
         if role == "intent":

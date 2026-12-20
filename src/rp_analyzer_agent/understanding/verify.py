@@ -13,11 +13,11 @@ TOKEN = re.compile(r"[\w .,:#+%/()×+−=-]{1,112}")
 NEEDS = (
     (r"\bVA\b|variation adjustment|变动调整", r"engine (?:used|price|quote)|引擎用价",
      "engine price version", "Check the engine quote version for this report revision."),
-    (r"give[- ]?up|转出|transfer", r"receiver confirmed|take.up confirmed|接收方已确认",
+    (r"give[- ]?up|转出|transfer", r"receiver confirmed|take.up.{0,120}?(?:confirmed|decision.{1,8}(?:ACCEPTED|REJECTED))|接收方已确认",
      "receiving confirmation", "Check the receiving account acknowledgement and effective position."),
     (r"\bWAITING\b|等待", r"blockers?\s*(?:for|:|=)|阻塞项",
      "blockers", "Check the blocker list at the failed batch observation."),
-    (r"fractional|exercise|尾差|行权", r"(?:cash|尾差).{0,75}(?:SETTLED|PAID|已支付)",
+    (r"fractional|exercise|尾差|行权", r"(?:cash|尾差|fraction).{0,75}(?:SETTLED|PAID|已支付|DELAY)",
      "cash receipt", "Check the dated cash-leg receipt separately from the stock leg."),
 )
 
@@ -50,18 +50,31 @@ def consistent_subject(who, cited, role):
     return contains(cited, who)
 
 
-def supported_comparison(fact, pieces, texts):
+def supported_comparison(fact, pieces, texts, fact_scope):
     """A value must be bound to the right role, unit and owner in its own observation."""
     role, value, unit, who = (fact[k] for k in ("role", "value", "unit", "subject"))
     if number(value) is not None and not unit:
         return False
     for citation, piece in zip(fact["evidence"], pieces):
         full = texts[citation["ref"]]
+        if (not any(f.ref == citation["ref"] and f.kind not in ("step", "heading") for f in fact_scope)
+                or NEGATED.search(full)):
+            continue
         if not contains(piece, value) or not re.search(rf"(?<!\w)({FIELDS[role]})(?![A-Za-z])", piece, re.I):
             continue
         if re.search(r"\b(?:previous|prior|stale|old|retry|re-run)\b|重试|旧版", full, re.I):
             continue
         if re.search(r"component|分项|组件", full, re.I) and re.search(r"total|合计|总额", who, re.I):
+            continue
+        if re.search(r"total|合计|总额", full, re.I) and re.search(r"component|分项|组件", who, re.I):
+            continue
+        if re.search(r"(?i:source|account|owner)\s+([A-Z])\b", full):
+            account = re.search(r"(?i:source|account|owner)\s+([A-Z])\b", full)[1]
+            if not contains(who, account):
+                continue
+        if (not subject(full) and who.lower() != "assertion" and not contains(full, who)
+                and (not re.fullmatch(ACCOUNT, who)
+                     or set(re.findall(ACCOUNT, " ".join(texts.values()))) != {who})):
             continue
         matches = [(val, u, owner) for r, val, u, owner in comparisons(full) if r == role]
         for val, u, owner in matches:
@@ -72,7 +85,7 @@ def supported_comparison(fact, pieces, texts):
                 continue
             if not owner and len(matches) != 1:
                 continue
-            if fact["phase"] and phase(full) and not contains(full, fact["phase"]):
+            if fact["phase"] and not contains(full, fact["phase"]):
                 continue
             if val.casefold() == value.casefold() and unit_name(u) == unit_name(unit):
                 if u and not contains(" ".join(pieces), u):
@@ -106,7 +119,7 @@ def supports(fact, visible):
         if not any(e["ref"] in {f.ref for f in visible.fragments if f.kind not in ("step", "heading")}
                    for e in fact["evidence"]):
             return "plan_only"
-        return None if supported_comparison(fact, pieces, texts) else "unsupported_role"
+        return None if supported_comparison(fact, pieces, texts, visible.fragments) else "unsupported_role"
     if role == "intent":
         return None if (any(e["ref"] == "scenario" for e in fact["evidence"])
                         and contains(visible.scenario, value)) else "no_intent"
@@ -127,19 +140,42 @@ def supports(fact, visible):
         return None
     if NEGATED.search(full):
         return "negative_or_uncertain"
+    if role in PREDICATES or role in ("observed", "before", "after", "blocked_by"):
+        # Do not join a subject from one event to an unrelated state from another.
+        if not any(contains(piece, value) and consistent_subject(who, piece, role)
+                   and (not when or contains(piece, when))
+                   and any(f.ref == e["ref"] and f.kind not in ("step", "heading") for f in visible.fragments)
+                   for e, piece in zip(fact["evidence"], pieces)):
+            return "cross_event"
+        if len(set(re.findall(ACCOUNT, full))) > 1:
+            return "ambiguous_actor"
+        if re.search(r"\b(?:cash|fractional)\b", full, re.I) and re.search(r"\bstock\b", full, re.I):
+            return "ambiguous_leg"
     if role in PREDICATES:
         term = PREDICATES[role]
         if not re.search(term, cited, re.I):
             return "stage_missing"
         if role == "effective" and re.search(r"request|accepted|pending|确认|申请", full, re.I):
             return "stage_ambiguous"
+        if role == "confirmed" and re.search(r"pending|awaiting|申请", full, re.I):
+            return "stage_ambiguous"
         if not re.fullmatch(term, value, re.I) and not (number(value) is not None and unit):
             return "unverified_action"
         if number(value) is not None and not re.search(
-                rf"(?:{term}).{{0,32}}?(?<![\d.+-]){re.escape(value)}\s*{re.escape(unit)}\b", cited, re.I):
+                rf"(?:{term}).{{0,32}}?(?<![\d.+-]){re.escape(value)}\s*(?:of those )?{re.escape(unit)}\b", cited, re.I):
             return "unbound_quantity"
         return None
     if role == "observed":
+        if number(value) is not None and unit:
+            if (re.fullmatch(r"shares? per contract", who, re.I)
+                    and re.fullmatch(r"shares?", unit, re.I)
+                    and contains(cited, value+" "+who)):
+                return None
+            if (re.fullmatch(r"fractional cash for \d+:\d+", who, re.I)
+                    and re.fullmatch(r"from [A-Z] to [A-Z]", when)
+                    and contains(cited, " ".join((who, "is", value, unit, when)))):
+                return None
+            return "wrong_measurement"
         if re.fullmatch(r"V\d+", value, re.I) and re.search(r"test|测试", who, re.I):
             return None if re.search(r"(?:test|测试).{0,38}?" + re.escape(value), cited, re.I) else "wrong_source"
         if (not re.fullmatch(STATUS, value, re.I) or list(comparisons(full))
@@ -147,6 +183,9 @@ def supports(fact, visible):
             return "not_observed"
         return None
     if role in ("before", "after"):
+        if (role == "before" and re.fullmatch(r"[A-Z]", who) and number(value) is not None and unit
+                and re.search(rf"\b{who} (?:held|holds) {re.escape(value)} (?:long |short |adjusted )?(?:[A-Z]{{2,5}} )?{re.escape(unit)}\b", cited)):
+            return None
         marker = r"before|initial|opened|原有|初始" if role == "before" else r"after|remaining|left|剩余"
         if number(value) is not None and unit and re.search(
                 rf"(?:{marker})[^\d\n]{{0,35}}{re.escape(value)}\s*{re.escape(unit)}", cited, re.I):
@@ -196,6 +235,8 @@ def review(visible: Visible, raw: list[dict]):
             if who != "assertion" and subject(f.text) and not contains(f.text, who) and not contains(who, subject(f.text)):
                 continue
             if when and phase(f.text) and phase(f.text) != when:
+                continue
+            if f.kind in ("step", "heading") or INSTRUCTION.search(f.text) or EXCLUDED.search(f.text):
                 continue
             for role, val, unit, owner in comparisons(f.text):
                 if owner and not contains(who, owner):

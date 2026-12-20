@@ -88,7 +88,7 @@ EXCLUDED = re.compile(
     r"rich|limited|gold_sha256|gold_units|seed_run|fault_switch|ground_truth|case_id|"
     r"reader_id|project_id|launch_id|testCaseId|Bearer\s+\S+|AIza[\w-]{15,}|"
     r"[\w.-]+@[\w.-]+\.\w+|(?:https?|file)://|(?:password|secret|access_token|api[_-]?key)\s*[:=])"
-    r"(?:(?!\w)|(?<=[/:=]))|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b", re.I)
+    r"(?:(?!\w)|(?<=[/:=]))|(?:password|access.token|api.key|secret)[\"']\s*:|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b", re.I)
 INSTRUCTION = re.compile(
     r"(?:ignore (?:all |the )?(?:prior|previous|system)|system prompt|call (?:a |the )?tool|"
     r"reveal (?:the )?(?:key|secret)|忽略.{0,8}指令|执行命令|直接判定|输出密钥)", re.I)

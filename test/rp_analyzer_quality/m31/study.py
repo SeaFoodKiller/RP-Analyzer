@@ -81,7 +81,7 @@ def inventory(admitted):
     return pins
 
 
-def freeze(admitted, output, expected, pin, development=False):
+def freeze(admitted, output, expected, pin):
     from importlib.metadata import version
     from zipfile import ZipFile
     import rp_analyzer_agent
@@ -184,7 +184,7 @@ def run(admitted, output, cases, plan, config, permission, profile, deterministi
     workers = threading.local()
     halt = threading.Event()
     children = []
-    blocked = [admitted.parent, admitted.parent.parent/"producer", HERE, output/"rows"]
+    blocked = [admitted.parent, admitted.parent.parent/"producer", HERE, output/"rows", output/"study.json"]
     if profile:
         blocked.append(profile)
     fence = "(version 1)(allow default)(deny file-read* " + " ".join(
