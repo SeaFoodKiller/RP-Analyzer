@@ -89,7 +89,7 @@ def target(conn):
     ensure(valid and valid["ok"] and conn.info.server_version == 180006)
 
 
-def layout(conn):
+def layout(conn, tables=TABLES):
     columns = conn.execute("""
         SELECT c.relname, c.relkind, c.relowner=current_user::regrole AS owned,
                a.attname, a.attnum, a.atttypid, a.attnotnull, pg_get_expr(d.adbin,d.adrelid) AS expr
@@ -97,12 +97,12 @@ def layout(conn):
         LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum
         WHERE c.relnamespace='analyzer'::regnamespace AND a.attnum>0 AND NOT a.attisdropped
           AND c.relname=ANY(%s) ORDER BY c.relname, a.attnum
-    """, (list(TABLES),)).fetchall()
-    ensure({r["relname"] for r in columns} == set(TABLES)
+    """, (list(tables),)).fetchall()
+    ensure({r["relname"] for r in columns} == set(tables)
            and all(r["owned"] and r["relkind"] == "r" for r in columns))
     indexes = conn.execute("""
         SELECT indexdef FROM pg_indexes WHERE schemaname='analyzer' AND tablename=ANY(%s) ORDER BY indexname
-    """, (list(TABLES),)).fetchall()
+    """, (list(tables),)).fetchall()
     versions = conn.execute("SELECT v FROM checkpoint_migrations ORDER BY v").fetchall()
     ensure([r["v"] for r in versions] == list(range(len(PostgresSaver.MIGRATIONS))))
     return digest([columns, indexes])

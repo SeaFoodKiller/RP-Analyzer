@@ -30,3 +30,8 @@ recovery = [
     "psycopg[binary]==3.3.10",
     "psycopg-pool==3.3.4",
 ]
+service = [
+    "rp-analyzer-agent[recovery]",
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.34,<1",
+]

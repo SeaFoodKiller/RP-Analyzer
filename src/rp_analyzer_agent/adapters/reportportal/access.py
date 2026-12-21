@@ -69,15 +69,18 @@ class Target:
 class LocalGET:
     """No proxy, redirect, fallback, automatic retry or credential in the request path."""
 
+    host = HOST
+    port = 18080
+
     def __init__(self, token: str):
         require(re.fullmatch(r"[A-Za-z0-9._~-]{16,}", token), "denied")
         self._token = token
 
     def __call__(self, path: str, timeout: float) -> dict:
-        connection = HTTPConnection("127.0.0.1", 18080, timeout=timeout)
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         try:
             connection.request("GET", path, headers={
-                "Host": HOST, "Authorization": "Bearer " + self._token, "Accept": "application/json",
+                "Host": self.host, "Authorization": "Bearer " + self._token, "Accept": "application/json",
             })
             with connection.getresponse() as response:
                 if response.status != 200:
@@ -111,6 +114,7 @@ class Reader:
         self.target = target
         self._transport = transport
         self.mode = "http" if type(transport) is LocalGET else "simulation"
+        self.instance = f"http://{HOST}" if self.mode == "http" else "simulated-rp"
         self.clock = clock
         self.deadline = clock() + seconds
         self.limit = http_limit
@@ -159,10 +163,7 @@ class Reader:
                 body = reply["body"]
                 require(isinstance(body, dict), "invalid")
                 if operation == "identity":
-                    roles = body.get("assignedProjects")
-                    require(body.get("userId") == self.target.reader and body.get("userRole") == "ADMINISTRATOR"
-                            and isinstance(roles, dict)
-                            and roles.get(self.target.project, {}).get("projectRole") == "PROJECT_MANAGER", "denied")
+                    self.verify_identity(body)
                 record["outcome"] = "complete"
                 if page is not None:
                     rows, total = unpack_page(body, page, size)
@@ -184,6 +185,13 @@ class Reader:
                 fields.update(record)
                 record["capturedAt"] = datetime.now(UTC).isoformat()
         raise Unreadable(record["outcome"])
+
+    def verify_identity(self, body: dict) -> None:
+        """Keep the legacy M2 profile separate from service project readers."""
+        roles = body.get("assignedProjects")
+        require(body.get("userId") == self.target.reader and body.get("userRole") == "ADMINISTRATOR"
+                and isinstance(roles, dict)
+                and roles.get(self.target.project, {}).get("projectRole") == "PROJECT_MANAGER", "denied")
 
     def check_membership(self) -> None:
         if self.access_failure:

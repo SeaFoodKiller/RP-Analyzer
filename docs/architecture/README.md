@@ -4,7 +4,7 @@
 
 This map describes the target design. The [M1 workflow](../../src/rp_analyzer_agent/investigation/__init__.py) uses deterministic LangGraph routing, [scoped reads](../../src/rp_analyzer_agent/investigation/execution.py) and [claim verification](../../src/rp_analyzer_agent/investigation/verification.py) on synthetic inputs. The [delivery evidence](../phases/README.md#delivery-evidence) identifies the tested revisions and the limits of the [revised M2 scope](../phases/M2_TASKS.md).
 
-The [M1.3 probes](../../test/rp_analyzer_quality/evals/experiments/m13/README.md) tested Phoenix export and a separate Gemini request. The offline workflow runs independently of both. [M2.1](../phases/M2_1_HANDOFF.md) demonstrated read-only RP access on local synthetic records and a Phoenix experiment comparison. The [FIX-03 candidate](../phases/M2_2_FIX_03_HANDOFF.md) exercised PostgreSQL recovery against simulated RP. Integrated live recovery and production model use remain unverified.
+The [M1.3 probes](../../test/rp_analyzer_quality/evals/experiments/m13/README.md) tested Phoenix export and a separate Gemini request. The offline workflow runs independently of both. [M2.1](../phases/M2_1_HANDOFF.md) demonstrated read-only RP access on local synthetic records and a Phoenix experiment comparison. The [FIX-03 candidate](../phases/M2_2_FIX_03_HANDOFF.md) exercised PostgreSQL recovery against simulated RP. The [M3.0 local exercise](../phases/M3_0_HANDOFF.md) combines live S1 with recovery under an administrator exception. Ordinary readers, site deployment and model use remain unverified.
 
 The [M1 design](../phases/M1.md) defines the offline baseline. [M2](../phases/M2.md) adds authorized sources, recovery and [Phoenix experiments](../evaluation/M2_PHOENIX.md). [M3](../phases/M3.md) tests whether to enable bounded exploration. [M4](../phases/M4.md) tests portability. The [research track](../research/README.md) runs independently.
 
@@ -21,9 +21,9 @@ One Python application owns an investigation. The boxes below describe responsib
 
 ```mermaid
 flowchart TD
-    Trigger["External caller"] --> API["Analyzer Service · proposed"] --> Intake["Authorize and deduplicate"]
+    Trigger["External caller"] --> API["Analyzer Service · local M3.0"] --> Intake["Authorize and deduplicate"]
     Profile["Project profile and policy"] --> Intake
-    Intake --> Graph["LangGraph investigation"]
+    Intake --> Queue["PostgreSQL admission and lease"] --> Worker["Independent worker"] --> Graph["LangGraph investigation"]
     Cap["Shared skills and domain pack"] --> Graph
     Graph --> Tools["Authorized read-only tools"]
     Tools --> RP["ReportPortal API evidence"]

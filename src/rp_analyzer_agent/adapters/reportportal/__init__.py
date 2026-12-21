@@ -12,7 +12,7 @@ from uuid import uuid4
 from rp_analyzer_agent.contracts import VERSION, Evidence, Limits, Operation, Request
 from rp_analyzer_agent.shared.skills.attempts import complete_item, event_gap, identifier, item_id, utc_time
 
-from .access import HOST, PAGE_SIZE, Reader, Target, Transport, Unreadable, instant, require
+from .access import PAGE_SIZE, Reader, Target, Transport, Unreadable, instant, require
 from .durable import DurableReader
 from .lineage import RPReads, resolve_items
 from .logs import read_pages, within_owner
@@ -62,7 +62,7 @@ class RPSource:
         require(not live or bff is None, "invalid_scope")
         self._bff = bff
         self._request = Request(
-            investigationId=investigation_id or uuid4().hex, instance=f"http://{HOST}" if live else "simulated-rp",
+            investigationId=investigation_id or uuid4().hex, instance=self._reader.instance,
             project=pin.project, environment=pin.environment, launchId=pin.launch,
             attemptId=pin.original, cutoff=instant(pin.cutoff).isoformat(),
             authority="rp-reader", goal="investigate_failure", profile=VERSION,

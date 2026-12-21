@@ -9,6 +9,7 @@ Five delivery milestones share one evidence contract. The research track runs in
 | [M0 · Technical Feasibility](M0.md) | [Offline subset accepted](M1_HANDOFF.md#scope-and-revisions) | [Second-line review of 1170b2c](M0_REVIEW.md) | Live and provider gaps remain open. |
 | [M1 · Investigation Foundation](M1.md) | [Accepted · offline Core](M1_REVIEW.md) | Reproduce the verified report and independent grade on public synthetic inputs. | Track the remaining [recovery gap](TECHNICAL_DEBT.md#open-engineering-items) in M2.2. The paired study remains inconclusive. |
 | [M2 · Investigation Core & Evaluation Readiness](M2.md) | In Progress | Recovery, evaluation integrity and two Analyzer CI jobs | Which core and evaluation capabilities are verified? Review [carryover](TECHNICAL_DEBT.md#m2-carryover) separately. |
+| [M3.0 · Local service](M3_0_SERVICE.md) | [Local integration approved](M3_0_REVIEW.md) | One durable failure investigation shared across authorized callers | Ordinary RP access and deployment readiness remain open. |
 | [M3 · Production Agent](M3.md) | Planned | A measured comparison, an operating decision and a reversible rollout plan | Enable for a defined scope, revise, or keep the workflow |
 | [M4 · Domain Expansion](M4.md) | Planned | Versioned knowledge and isolated project and domain extensions | Which bindings and rules may be reused? |
 | [Research Track](../research/README.md) | Parallel, unscheduled | Independent hypothesis, memory and evolution experiments | Reject, revise or propose a scoped change |
@@ -26,6 +27,7 @@ Handoffs record the status at the time of each run. Use the decisions below for 
 | M2.0–M2.1 | [PR #4](https://github.com/SeaFoodKiller/RP-Analyzer/pull/4) integrated local runtime probes, read-only investigations, Phoenix evaluation and [FIX-01](M2_1_FIX_01_HANDOFF.md) at `370436b`. | [Technical debt and site checks](TECHNICAL_DEBT.md) track the recovery prerequisite and deferred reader issues. |
 | M2.2 and M2-EVAL | [FIX-03 follow-up](M2_2_FIX_03_HANDOFF.md), [independent checks](../evaluation/M2_2_FIX_03_INDEPENDENT.md) and [FIX-02 history](M2_2_FIX_02_M2_EVAL_HANDOFF.md) | Changes requested after FIX-03. [FIX-04](M2_TASKS.md#fix-04-recovery-and-evaluation) and M2.3-A/B now have a local candidate. Judge off. Owner acceptance pending. |
 | M2 closeout | [Second-line follow-up](M2_L2_HANDOFF.md) and [independent checks](../evaluation/M2_L2_INDEPENDENT.md) at `c4c16d4`. [Original handoff](M2_CLOSEOUT_HANDOFF.md) at `505c1ae`. | Both P2 fixes await review. GitLab Runner verification is blocked. Integrated pilot deferred. |
+| M3.0 | [Joint handoff](M3_0_HANDOFF.md) and [independent evaluation](../evaluation/M3_0_INDEPENDENT.md) at `884077e`. [Second-line review](M3_0_REVIEW.md). | Local service only. RP recovery used the explicitly authorized S1 administrator exception. Ordinary project reader and stress limits remain open. |
 
 ## M2 work orders
 

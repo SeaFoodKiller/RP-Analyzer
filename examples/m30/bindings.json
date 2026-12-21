@@ -1,0 +1,74 @@
+{
+  "example_only": true,
+  "projects": [
+    {
+      "project": "clearing-lab",
+      "binding_id": "lab-clearing-v1",
+      "instance": "local-rp-2607",
+      "environment": "lab",
+      "rp_project": "demo_clearing",
+      "reader_id": "svc_clearing",
+      "credential_ref": "RP_CLEARING_KEY",
+      "enabled": true
+    },
+    {
+      "project": "trading-lab",
+      "binding_id": "lab-trading-v1",
+      "instance": "local-rp-2607",
+      "environment": "lab",
+      "rp_project": "demo_trading",
+      "reader_id": "svc_trading",
+      "credential_ref": "RP_TRADING_KEY",
+      "enabled": true
+    }
+  ],
+  "callers": [
+    {
+      "caller_id": "ci-demo",
+      "credential_ref": "ANALYZER_CI_CALLER",
+      "grants": {
+        "clearing-lab": [
+          "submit",
+          "lookup",
+          "status"
+        ]
+      }
+    },
+    {
+      "caller_id": "dashboard-demo",
+      "credential_ref": "ANALYZER_DASHBOARD_CALLER",
+      "grants": {
+        "clearing-lab": [
+          "submit",
+          "lookup",
+          "status",
+          "history",
+          "report",
+          "revise"
+        ],
+        "trading-lab": [
+          "submit",
+          "lookup",
+          "status",
+          "history",
+          "report",
+          "revise"
+        ]
+      }
+    },
+    {
+      "caller_id": "trading-demo",
+      "credential_ref": "ANALYZER_TRADING_CALLER",
+      "grants": {
+        "trading-lab": [
+          "submit",
+          "lookup",
+          "status",
+          "history",
+          "report",
+          "revise"
+        ]
+      }
+    }
+  ]
+}

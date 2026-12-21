@@ -15,3 +15,7 @@ Embedding investigation in a test process couples its lifetime to the test runne
 ## Evidence and next decision
 
 Separate the two [quality jobs](../phases/M2_TASKS.md#m23-gitlab-and-pilot-exit) from all consumer pipelines. Record local, Runner, Phoenix and site evidence separately. Retain the original pilot requirements as [open obligations](../phases/TECHNICAL_DEBT.md#m2-carryover). M3.0 is the proposed integration milestone. It requires its own brief and start decision. Before a pilot, prove scoped access, a stable or safely limited live read across restart, one authorized report per revision and operational rollback. If these fail, keep the shared endpoint disabled and retain the reviewed core for isolated replay.
+
+## Local decision · 20 December 2026
+
+The Owner authorized [M3.0 only](../phases/M3_0_SERVICE.md). Select a local FastAPI process, an independent worker and one new PostgreSQL database for durable receipts, leases and native checkpoints. Project and operation grants replace creator-only sharing. The backend validates the current human on every request. The service validates its caller and binding, then checks current reader access for each disclosure. A project alias cannot override stored ownership. The operational cost is separate process supervision, version checks, isolation and recovery drills. The earlier pilot and deployment constraints remain.
