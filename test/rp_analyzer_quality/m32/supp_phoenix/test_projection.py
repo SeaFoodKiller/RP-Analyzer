@@ -128,3 +128,21 @@ def test_stopped_before_replay_links_only_to_a_different_execution_of_the_same_r
     assert [s["name"] for s in result["spans"]] == ["investigation.execute", "evaluation.score"]
     with pytest.raises(ValueError, match="different recovery input"):
         failed_run(trial, score, recovery | dict(proposal_sha256="f" * 64), BASE)
+
+
+def test_each_example_opens_both_comparison_runs_and_includes_both_rule_controls():
+    from html import unescape
+    import re
+    from urllib.parse import parse_qs, urlsplit
+    from .project import STRATEGIES
+    from .walk import contrasts
+
+    rows = [dict(arm=arm, rep=rep, experiment=f"{arm}-{rep}", dataset_example="example")
+            for arm, repeats in STRATEGIES.items() for rep in range(1, repeats + 1)]
+    body = contrasts(dict(dataset="dataset"), rows)
+    query = [parse_qs(urlsplit(unescape(link)).query) for link in re.findall(r'href="([^"]+)"', body)]
+    assert len(query) == 19
+    assert all(q["selectedExampleId"] == ["example"] and len(q["experimentId"]) == 2 for q in query)
+    pairs = [q["experimentId"] for q in query]
+    assert ["B-1", "Drop-1"] in pairs and ["B-1", "Swap-1"] in pairs
+    assert all([f"Cblind-{i}", f"C-{i}"] in pairs for i in (1, 2, 3))

@@ -25,7 +25,7 @@ text-align:left;font-variant-numeric:tabular-nums}th{background:#f2f6f6}.table{o
 </style><body><small>RP Analyzer　 /　 M3.2 补充实验　 /　 Phoenix 23.0.0　 /　 本机合成数据</small>
 <h1>同一份可见证据，结论和评分怎样变化？</h1>
 <p>先登录 <a href="http://127.0.0.1:16231" target="_blank" rel="noreferrer">本机 Phoenix</a>
-再回到此页。每个对照链接直接打开同一输入。Trace 的 Attributes 展示判定与匿名证据，授权 GET 的 Annotations 展示 CODE。</p>
+再回到此页。逐例对照直接打开同一输入的两份运行。Trace 的 Attributes 展示判定与匿名证据，授权 GET 的 Annotations 展示 CODE。</p>
 <article><h3>如何读一条结果</h3>
 <p>A 为原 FIX，B0 增加事件重建，B 再增加领域条文。C0 在 B0 上加入模型，C 在 B 上加入模型。
 Cblind 复用 C0 的同一份模型回答，使用 C 的程序校验。Drop 删除选定规则，Swap 替换选定规则。</p>
@@ -89,10 +89,10 @@ def contrasts(index: dict, items: list[dict]) -> str:
     group = {(r["arm"], r["rep"]): r for r in items}
     if len(group) == 1:
         return compare(index, items, "打开开发运行")
-    text = [compare(index, [group[arm, 1] for arm in ("A", "B0", "B", "C0", "C")], "五组首轮"),
-            compare(index, [group[arm, 1] for arm in ("B", "Drop", "Swap")], "删除或替换规则"),
-            compare(index, [group["A", 1], group["B0", 1]], "B0 − A"),
-            compare(index, [group["B0", 1], group["B", 1]], "B − B0")]
+    text = [compare(index, [group["A", 1], group["B0", 1]], "B0 − A"),
+            compare(index, [group["B0", 1], group["B", 1]], "B − B0"),
+            compare(index, [group["B", 1], group["Drop", 1]], "删除规则"),
+            compare(index, [group["B", 1], group["Swap", 1]], "替换规则")]
     for rep in (1, 2, 3):
         controls = [f'<p>第 {rep} 次　']
         for left, right in (("C0", "B0"), ("C", "C0"), ("C", "B"), ("C", "Cblind"), ("Cblind", "C0")):
@@ -108,6 +108,12 @@ def section(index: dict, title: str) -> str:
         groups[row["example"]].append(row)
     body = [f'<h2>{title} · {len(groups)} 个输入 · {len(index["runs"])} 份报告</h2>',
             f'<small>补充候选 {escape(index["candidate"])}　评分器 {escape(index["grader"])}</small>']
+    if index["lane"] == "supplement":
+        first = {r["arm"]: r["experiment"] for r in index["runs"] if r["rep"] == 1}
+        for title, arms in (("六组首轮诊断概览", ("A", "B0", "B", "C0", "C", "Cblind")),
+                            ("规则对照概览", ("B", "Drop", "Swap"))):
+            query = urlencode({"experimentId": [first[arm] for arm in arms]}, doseq=True)
+            body.append(anchor(f'{HOST}/datasets/{index["dataset"]}/compare?{query}', title))
     for number, (example, items) in enumerate(groups.items(), 1):
         rules = {s["attributes"].get("rule", "")[:2] for r in items for s in r["spans"]}
         family = "J03 转出申请" if "GU" in rules else "J19 批次检查" if "CC" in rules else "输入"
