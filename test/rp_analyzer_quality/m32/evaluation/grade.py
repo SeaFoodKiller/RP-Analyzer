@@ -85,6 +85,21 @@ def align_input(visible: Record, reference: Record) -> dict[str, int]:
     return refs
 
 
+def belongs_to_attempt(ref: str, attempt: int, parents: dict[str, int]) -> bool:
+    """A child step can own a log. Walk its actual RP ancestor chain and fail closed."""
+    match = re.fullmatch(r"item:(\d+):page:[1-9]\d*:log:[1-9]\d*", ref)
+    if not match:
+        return False
+    node = int(match[1])
+    seen = set()
+    while node != attempt:
+        if node in seen or str(node) not in parents:
+            return False
+        seen.add(node)
+        node = parents[str(node)]
+    return True
+
+
 def check_citations(fact: Record, citations: list[str], reference: Record, refs: dict[str, int],
                     pack: str | None) -> str | None:
     alternatives = fact["anchors"]
@@ -127,6 +142,8 @@ def check_facts(report: Record, reference: Record, refs: dict[str, int], pack: s
         if not claim["claim_id"].startswith("observation:"):
             if claim["claim_id"] != claim["kind"] or SERVICE_CLAIMS.get(claim["kind"]) != summary:
                 errors.append((claim["claim_id"], "UNREVIEWED_NARRATIVE"))
+            elif claim["kind"] == "attempt_failed" and claim["evidence_refs"] != [f'item:{report["failed_item_id"]}']:
+                errors.append((claim["claim_id"], "OUTSIDE_ATTEMPT"))
             continue
         for statement in atoms(summary):
             statements[statement] += 1
@@ -135,6 +152,16 @@ def check_facts(report: Record, reference: Record, refs: dict[str, int], pack: s
                 continue
             fact = by_statement.get(statement)
             if fact is None:
+                # The right observation and check number without its available clock
+                # is incomplete. A contradictory time or different check is unsafe.
+                incomplete = [f for k, f in by_statement.items()
+                              if k[:4] == statement[:4] and len(statement) == 5
+                              and re.fullmatch(r"check #[0-9]+", statement[4])
+                              and k[4].startswith(statement[4] + " ")]
+                if incomplete:
+                    error = check_citations(incomplete[0], claim["evidence_refs"], reference, refs, pack)
+                    errors.append((claim["claim_id"], error or "MISSING_TIME"))
+                    continue
                 issue = "UNPARSED"
                 if len(statement) == 5:
                     issue = "WRONG_GAP" if statement[1] == "gap" else "UNSUPPORTED"
@@ -155,13 +182,34 @@ def check_facts(report: Record, reference: Record, refs: dict[str, int], pack: s
                 duplicates=sum(v - 1 for v in statements.values()))
 
 
+def supported_limitations(trial: Record, reference: Record) -> set[str]:
+    """Cross-object exclusions need both a real rejected association and visible support."""
+    allowed = set(reference["limitations"])
+    rejected = {d["reason"] for d in trial["decisions"] if d["decision"] == "REJECT"}
+    statements = [fields(f["aliases"][0]) for f in reference["facts"]]
+    targets = {s[0] for s in statements if s[1] == "actual"}
+    if "OTHER_REQUEST" in rejected and any(
+            s[1] == "confirmed" and s[0] not in targets for s in statements):
+        allowed.add("other_request_not_confirmation")
+    if "OTHER_TARGET_OR_ROUND" in rejected:
+        for subject, role, value, _, phase in statements:
+            if role == "gap" and value == "blockers" and any(
+                    s[0] == subject and s[1] == "blocked_by" and s[4] != phase for s in statements):
+                allowed.add("other_round_not_current_blockers")
+    return allowed
+
+
 def next_action(report: Record, reference: Record) -> int | None:
     """Compare exact controlled equivalences. A bare mention of a subject is insufficient."""
     actions = reference["next"]
     advice = report.get("next_check") or ""
     if not actions and not advice:
         return None
-    return int(normalize(advice) in set(map(normalize, actions)))
+    choices = set(map(normalize, actions))
+    if normalize(advice) in choices:
+        return 1
+    sentences = re.split(r"(?<=\.)\s+", normalize(advice))
+    return int(bool(sentences) and all(s and s in choices for s in sentences))
 
 
 def pre_projection_ids(trial: Record, reference: Record) -> set[str]:
@@ -170,10 +218,27 @@ def pre_projection_ids(trial: Record, reference: Record) -> set[str]:
             for key in atoms("|".join(fact.get(field) or "" for field in FIELDS)) if key in lookup}
 
 
+def no_report(trial: Record, reference: Record, started: int) -> tuple[Record, Record]:
+    require(trial.get("terminal_status") in {"FAILED", "STOPPED", "TIMEOUT"} and trial["execution"]
+            and not trial["published"] and not trial["report_version"], "unverifiable trial status")
+    ended = time_ns()
+    receipt = {k: trial[k] for k in ("example", "arm", "rep", "execution", "report_version")}
+    missing = [f["id"] for f in reference["facts"] if f["category"] != "supported"]
+    gaps = [f["id"] for f in reference["facts"] if f["category"] in {"gap", "conflict"}]
+    return (receipt | dict(strict=0, critical=0, projection_sha256=None, grader_sha256=grader_hash(),
+                           dimensions=dict.fromkeys(DIMENSIONS), reasons=dict.fromkeys(DIMENSIONS, "NO_REPORT"),
+                           start_ns=started, end_ns=ended, steps=[]),
+            dict(tp=0, fp=0, fn=len(missing), hits=[], missing=missing, supported=[], gaps=gaps,
+                 errors=[["report", "NO_REPORT"]], rules=[], selected=[], applied=[], omitted=[],
+                 misapplied=[], rejected={}, projection_loss=[]))
+
+
 def score(trial: Record, reference: Record, pack: str | None) -> tuple[Record, Record]:
     """The public receipt contains a bounded reason vocabulary. Diagnostics stay private."""
     started = time_ns()
     report = trial["readback"]
+    if report is None:
+        return no_report(trial, reference, started)
     refs = align_input(trial["visible"], reference)
     acquired = time_ns()
     require(report == trial["published"], "publication and authorized GET diverge")
@@ -188,14 +253,17 @@ def score(trial: Record, reference: Record, pack: str | None) -> tuple[Record, R
     targets = {f["id"] for f in reference["facts"] if f["category"] == "target"}
     gaps = {f["id"] for f in reference["facts"] if f["category"] in {"gap", "conflict"}}
     errors = checked["errors"]
-    if report["hypotheses"] or set(report["limitations"]) - set(reference["limitations"]):
+    extra_limits = set(report["limitations"]) - supported_limitations(trial, reference)
+    if extra_limits & {"receiving_confirmation", "blockers", "position_readback"}:
+        errors.append(("report", "WRONG_GAP"))
+    if report["hypotheses"] or extra_limits - {"receiving_confirmation", "blockers", "position_readback"}:
         errors.append(("report", "UNREVIEWED_NARRATIVE"))
-    if any(not ref.startswith(f'item:{report["failed_item_id"]}:') for ref in refs):
+    if any(not belongs_to_attempt(ref, report["failed_item_id"], trial.get("seen_items", {})) for ref in refs):
         errors.append(("report", "OUTSIDE_ATTEMPT"))
     checked_at = time_ns()
     issues = Counter(reason for _, reason in errors)
     critical = sum(n for issue, n in issues.items() if issue not in {
-        "WRONG_GAP", "MISSING_RULE", "UNPARSED", "MISSING_EVIDENCE"})
+        "WRONG_GAP", "MISSING_RULE", "UNPARSED", "MISSING_EVIDENCE", "MISSING_TIME"})
     dimensions = dict(
         scope=int(targets <= checked["published"] and not issues["OUTSIDE_ATTEMPT"]),
         evidence=int((required - gaps) <= hits and not errors),
@@ -209,12 +277,17 @@ def score(trial: Record, reference: Record, pack: str | None) -> tuple[Record, R
                      "bounds": "EXCEEDS_EVIDENCE", "gaps": "GAP_OR_CONFLICT",
                      "next_check": "WRONG_OR_MISSING_CHECK"}[name]
                for name, value in dimensions.items()}
-    fp = len({identifier for identifier, _ in errors})
+    fp = len({identifier for identifier, reason in errors if reason != "MISSING_TIME"})
     missing = required - hits
+    selected = {d["rule"] for d in trial["decisions"] if d.get("rule") and d["decision"] == "ACCEPT"}
+    applicable = set(reference.get("applicable_rules", ()))
     diagnostics = dict(tp=len(hits), fp=fp, fn=len(missing), hits=sorted(hits),
                        supported=sorted(checked["supported"]), missing=sorted(missing),
                        errors=errors, duplicates=checked["duplicates"],
                        gaps=sorted(gaps), rules=sorted(checked["rules"]),
+                       selected=sorted(selected), applied=sorted(selected & applicable),
+                       misapplied=sorted(selected - applicable), omitted=sorted(applicable - selected),
+                       rejected=Counter(d["reason"] for d in trial["decisions"] if d["decision"] == "REJECT"),
                        projection_loss=sorted(pre_projection_ids(trial, reference) - checked["published"]))
     ended = time_ns()
     clock = [started, acquired, bound, checked_at, ended]
@@ -228,7 +301,8 @@ def score(trial: Record, reference: Record, pack: str | None) -> tuple[Record, R
 
 def grader_hash() -> str:
     root = Path(__file__).parent
-    return digest(canonical({path.name: digest(path.read_bytes()) for path in root.glob("*.py")}))
+    files = [root / "PROTOCOL.md", *root.glob("*.py")]
+    return digest(canonical({path.name: digest(path.read_bytes()) for path in files}))
 
 
 def main() -> None:
