@@ -34,7 +34,14 @@ def analysis(visible, project, attempt, run):
             engine.decisions.append(dict(decision="REJECT",reason="NO_DECISION",role="fixture",rule=None,subject=""))
     if not facts:
         return control,baseline["next_check"],baseline["gaps"]+["domain_unavailable"],engine.decisions
-    return facts, list(dict.fromkeys(engine.next)), [], engine.decisions
+    limits = []
+    rejected = {d["reason"] for d in engine.decisions if d["decision"] == "REJECT"}
+    if "OTHER_REQUEST" in rejected:
+        limits.append("other_request_not_confirmation")
+    if ("OTHER_TARGET_OR_ROUND" in rejected and any(r["role"]=="blocked_by" for r in facts)
+            and any(r["role"]=="gap" and r["value"]=="blockers" for r in facts)):
+        limits.append("other_round_not_current_blockers")
+    return facts, list(dict.fromkeys(engine.next)), limits, engine.decisions
 
 
 def display(facts, refs, omissions):

@@ -97,7 +97,7 @@ class Investigation:
                         if not unit and self.admit("REQUEST_STATUS",row(key,role,val.upper(),when,refs,"GU-01")):
                             assertions[key] = (when,refs)
                     continue
-                if re.search(r"\bGIVE_RECEIPT\b|(?:receiver|接收方).*(?:confirmed|decision|returned|决定|确认)",text,re.I):
+                if re.search(r"\bGIVE_RECEIPT\b|(?:receiver|接收方|take.up).*(?:confirmed|decision|returned|决定|确认|回执|回覆)",text,re.I):
                     state = locate(r"\b(ACCEPTED|REJECTED)\b",text)
                     if state and not re.search(r"\b(?:command|take|submit|expected)\b",text,re.I):
                         receipts.append((proposal,state.upper(),when,refs))
@@ -105,7 +105,7 @@ class Investigation:
                 if re.search(r"\bGIVE_EXPIRED\b|(?:returned|query|snapshot|查询|状态|返回).*\bEXPIRED\b",text,re.I):
                     self.admit("GIVE_EXPIRED",row(key,"observed","EXPIRED",when,refs,"GU-03"))
                     continue
-                if re.search(r"已登记|已受理|accepted for processing|request accepted|GIVE_REQUEST|registered",text,re.I):
+                if re.search(r"已登记|已受理|受理成功|accepted for processing|request accepted|GIVE_REQUEST|registered",text,re.I):
                     value = "accepted for processing" if re.search("accepted for processing",text,re.I) else (
                         "request accepted" if re.search("request accepted",text,re.I) else "registered")
                     if self.admit("GIVE_REQUEST",row(key,"request",value,when,refs,"GU-01")):
@@ -127,7 +127,7 @@ class Investigation:
                 self.admit("GIVE_RECEIPT",row(who,"confirmed",state,when,refs,"GU-02"),"SAME_REQUEST")
             else:
                 self.decide(who,"confirmed","UNBOUND_RECEIPT","GU-02",refs)
-            for other in (assertions or requests):
+            for other in assertions if match else ():
                 if other != who:
                     self.decide(other,"confirmed","OTHER_REQUEST","GU-02",refs)
 
@@ -168,12 +168,15 @@ class Investigation:
                 previous_header = (phase,when,refs)
                 continue
             rows = list(scope.events(f))
-            if not rows and phase and (task := scope.TASK.search(text)):
+            if phase and (task := scope.TASK.search(text)):
                 for role,value,unit,_ in comparisons(text):
                     if not unit:
                         rows.append(row(task[0],role,value.upper(),phase,refs,"CCD-01"))
-                if not rows and (status := re.search(r"\b(SUSPENDED|CANCELLED)\b",text)):
-                    rows.append(row(task[0],"observed",status[1],phase,refs,"CCD-04"))
+                if not any(r["role"] in ("observed","actual","expected") for r in rows):
+                    if status := re.search(r"\b(SUSPENDED|CANCELLED)\b",text.split("blockers")[0]):
+                        rows.append(row(task[0],"observed",status[1],phase,refs,"CCD-04"))
+                if re.search(r"(?i)(?:blockers?|阻塞项)\s*[:=：]\s*(?:none|无|\[\])",text):
+                    rows.append(row(task[0],"blocked_by","empty",phase,refs,"CCD-02"))
             for entry in rows:
                 who,role,value = entry["subject"],entry["role"],entry["value"]
                 label = entry["phase"]
@@ -182,6 +185,11 @@ class Investigation:
                 if not label and previous_header and "\n" in text:
                     label, instant, context = previous_header
                     anchors = context + anchors
+                if who=="FO" and not label and role=="observed":
+                    # Retain this local reading. It supplies neither an IF round nor a dependency.
+                    if instant and value in ("CHECKING_FAILED","PROCESSING","WAITING","FAILED","COMPLETED"):
+                        self.admit("CCD_STATUS",row(who,role,value,instant,anchors,"CCD-01"))
+                    continue
                 if who not in ("IF","FO") or not label.startswith("check #"):
                     self.decide(who,role,"AMBIGUOUS_SCOPE","CCD-01",anchors)
                     continue
@@ -208,7 +216,7 @@ class Investigation:
                 outcome = lab.explain_check(target,states,details)
                 self.annotate(count=len(outcome.listed),decision="KEEP" if outcome.status else "CONFLICT")
             for other in details:
-                if target != other.check:
+                if target != other.check and other.items:
                     self.decide("IF","blocked_by","OTHER_TARGET_OR_ROUND","CCD-02",
                                 citations[(other.check,"detail")],phase=label)
             if outcome.coverage in ("STATUS_CONFLICT","LIST_CONFLICT","EMPTY_WHILE_WAITING"):
@@ -241,6 +249,8 @@ def context_for(project, attempt, run, visible):
     batch = bool(re.search(r"\bCCD\b",text))
     op = "trade_give_up" if transfer else "ccd"
     if transfer == batch or not re.search(r"\bIF\b",text) or re.search(r"\b(?:SO|FX)\s+give",text,re.I):
+        op = ""
+    if len(set(re.findall(r"\d{4}-\d\d-\d\d",text))) > 1:
         op = ""
     if len(set(re.findall(r"\brun[ #=:]+([A-Z0-9_-]+)\b",text,re.I))) > 1:
         run = ""
