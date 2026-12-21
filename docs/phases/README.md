@@ -11,6 +11,7 @@ Five delivery milestones share one evidence contract. The research track runs in
 | [M2 · Investigation Core & Evaluation Readiness](M2.md) | In Progress | Recovery, evaluation integrity and two Analyzer CI jobs | Which core and evaluation capabilities are verified? Review [carryover](TECHNICAL_DEBT.md#m2-carryover) separately. |
 | [M3.0 · Local service](M3_0_SERVICE.md) | In Review | One durable failure investigation shared across authorized callers | Architecture Review required. |
 | [M3.1 · Clearing test logs](M3_1_HANDOFF.md) | In Review | Reconstruct an original failure from authorized logs and measure Gemini on paired synthetic evidence | Architecture Review and Owner decision. Model access remains off by default. |
+| [M3.1-FIX and M3.2 · Clearing semantics](M3_1_FIX_M3_2_HANDOFF.md) | In Review | Review field ownership, authorized reports, local Phoenix traces and the paired LAB comparison | Four open engineering gates. Keep off pending Architecture Review and Owner decision. |
 | [M3 · Production Agent](M3.md) | Planned | A measured comparison, an operating decision and a reversible rollout plan | Enable for a defined scope, revise, or keep the workflow |
 | [M4 · Domain Expansion](M4.md) | Planned | Versioned knowledge and isolated project and domain extensions | Which bindings and rules may be reused? |
 | [Research Track](../research/README.md) | Parallel, unscheduled | Independent hypothesis, memory and evolution experiments | Reject, revise or propose a scoped change |

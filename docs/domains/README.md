@@ -2,6 +2,10 @@
 
 先看[中文审阅稿](MCS_LAB.zh-CN.md)。[清单](../../src/rp_analyzer_agent/domains/clearing/mcs_lab.py)内的 TOML 文本是业务释义的唯一来源。旧安装检查仅接收 Python 源文件，核对清单时读取其中的原始 UTF-8 字节，不执行清单。清单的初始状态、独立审查意见、二线评审、Owner 决定分别记录。只限本机实验，默认关闭。X03 留出与 X05 全状态覆盖仍无新结论。
 
+## 此次交接
+
+[0.1.2 中文逐条意见](../../../proof/domain/MCS_LAB.reviewed.zh-CN.md)和[独立审阅表](../../../proof/RULE_REVIEW.csv)仅在本机交接工作树可用。八项均为 LAB_REVIEWED，Owner 全部 PENDING。审阅绑定清单摘要 `bc20ab469f90252ce3b9a481e13dd8cf9161f60d4a16f279573d6d340a46ec2b`。原始作者状态保留。[联合交接](../phases/M3_1_FIX_M3_2_HANDOFF.md)记录规则审查通过后应用仍出现的错引与漏报。
+
 ## 离线复查
 
 在仓库根目录使用 Python 3.12，令 `MCS` 指向固定修订的独立源码检出。以下第一步仅供编写和审阅时校对文件摘要与行号。调查端不访问该目录。

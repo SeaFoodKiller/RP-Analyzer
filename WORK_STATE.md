@@ -1,6 +1,16 @@
-# M3.1 · Work state · 20 December 2026
+# M3.1-FIX 与 M3.2 · 2026-12-21
 
-## 当前交接
+**本机一线已执行，工程未通过。等待第二线 Architecture Review 与 Owner 决定。**
+
+[联合交接](docs/phases/M3_1_FIX_M3_2_HANDOFF.md) · [运行与回退](docs/phases/M3_1_FIX_M3_2_RUNBOOK.md) · [中文规则](docs/domains/README.md) · [独立评价](docs/evaluation/M3_2_INDEPENDENT.md)
+
+F `b597c011764aaa159eda3961a07ab34ff30a52e3` 可独立审查。受测 T `046046eeab3efa826482a2976312c598cd64c5c1` 的直接文档子提交为交接 H。原二线检查 19/19，默认服务回归 43/43。保留 F03、F04、D04、D05。确认集可复核 A 0/24、B 8/24，B 仍有关键角色错引。模型请求为零。八条实验规则均待 Owner。保持默认关闭，未推送、合并、部署或启动下一阶段。
+
+---
+
+## 历史记录 · M3.1 · 20 December 2026
+
+## M3.1 当时的交接
 
 **已完成一线执行，工程未通过。** 决策版本 T2 为 `cbe63eda7ed81561c43f14f83c42635ceba866ee`，本地交接 H 为该提交的文档子提交。没有推送、合并、部署或启动 M3.2。等待第二线 Architecture Review。原工作目录及两个独立受测检出不需要切换版本。
 

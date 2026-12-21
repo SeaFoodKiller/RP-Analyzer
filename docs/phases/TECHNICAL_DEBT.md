@@ -1,6 +1,6 @@
 # RP Analyzer · Technical debt and site checks
 
-[Roadmap](README.md) · [M2 work orders](M2_TASKS.md) · [Integrated baseline](https://github.com/SeaFoodKiller/RP-Analyzer/pull/4) · Updated 2026-12-19 · [M2 carryover](#m2-carryover)
+[Roadmap](README.md) · [M2 work orders](M2_TASKS.md) · [Integrated baseline](https://github.com/SeaFoodKiller/RP-Analyzer/pull/4) · Updated 2026-12-21 · [M2 carryover](#m2-carryover)
 
 At the start of a work order, check the trigger for each open item. In the handoff, update affected entries with the tested revision, a regression test and independent evidence. Mark a fix **In review** until reviewed. Keep closed IDs for traceability. Unrelated work can proceed.
 
@@ -101,6 +101,18 @@ At `505c1ae33198110a7dd2519090b820982a57341b`, REC-01 and M22-R1 through R3 rema
 | M2-CO-08 | Verified scoped withdrawal, unknown sends, source comparison, stale-writer fencing and clock-order stops. No guarantee of an atomic external GET, snapshot consistency between checks or independently recoverable historical timing after withdrawal. |
 
 The Linux clock observation at `c4c16d4` remains unexplained. The first 13/14 and the later 14/14 are separately retained. A controlled reversal of 664,854 microseconds remains invalid. M2-CO-05, 07 and 09 are unchanged. No site, model, judge, deployment or later-phase work follows from this handoff.
+
+### M3.1-FIX and M3.2 · 21 December 2026
+
+**In review** · F `b597c01` · T `046046e` · [Joint handoff](M3_1_FIX_M3_2_HANDOFF.md) · [Independent results](../evaluation/M3_2_INDEPENDENT.md) · [Reproduction](M3_1_FIX_M3_2_RUNBOOK.md)
+
+| Owner and trigger | Open item and required check |
+| --- | --- |
+| Service · before accepting F | F03 and F04 remain open. Preserve observed time and scope in the final report. Recheck same-request receipt and expiry conflicts, long fields, revocation and valid facts now rejected. [Scope regressions](../../test/rp_analyzer_quality/m31/test_scope.py) and the original 19 checks alone miss these failures. |
+| Storage · before taking F independently | F had two deadlocks in 43 default cases. T passed all 43 after changing the row lock. Repeat the competing pin and renewal probes and the full default suite under independent review. The SQL change is absent from F. |
+| Domain and service · before broader use | D04 and D05 remain open. Distinguish closing observations from assertion values, check the selected clause and missing receiver, retain suspension, cancellation and business day. Add the revealed regressions to [integration checks](../../test/rp_analyzer_quality/m32/domain/test_integration.py). Test cross-revision CCD and the simulator limits X03/X05 separately. Owner decisions remain pending. |
+| Evaluation · before a new confirmation | Preserve all original scores. Extend [grader controls](../../test/rp_analyzer_quality/m32/evaluation/test_grade.py) for equivalent Chinese expressions, split table anchors and non-waiting checks. Use new independent events. Model quality, production transfer and time saved are unknown. |
+| Operations · before portability claims | Repeat on a host with synchronized clocks and ordinary Docker port forwarding. Retain the native launcher failure and local bridge evidence. Phoenix access requires the private local store and authentication. |
 
 ### M3.1 local evidence · 20 December 2026
 
