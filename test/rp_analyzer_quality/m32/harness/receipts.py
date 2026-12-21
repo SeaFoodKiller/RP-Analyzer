@@ -44,7 +44,7 @@ def verify_original(target: Attempt, observations: list[dict], visible: dict) ->
     return owners
 
 
-def seal(db, directory: Path, target: Attempt, mode: str, arm: str) -> dict:
+def seal(db, directory: Path, target: Attempt, mode: str, arm: str, fixture: bool) -> dict:
     result = json.loads((directory / "result.json").read_bytes())
     report = result["readback"]
     job = report["investigation_id"]
@@ -60,6 +60,7 @@ def seal(db, directory: Path, target: Attempt, mode: str, arm: str) -> dict:
     check(digest([job, 1, row["spec"], row["snapshot"], row["report_id"], row["result"]]) == row["checksum"],
           "wrong committed result")
     check(row["spec"]["lab_mode"] == mode and row["spec"]["log_profile"] == "A"
+          and row["spec"].get("fixture_mode", False) is fixture
           and bool(row["spec"].get("domain_digest")) == (arm == "B"), "wrong strategy")
     observations = db.execute("""
         SELECT generation,seq,purpose,operation,target,page,outcome,response,checksum FROM attempts
@@ -80,5 +81,6 @@ def seal(db, directory: Path, target: Attempt, mode: str, arm: str) -> dict:
     write(directory / "verification.json", dict(generation=row["generation"], used=row["used"],
           observations=observations, views=views, audit=audit, publication=row["checksum"]))
     fields = {k: spool[k] for k in ("visible", "extraction_ms", "pre_projection", "decisions")}
-    return dict(example=target.example, mode=mode, arm=arm, rep=1, model_mode="off", seen_items=seen,
+    return dict(example=target.example, mode=mode, arm=arm, rep=1, seen_items=seen,
+                model_mode="fixture" if fixture else "off",
                 trace_dir=str(directory / "trace"), **fields, **result)

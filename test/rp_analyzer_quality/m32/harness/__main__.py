@@ -30,10 +30,14 @@ def sandbox(lab: Path, out: Path, inputs: Path | None, ports: list[int]) -> list
               lab.parent.parent / "m32-mcs", lab.parent.parent / "m31-mcs", ROOT / "test", out]
     if inputs:
         denied.append(inputs.resolve())
-    paths = " ".join(f"(subpath {json.dumps(str(p.resolve()))})" for p in denied)
+    # Hide other worktrees, task attachments, host secrets and machine-local references.
+    roots = [*denied, Path.home(), Path("/private/tmp")]
+    runtime = [ROOT / "src", Path(sys.prefix), Path(sys.base_prefix).parent]
+    paths = " ".join(f"(subpath {json.dumps(str(p.resolve()))})" for p in roots)
+    allowed = " ".join(f"(subpath {json.dumps(str(p.resolve()))})" for p in runtime)
     network = " ".join(f'(remote tcp "localhost:{p}")' for p in ports)
     profile = (f"(version 1)(allow default)(deny file-read* file-write* {paths})"
-               f"(deny network-outbound)(allow network-outbound {network})")
+               f"(allow file-read* {allowed})(deny network-outbound)(allow network-outbound {network})")
     cmd = ["/usr/bin/sandbox-exec", "-p", profile, sys.executable, "-IB"]
     probe = ("import os,socket,sys,errno;"
              "sys.exit(any(os.access(p,4) for p in sys.argv[1:]) or "
@@ -59,6 +63,7 @@ def study(args, stack: ExitStack) -> None:
     login = login_for(lab, args.store)
     settings = json.loads((ROOT / "examples/m30/bindings.json").read_bytes())
     wire = {}
+    check(not args.fixture or (args.arm == "B" and not args.live), "fixture needs replay B")
     if args.live:
         project = json.loads((lab / "rp/binding.json").read_bytes())
         check(project["origin"] == "http://127.0.0.1:18081" and project["environment"] == "m32"
@@ -78,6 +83,8 @@ def study(args, stack: ExitStack) -> None:
     project.update(lab_mode=mode, log_profile="A")
     if args.arm == "B":
         project["domain_digest"] = PACK
+    if args.fixture:
+        project["fixture_mode"] = True
     callers = settings["callers"][:2]
     for caller in callers:
         caller["grants"] = {project["project"]: caller["grants"]["clearing-lab"]}
@@ -117,7 +124,7 @@ def study(args, stack: ExitStack) -> None:
                 check(process.returncode == (86 if action == "interrupt" else 0), "worker failed, see process.log")
         finally:
             shutil.move(directory, dest)
-        trial = seal(db, dest, attempt, mode, args.arm)
+        trial = seal(db, dest, attempt, mode, args.arm, args.fixture)
         write(dest / "trial.json", trial)
         trials.append(trial)
         print(f"{mode} {args.arm} {index}/{len(attempts)} sealed", flush=True)
@@ -131,6 +138,7 @@ def main() -> None:
     parser.add_argument("--lab", required=True, type=Path)
     parser.add_argument("--store", required=True)
     parser.add_argument("--arm", choices=("A", "B"), required=True)
+    parser.add_argument("--fixture", action="store_true", help="fixed local proposal on B replay only")
     parser.add_argument("--out", required=True, type=Path)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--live", action="store_true")
