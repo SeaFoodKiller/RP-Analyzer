@@ -1,6 +1,6 @@
 [pack]
 id = "mcs_lab.clearing"
-version = "0.1.0"
+version = "0.1.1"
 author = "DomainAuthor32"
 environment = "MCS_LAB"
 revision = "3e7fe9fe614fe2e626ae763e67066646aaaccd67"
@@ -8,6 +8,8 @@ scope = "仅限授权项目原次内可证明的单一模拟运行。按固定 L
 exclude = "不覆盖现场规则、移仓、期权冻结、选价归因或交付完成判定。目录和外部市场资料只作溯源线索。"
 
 [files]
+"kit/specs/PLATFORM.md" = "fb40c5e8f735f6fd64f7fa1706afaacbdc936f3c4c4c2ac46c555d244d3faf32"
+"engine.py" = "a0d52c0a4ff0c3e400bfda80211a78eaa62613624555efd95c2951293bc9d9f9"
 "kit/specs/CYCLE_AND_POST_TRADE.md" = "137afcd20bc22601c698622e2159480acdc6eab500f909b20da958301aa3a2d6"
 "B.md" = "197b0068b5304b3c0f7cae606ff27ff986df57b4c6bf9dfac7df53c6df033029"
 "positions.py" = "ba933ff7778a549b82e7193cca65655a989fd6aa98f4a44d27d995c4f0063d0c"
@@ -51,6 +53,31 @@ summary = "on_close 释放待处理腿的预留，写入 EXPIRED 并发出带请
 kind = "字段映射"
 locator = "positions.py#L228-L245"
 summary = "reserve 按账户、系列和方向统计预留。与 give 合看，可用量扣除了预留量。"
+
+[sources.cycle]
+kind = "模拟规格"
+locator = "kit/specs/CYCLE_AND_POST_TRADE.md#L45"
+summary = "批次按清算所、产品组、业务日与修订分开。版本化依赖允许独立分支继续。CCD 内部任务图只适用于 LAB。"
+
+[sources.wait]
+kind = "模拟规格"
+locator = "kit/specs/CYCLE_AND_POST_TRADE.md#L47"
+summary = "时间未到、上游处理中和上游检查失败应予区分。前一修订的上游完成不能释放当前节点。"
+
+[sources.platform]
+kind = "模拟规格"
+locator = "kit/specs/PLATFORM.md#L72"
+summary = "就绪检查与处理失败分开。须呈现时间门、全部阻塞节点及状态回执，拒绝旧修订依赖。"
+
+[sources.cross]
+kind = "模拟示例"
+locator = "kit/specs/PLATFORM.md#L74"
+summary = "示例中的 IF 发布须等待 FO 结果或明确零份。无关系列可继续，不能由例子推定本次必有依赖。"
+
+[sources.check]
+kind = "字段映射"
+locator = "engine.py#L42-L94"
+summary = "check 按目标递增 attempt，生成 TASK。先收集 TIME 及未在本修订完成的依赖。缺省状态为 SCHEDULED。取消、调度、暂停先于 WAITING 判断。"
 
 [[rules]]
 id = "GU-01"
@@ -143,3 +170,95 @@ remove = "删掉收盘读回，只剩预期和此前数量，收盘实际值与�
 change = "补充净仓和分向仓来源、同口径复算条件及实仓冲突处理。"
 validator = "position_difference"
 test = "test_available_lots_do_not_prove_a_holding"
+
+[[rules]]
+id = "CCD-01"
+version = "0.1.0"
+replaces = "无"
+status = "DRAFT"
+entity = "batch_check"
+operation = "ccd"
+product = "IF"
+events = ["CCD_STATUS", "CCD_BLOCKERS"]
+sources = ["cycle", "platform", "cross", "check"]
+question = "目标在等待，上游检查失败，能否连接两者？"
+terms = "当日批次 CCD · 等待 WAITING · 就绪检查失败 CHECKING_FAILED · 处理失败 FAILED"
+meaning = "谁在等待、谁检查失败，分别以各自的状态记录为准。只有同轮目标的阻塞明细或明确关系才把两者连起来。"
+evidence = "按行、列或子句核对主体，在同一业务日、周期、修订、目标和检查号下，核对 WAITING 及明示的阻塞项。"
+insufficient = "同秒出现、表格相邻或示例依赖不证明实际阻塞。检查失败不能改写为处理失败，也不能套在另一任务上。"
+conflict = "同一轮目标状态矛盾时保留各条引文，停止选择状态及解释其等待原因。"
+positive = "IF 第四轮 WAITING，阻塞项为 FO:CHECKING_FAILED。该轮在等 FO 的就绪检查通过。"
+negative = "两行分别记录 IF WAITING 和 FO CHECKING_FAILED。只支持两项状态。"
+remove = "删掉同轮关系，保留 IF 和 FO 各自读回，补查该轮 IF 阻塞明细。"
+change = "明确表格、分行、合行的主体归属和建立关系的必要条件。"
+validator = "explain_check"
+test = "test_waiting_and_failed_rows_need_an_explicit_link"
+
+[[rules]]
+id = "CCD-02"
+version = "0.1.0"
+replaces = "无"
+status = "DRAFT"
+entity = "batch_check"
+operation = "ccd"
+product = "IF"
+events = ["CCD_BLOCKERS"]
+sources = ["wait", "platform", "check"]
+question = "时间门与上游能同时阻塞吗？换一轮还成立吗？"
+terms = "检查号 attempt · 时间门 TIME · 阻塞明细 blockers · 覆盖范围 coverage"
+meaning = "同轮可列多个阻塞项。前轮清单不能说明下一轮仍在等待什么，也不能证明原限制已解除。"
+evidence = "用目标自己的显式轮次绑定。完整清单明确为空才记空。部分可见只列所见，另标不完整。拒读和缺记录分别说明。"
+insufficient = "同秒或打印顺序不能替代检查号，不能推算等待时长。未见 TIME 不能单独证明时间门已解除。"
+conflict = "同一轮的完整清单互相矛盾时保留各份，暂不选择。WAITING 配明确空清单时同时报告两项并要求核对。"
+positive = "第六轮列 TIME 和 FO:SCHEDULED。两项均保留。第七轮完整清单仅列 FO:SCHEDULED，只描述这次列项。"
+negative = "第六、七轮时间相同，不能合并或把第六轮的 TIME 填入第七轮。"
+remove = "去掉第七轮清单，保留第七轮显式状态，阻塞项未知。"
+change = "补充并存阻塞、完整空表、缺失、拒读、部分与冲突的区别。"
+validator = "explain_check"
+test = "test_only_same_round_blockers_count_and_coverage_survives"
+
+[[rules]]
+id = "CCD-03"
+version = "0.1.0"
+replaces = "无"
+status = "DRAFT"
+entity = "batch_check"
+operation = "ccd"
+product = "IF"
+events = ["CCD_BLOCKERS"]
+sources = ["cycle", "wait", "platform", "check"]
+question = "明细写了上游已完成，当前依赖解除了吗？"
+terms = "批次修订 revision · 已完成 COMPLETED · 已调度 SCHEDULED"
+meaning = "旧修订完成不能释放当前依赖。阻塞项所列的是目标检查时记录的上游值。SCHEDULED 还可能是缺省值。"
+evidence = "分别核对目标回执修订和上游独立记录的修订。上游有自己的检查序号，不套用目标序号。"
+insufficient = "FO:COMPLETED 本身不证明版本错配。缺版本时只引述明细，不推断旧版、上游最新状态或独立 FO 读回。"
+conflict = "上游同版独立读回与阻塞记录不符，先核对是否同一观察时点。不可比时分别保留，不据此解除依赖。"
+positive = "目标修订 9 等待，明细列 FO:COMPLETED。另见 FO 修订 8 已完成，旧版读回不能解除修订 9 的阻塞。"
+negative = "明细写 FO:SCHEDULED，缺少独立 FO 回执，无法确认实际已调度。"
+remove = "删去 FO 修订号，仍能说明目标清单，但不再能确认 FO 记录属于旧版。"
+change = "区分上游独立读回与清单默认值，加入未明修订的限制。"
+validator = "dependency_revision"
+test = "test_old_completion_does_not_clear_a_new_revision"
+
+[[rules]]
+id = "CCD-04"
+version = "0.1.0"
+replaces = "无"
+status = "DRAFT"
+entity = "batch_check"
+operation = "ccd"
+product = "IF"
+events = ["CCD_STATUS", "CCD_BLOCKERS"]
+sources = ["platform", "wait", "check"]
+question = "只要列出阻塞项，目标就处于等待吗？"
+terms = "暂停 SUSPENDED · 取消 CANCELLED · 处理中 PROCESSING · 已调度 SCHEDULED"
+meaning = "先读目标本轮显式状态，再列阻塞项。暂停、取消或已调度可以与非空清单同时出现。"
+evidence = "所属目标、检查轮次和显式状态相符才描述其状态。只有明确 WAITING 才结合本轮明细解释等待。"
+insufficient = "单有阻塞项不填 WAITING。不能据此推断具体失败校验项、后续恢复、时长或根因。"
+conflict = "同轮目标状态不一致时并列各自引文，停止选择。不同轮分别说明。"
+positive = "IF 第五轮 SUSPENDED，明细列 TIME。可说目标暂停且清单列有时间门。"
+negative = "把 SUSPENDED 换成 CANCELLED 时仍可有 TIME，须报告取消。"
+remove = "去掉目标状态只引述清单，不能说 IF 在等待。"
+change = "补入调度与取消的例外，明确状态矛盾时不替目标择一。"
+validator = "explain_check"
+test = "test_blockers_never_override_explicit_target_status"

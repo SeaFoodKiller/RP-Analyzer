@@ -1,5 +1,7 @@
 """Generate an offline Chinese review sheet directly from the candidate manifest."""
 
+import argparse
+import csv
 import hashlib
 from pathlib import Path
 import tomllib
@@ -10,17 +12,31 @@ MANIFEST = ROOT / "src/rp_analyzer_agent/domains/clearing/mcs_lab.toml"
 SHEET = Path(__file__).with_name("MCS_LAB.zh-CN.md")
 
 
-def render(content: bytes) -> str:
+def render(content: bytes, review: Path | None = None) -> str:
     manifest = tomllib.loads(content.decode())
     pack, sources = manifest["pack"], manifest["sources"]
     digest = hashlib.sha256(content).hexdigest()
+    decisions = {}
+    if review:
+        with review.open(encoding="utf-8-sig", newline="") as stream:
+            for row in csv.DictReader(stream):
+                key = row["review_id"]
+                if key in decisions or row["pack_digest"] != digest or key not in row["rule_ids"].split(","):
+                    raise ValueError(f"Unmatched review or duplicate rule: {key}")
+                decisions[key] = row
+        if decisions.keys() != {r["id"] for r in manifest["rules"]}:
+            raise ValueError("Incomplete review")
     github = "https://github.com/SeaFoodKiller/mini-clearing-system/blob/" + pack["revision"]
     title = "IF 成交转出" if len(manifest["rules"]) == 4 else "IF 成交转出与 CCD 批次"
+    notice = (
+        "独立代理意见见各条。待二线评审及 Owner 决定。审阅意见不能启用默认服务。"
+        if decisions else
+        "作者草案，待独立审查、二线评审及 Owner 决定。服务读回、Trace 与评分尚未附入。"
+    )
     lines = [
         f"# {title} · 中文审阅稿 {pack['version']}",
         "",
-        "**作者草案，待独立审查、二线评审及 Owner 决定。** 本稿的对照均为手写示例。"
-        "服务读回、Trace 与评分尚未附入，验证函数和用例列出拟核对的位置。",
+        f"**{notice}** 下列日志对照均为手写示例，实测材料须另行核对。",
         "",
         "## 先看一笔失败",
         "",
@@ -29,15 +45,28 @@ def render(content: bytes) -> str:
         "| ① G1 和 G2 均登记给 C，G1 提交获受理 | 受理没有提供接收方决定 | GU-01 |",
         "| ② C 的 GIVE_RECEIPT 记为 G2 ACCEPTED | C 接收的是 G2，G1 仍缺决定 | ①② · GU-02 |",
         "| ③ 09:00 G1 预期 ACCEPTED，实际 PENDING | 断言时 G1 仍待处理，与预期不同 | ①③ · GU-01、GU-03 |",
-        "| ④ 20:31 读到 G1 EXPIRED | 另记后续过期，保留早先断言；没有独立持仓读回 | ①③④ · GU-03、GU-04 |",
+        "| ④ 20:31 读到 G1 EXPIRED | 另记后续过期，保留早先断言。没有独立持仓读回 | ①③④ · GU-03、GU-04 |",
         "",
         "只删④，G1 的终态恢复为未知。保留④并把②的请求号换为 G1，"
         "②与④就成了互斥终态。两条都要保留，不能选择其中一条作为最终结果。",
+        "",
+        "## 同一轮里，谁在等谁",
+        "",
+        "在同一原次与运行、同一业务日、周期和修订下，① IF 第三轮为 WAITING，"
+        "断言预期 COMPLETED。② FO 的独立记录为 CHECKING_FAILED。"
+        "③ IF 第三轮的清单列有 TIME 与 FO:CHECKING_FAILED。",
+        "",
+        "①② 只分别证明目标等待和上游检查失败。加上③才支持这轮既有时间门又受 FO 阻塞。"
+        "删掉③，保留目标差异和上游观察，补查本轮明细。换成第二轮的清单也不能补齐。"
+        "FO 哪项检查失败仍未知。依据见 CCD-01 至 CCD-04。",
         "",
         "## 审阅基线",
         "",
         f"- 清单 `{pack['id']}` · SHA-256 `{digest}`",
         f"- 模拟器 `{pack['environment']}` · 修订 `{pack['revision']}`",
+        "- 相对 0.1.0 子清单（SHA-256 `c097a493854217d576e607ddc6a8443f4afeac4cb359c27fc1fa990a214d8a4e`），"
+        "GU-01、GU-02、GU-03、GU-04 及其来源不变。新增 CCD-01、CCD-02、CCD-03、CCD-04 及所引来源。"
+        "完整清单须重新独审。",
         f"- {pack['scope']}",
         f"- {pack['exclude']}",
         "- 业务约定来自模拟规格和契约。实现仅佐证字段。具体发生情况须引用原次可见日志，"
@@ -62,10 +91,19 @@ def render(content: bytes) -> str:
             f"| 相邻反例 | {rule['negative']} |",
             f"| 只改一处 | {rule['remove']} |",
             f"| 相对预审稿 | {rule['change']} |",
-            f"| 责任与结论 | {pack['author']} · {rule['status']} · v{rule['version']} · 替代版本 {rule['replaces']} |",
+            f"| 作者与初始状态 | {pack['author']} · {rule['status']} · v{rule['version']} · 替代版本 {rule['replaces']} |",
             f"| 程序与回归 | `lab.py::{rule['validator']}` · `test_lab.py::{rule['test']}` |",
             "",
         ]
+        if row := decisions.get(rule["id"]):
+            lines += [
+                f"**独立审阅**　{row['independent_reviewer']} · {row['decision']} · Owner {row['owner_state']}",
+                "",
+                row["objection_and_resolution"],
+                "",
+                f"**实测定位或缺口**　{row['trace_or_reason']}",
+                "",
+            ]
         for key in rule["sources"]:
             source = sources[key]
             locator = source["locator"]
@@ -83,4 +121,10 @@ def render(content: bytes) -> str:
 
 
 if __name__ == "__main__":
-    SHEET.write_text(render(MANIFEST.read_bytes()), encoding="utf-8")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--review", type=Path, help="Local RULE_REVIEW.csv for this digest")
+    parser.add_argument("--output", type=Path, default=SHEET)
+    args = parser.parse_args()
+    if args.review and args.output.resolve() == SHEET.resolve():
+        parser.error("Use --output outside the repository to keep local evidence private")
+    args.output.write_text(render(MANIFEST.read_bytes(), args.review), encoding="utf-8")
