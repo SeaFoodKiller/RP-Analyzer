@@ -70,7 +70,7 @@ def deliver(plan: dict, root: Path, lane: str, mode: str) -> dict:
                    model_calls=sum(r["output"].get("physical_calls", 0) for r in plan["rows"]))
     if mode == "off":
         return dict(summary, reads=0, writes=0)
-    require(mode in ("verify", "publish") and lane in ("confirmation", "development"), "unsupported delivery")
+    require(mode in ("verify", "publish") and lane in ("confirmation", "development", "faults"), "unsupported delivery")
     directory = root / "phoenix" / lane
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(not directory.stat().st_mode & 0o077, "private directory required")

@@ -99,3 +99,32 @@ def test_interrupted_publication_requires_readback_before_any_new_dispatch(tmp_p
         deliver(plan, tmp_path, "confirmation", "publish")
     with pytest.raises(ValueError, match="study drift"):
         deliver(dict(plan, examples=["y"]), tmp_path, "confirmation", "publish")
+
+
+def test_stopped_before_replay_links_only_to_a_different_execution_of_the_same_receipt(tmp_path):
+    from rp_analyzer_agent.service import trace
+    from ..telemetry.test_trace import private_spool
+    from ..telemetry.project import DIMENSIONS
+    from .faults import failed_run
+
+    with private_spool(tmp_path):
+        with trace.span("investigation.execute", investigation="test", revision=1,
+                        mode="replay_service", model_mode="off") as execution:
+            trace.annotate(decision="STOP", reason="UPSTREAM_ERROR")
+    event, = trace.events(tmp_path)
+    identity = dict(arm="Cblind", rep=3, example="case", execution=execution, report_version=None)
+    trial = dict(identity, mode="replay_service", model_mode="recorded", proposal_applied=False,
+                 trace_dir=str(tmp_path), terminal_status="FAILED",
+                 published=None, readback=None, reason="UPSTREAM_ERROR", proposal_sha256="b" * 64)
+    score = dict(identity, grader_sha256=GRADER, projection_sha256=None, strict=0, critical=0,
+                 dimensions=dict.fromkeys(DIMENSIONS), reasons=dict.fromkeys(DIMENSIONS, "NO_REPORT"),
+                 start_ns=event["end_ns"], end_ns=event["end_ns"], steps=[])
+    recovery = dict(trial, execution="d" * 32, readback={"report_id": "separate"})
+    result = failed_run(trial, score, recovery, BASE)
+    assert result["readback"] == event["span_id"]
+    assert result["output"]["physical_calls"] == result["results"]["strict"]["score"] == 0
+    assert "report" not in result["output"]
+    assert result["results"]["scope"]["score"] is None
+    assert [s["name"] for s in result["spans"]] == ["investigation.execute", "evaluation.score"]
+    with pytest.raises(ValueError, match="different recovery input"):
+        failed_run(trial, score, recovery | dict(proposal_sha256="f" * 64), BASE)

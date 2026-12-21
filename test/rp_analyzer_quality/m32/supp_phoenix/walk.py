@@ -45,7 +45,7 @@ def trace_links(row: dict, group: dict) -> str:
     spans = row["spans"]
     by_id = {s["context"]["span_id"]: s for s in spans}
     root = next(s for s in spans if s["context"]["trace_id"] == row["workers"][-1] and not s["parent_id"])
-    results = [trace_link(row, root, "调查")]
+    results = [trace_link(row, root, "诊断复执行" if row["output"].get("previous_failure") else "调查")]
     if row["output"].get("provider_trace"):
         owner = group[row["output"]["provider_origin"], row["rep"]]
         provider = next(s for s in owner["spans"] if s["name"] == "model.propose")
@@ -118,6 +118,28 @@ def section(index: dict, title: str) -> str:
     return "".join(body)
 
 
+def failure_section(index: dict, diagnostic: dict | None) -> str:
+    recoveries = {r["output"]["execution"]: r for r in diagnostic["runs"]} if diagnostic else {}
+    lines = [f'<h2>首轮未发布 · {len(index["runs"])} 次</h2><article>',
+             '<p>这些执行在回放候选前停止，严格分为 0，五维不适用。CODE 绑定停止节点。'
+             '下方完整对照采用同一份已计量回答做诊断复执行，保留首败记录。</p>']
+    for row in index["runs"]:
+        out = row["output"]
+        by_id = {s["context"]["span_id"]: s for s in row["spans"]}
+        links = [compare(index, [row], "故障运行"), trace_link(row, by_id[row["readback"]], "停止与 CODE"),
+                 trace_link(row, by_id[row["evaluation"]["context"]["span_id"]], "无报告评分")]
+        if diagnostic:
+            matched = recoveries[out["diagnostic_execution"]]
+            if matched["output"].get("previous_failure") != out["execution"]:
+                raise ValueError("unmatched diagnostic execution")
+            worker = next(s for s in matched["spans"] if not s["parent_id"]
+                          and s["context"]["trace_id"] == matched["workers"][-1])
+            links.append(trace_link(matched, worker, "诊断复执行"))
+        label = f'{out["arm"]} · {out["rep"]}　{out["example"][:16]}　{out["stop"]}'
+        lines.append(f'<p><code>{escape(label)}</code>　{"".join(links)}</p>')
+    return "".join(lines) + "</article>"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -125,6 +147,10 @@ if __name__ == "__main__":
     pages = [section(read(folder / lane / "index.json"), title)
              for lane, title in (("confirmation", "探索性对照"), ("development", "开发联调"))
              if (folder / lane / "index.json").exists()]
+    fault_index = folder / "faults/index.json"
+    matched_index = folder / "confirmation/index.json"
+    if fault_index.exists():
+        pages.insert(0, failure_section(read(fault_index), read(matched_index) if matched_index.exists() else None))
     if not pages:
         raise ValueError("No verified receipts")
     (folder / "index.html").write_text(HEADER + "".join(pages) + "</body></html>")

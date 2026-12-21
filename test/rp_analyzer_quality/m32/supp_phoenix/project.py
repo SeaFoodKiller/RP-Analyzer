@@ -61,6 +61,7 @@ def copy_archived(row: dict, original: dict, version: str) -> None:
 
 
 def service_run(trial: dict, score: dict) -> dict:
+    require(trial["mode"] in {"replay_service", "live_service"}, "unreviewed execution mode")
     report = trial["readback"]
     exact(report, trial["published"], "unmatched GET")
     require(report and report["report_id"] == trial["report_version"]
@@ -202,6 +203,9 @@ def build(root: Path, candidate: str, grades: list[dict], stages: list[dict]) ->
     require(re.fullmatch(r"[a-f0-9]{40}", candidate), "candidate revision")
     originals, prior, archive = baseline(root.parent / "proof")
     trials = load_trials(root, candidate, originals)
+    failures = read(root / "harness/failures.json")
+    prior_attempts = {(t["arm"], t["rep"], t["example"]): t for t in failures}
+    require(len(prior_attempts) == len(failures), "repeated first failure")
     rows, responses = [], {}
     for trial, score, stage in joined_trials(trials, grades, stages):
         arm, rep, execution = trial["arm"], trial["rep"], trial["execution"]
@@ -217,6 +221,12 @@ def build(root: Path, candidate: str, grades: list[dict], stages: list[dict]) ->
         stage_results(row, stage)
         if arm in {"C", "C0", "Cblind"}:
             require(trial["model_mode"] == "recorded", "expected metered response replay")
+            previous = prior_attempts.pop((arm, rep, trial["example"]), None)
+            if previous:
+                require(previous["execution"] != execution and previous["report_version"] is None
+                        and re.fullmatch(r"[a-f0-9]{32}", previous["execution"])
+                        and previous["proposal_sha256"] == trial["proposal_sha256"], "recovery assignment")
+                row["output"].update(previous_failure=previous["execution"])
             key = row["example"], rep
             if arm == "C0":
                 responses[key] = trial["proposal_sha256"], digest(trial["stages"]["raw"])
@@ -226,6 +236,7 @@ def build(root: Path, candidate: str, grades: list[dict], stages: list[dict]) ->
             provider_run(row, trial, root / "provider", "supplement")
         rows.append(row)
     examples = sorted({row["example"] for row in rows})
+    require(not prior_attempts, "unmatched first failure")
     groups = {(row["arm"], row["rep"], row["example"]) for row in rows}
     require(len(rows) == len(groups) == 336 and len(examples) == 24, "incomplete comparison")
     span_ids = [s["context"]["span_id"] for r in rows for s in r["spans"]]
