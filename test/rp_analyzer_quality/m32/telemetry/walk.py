@@ -91,7 +91,8 @@ def run_detail(row: dict) -> str:
             label = {"resume": "恢复", "reauthorize": "再次核权", "project": "投影", "evaluation.score": "评分过程"}
             links.append(trace_link(row, span, label[name]))
         if span["context"]["span_id"] == row["readback"]:
-            links.append(trace_link(row, span, "终版 GET · CODE"))
+            label = "停止点 · CODE" if "terminal_status" in output else "终版 GET · CODE"
+            links.append(trace_link(row, span, label))
         if name in ("bind_event", "verify_claim", "identify_gap", "check_conflict") and attrs.get("reason"):
             key = attrs["reason"], attrs.get("role"), attrs.get("state")
             label = " ".join(filter(None, (attrs.get("rule"), attrs.get("decision"), attrs["reason"],
@@ -106,9 +107,11 @@ def run_detail(row: dict) -> str:
         scores.append(f'<span class="metric {cls}">{metric} {number if number is not None else "—"} '
                       f'{escape(explanation)}</span>')
     visible = "　".join(decisions.values())
+    outcome = (escape(output["terminal_status"]) if "terminal_status" in output
+               else f'可见事实 {output["facts"]} · 报告 {escape(output["report"][:12])}')
     return (f'<p><b>{escape(row["arm"])} · {row["rep"]}</b>　{"".join(links)}</p>'
             f'<small>{escape(output["mode"])} · 模型 {escape(output["model_mode"])} · '
-            f'可见事实 {output["facts"]} · 报告 {escape(output["report"][:12])}</small>'
+            f'{outcome}</small>'
             f'<div>{"".join(scores)}</div>' + (f"<p>{visible}</p>" if visible else ""))
 
 

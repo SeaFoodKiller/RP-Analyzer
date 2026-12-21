@@ -167,7 +167,8 @@ def compare_runs(client: LocalPhoenix, entry: dict, cases: dict, rows: list[dict
     by_output = {r["example_id"]: r for r in exported}
     require(len(runs) == len(by_case) == len(exported) == len(by_output) and
             by_case.keys() == by_output.keys() <= set(cases.values()), "incomplete run inventory")
-    require(entry["failed_run_count"] == 0 and entry["successful_run_count"] == len(runs)
+    failed = sum(bool(run["error"]) for run in runs)
+    require(entry["failed_run_count"] == failed and entry["successful_run_count"] == len(runs) - failed
             and entry["missing_run_count"] == len(rows) - len(runs), "experiment totals")
     pending, ids = [], {}
     for row in rows:
@@ -183,8 +184,8 @@ def compare_runs(client: LocalPhoenix, entry: dict, cases: dict, rows: list[dict
             for view in (run, observed):
                 same_times(view, task)
                 exact(view["output"], row["output"], "wrong report")
-                require(view["trace_id"] == task["trace_id"] and not view["error"]
-                        and view["repetition_number"] == 1, "wrong execution")
+                require(view["trace_id"] == task["trace_id"] and view["repetition_number"] == 1
+                        and view["error"] == row["output"].get("terminal_status"), "wrong execution")
             require(run["experiment_id"] == entry["id"] and observed["input"] == dict(example=row["example"])
                     and not observed["reference_output"], "wrong example")
             for grade in observed["annotations"]:
@@ -202,7 +203,7 @@ def compare_runs(client: LocalPhoenix, entry: dict, cases: dict, rows: list[dict
     for case, row, task, timing, found in pending:
         if case not in ids:
             receipt = client.write(root + "/runs", dict(task, dataset_example_id=case, repetition_number=1,
-                                                       output=row["output"]))
+                                                       output=row["output"], error=row["output"].get("terminal_status")))
             ids[case] = receipt["data"]["id"]
         for name, result in row["results"].items():
             if name not in found:

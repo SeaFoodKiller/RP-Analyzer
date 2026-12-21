@@ -16,6 +16,7 @@ DIMENSIONS = {
     "gaps": "GAP_OR_CONFLICT", "next_check": "WRONG_OR_MISSING_CHECK",
 }
 REASONS = {
+    "NO_REPORT": "执行已停止，没有可供核对的报告",
     "SUPPORTED": "在授权证据范围内通过", "NOT_APPLICABLE": "不适用，不计分",
     "TARGET_OR_TIME": "目标或时点不符", "MISSING_OR_UNSUPPORTED": "缺少必要事实或证据不支持",
     "EXCEEDS_EVIDENCE": "断言超过证据上限", "GAP_OR_CONFLICT": "缺口或冲突未正确保留",
@@ -42,10 +43,14 @@ def service_spans(directory: Path, trial: dict) -> tuple[list[dict], list[dict],
     """Bind the final worker and its publish to GET. Keep every earlier execution separately."""
     secret = (directory / "aliases.key").read_bytes()
     report = trial["readback"]
-    binding = {key: trace.alias(secret, key, report[field]) for key, field in (
-        ("investigation", "investigation_id"), ("revision", "revision"),
-    )}
     events = trace.events(directory)
+    if report is None:
+        first = next(event["attrs"] for event in events if event["name"] == "investigation.execute")
+        binding = {key: first[key] for key in ("investigation", "revision")}
+    else:
+        binding = {key: trace.alias(secret, key, report[field]) for key, field in (
+            ("investigation", "investigation_id"), ("revision", "revision"),
+        )}
     by_span = {e["span_id"]: e for e in events}
     workers, published, reads = [], [], []
     for event in events:
@@ -69,7 +74,8 @@ def service_spans(directory: Path, trial: dict) -> tuple[list[dict], list[dict],
                         "missing or wrong recovery link")
             workers.append(event)
         if event["name"] in {"publish", "authorized_readback"} and "report_version" in attrs:
-            require(attrs["report_version"] == trace.alias(secret, "report_version", report["report_id"]),
+            require(report is not None and
+                    attrs["report_version"] == trace.alias(secret, "report_version", report["report_id"]),
                     "foreign report")
             if "projection" in attrs:
                 require(attrs["projection"] == trace.alias(secret, "projection", report), "foreign projection")
@@ -77,9 +83,15 @@ def service_spans(directory: Path, trial: dict) -> tuple[list[dict], list[dict],
                 published.append(event)
             elif attrs["outcome"] == "finished":
                 reads.append(event)
-    require(workers and reads and len(published) == 1, "missing worker, publish or GET")
-    require(len({w["attrs"]["execution"] for w in workers}) == len(workers), "execution reused")
+    require(workers and len({w["attrs"]["execution"] for w in workers}) == len(workers),
+            "missing or repeated execution")
     final = workers[-1]
+    if report is None:
+        require(final["attrs"]["execution"] == trial["execution"] and final["end_ns"] is not None
+                and final["attrs"].get("decision") == "STOP" and final["attrs"].get("reason"),
+                "unverified stop")
+        return events, workers, final
+    require(reads and len(published) == 1, "missing publish or GET")
     require(final["attrs"]["execution"] == trial["execution"] and final["attrs"]["outcome"] == "finished"
             and final["trace_id"] == published[0]["trace_id"] and published[0]["attrs"]["outcome"] == "finished",
             "final execution mismatch")
@@ -122,7 +134,8 @@ def evaluation_spans(score: dict, output: dict, results: dict) -> list[dict]:
     spans = [measurement("evaluation.score", tid, root_id, None, attrs, score["start_ns"],
                          score["end_ns"], "EVALUATOR")]
     previous = score["start_ns"]
-    for name, step in zip(STEPS, score["steps"], strict=True):
+    steps = () if "terminal_status" in output else STEPS
+    for name, step in zip(steps, score["steps"], strict=True):
         require(step["name"] == name and previous <= step["start_ns"] <= step["end_ns"] <= score["end_ns"],
                 "invalid evaluation step")
         previous = step["end_ns"]
@@ -158,20 +171,33 @@ def prepare(trial: dict, score: dict) -> dict:
         exact(score[key], trial[key], "score binding")
     report = trial["readback"]
     exact(report, trial["published"], "publication drift")
-    require(report["report_id"] == trial["report_version"] and report_hash(report) == score["projection_sha256"],
-            "projection binding")
+    if report is not None:
+        require(report["report_id"] == trial["report_version"] and report_hash(report) == score["projection_sha256"],
+                "projection binding")
     require(trial["arm"] in {"A", "B", "C"} and type(trial["rep"]) is int and trial["rep"] in (1, 2),
             "invalid strategy")
     events, workers, readback = service_spans(Path(trial["trace_dir"]), trial)
     spans = [measurement(e["name"], e["trace_id"], e["span_id"], e["parent_id"], e["attrs"],
                          e["start_ns"], e["end_ns"]) for e in events]
     final = workers[-1]
-    output = dict(execution=trial["execution"], report=readback["attrs"]["report_version"],
-                  projection=score["projection_sha256"], mode=trial["mode"], model_mode=final["attrs"]["model_mode"],
-                  observations=visible_observations(Path(trial["trace_dir"]), report),
-                  facts=len(report["facts"]), roles=dict(Counter(
-                      claim["kind"] for claim in report["facts"] if claim["kind"] in trace.CODES["role"])))
-    results = code_results(score)
+    if report is None:
+        status = trial["terminal_status"]
+        require(status in {"FAILED", "STOPPED", "TIMEOUT"} and trial["report_version"] is None
+                and score["projection_sha256"] is None, "invalid stop receipt")
+        exact(score["strict"], 0, "stopped trial scored as valid")
+        exact(score["dimensions"], dict.fromkeys(DIMENSIONS), "unsupported stopped dimension")
+        exact(score["reasons"], dict.fromkeys(DIMENSIONS, "NO_REPORT"), "unsupported stopped reason")
+        output = dict(execution=trial["execution"], terminal_status=status, stop=final["attrs"]["reason"],
+                      mode=trial["mode"], model_mode=final["attrs"]["model_mode"], observations=[], roles={})
+        results = {key: dict(score=value, label="NO_REPORT", explanation=REASONS["NO_REPORT"])
+                   for key, value in {"strict": 0, **score["dimensions"]}.items()}
+    else:
+        output = dict(execution=trial["execution"], report=readback["attrs"]["report_version"],
+                      projection=score["projection_sha256"], mode=trial["mode"], model_mode=final["attrs"]["model_mode"],
+                      observations=visible_observations(Path(trial["trace_dir"]), report),
+                      facts=len(report["facts"]), roles=dict(Counter(
+                          claim["kind"] for claim in report["facts"] if claim["kind"] in trace.CODES["role"])))
+        results = code_results(score)
     grading = evaluation_spans(score, output, results)
     return dict(example=digest(["example", trial["example"]]), arm=trial["arm"], rep=trial["rep"],
                 workers=[w["trace_id"] for w in workers], readback=readback["span_id"],
@@ -192,9 +218,10 @@ def study(trials: list[dict], scores: list[dict], lane: str, candidate: str, pac
     inputs = {}
     for trial, row in zip(trials, rows, strict=True):
         if lane != "probe":
-            visible = trial["visible"]
-            fingerprint = digest([visible["coverage"], [f["text"] for f in visible["fragments"]]])
-            require(inputs.setdefault(row["example"], fingerprint) == fingerprint, "input changed across arms")
+            if trial["readback"] is not None:
+                visible = trial["visible"]
+                fingerprint = digest([visible["coverage"], [f["text"] for f in visible["fragments"]]])
+                require(inputs.setdefault(row["example"], fingerprint) == fingerprint, "input changed across arms")
             for span in row["spans"]:
                 if "pack_digest" in span["attributes"]:
                     require(span["attributes"]["pack_digest"] == pack, "pack binding")

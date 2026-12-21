@@ -68,3 +68,30 @@ def test_projection_and_wiring_validated_before_export(tmp_path):
     scores[0]["report_version"] = "unrelated"
     with pytest.raises(ValueError, match="score binding"):
         study(*args)
+
+
+def stopped_control(tmp_path):
+    with private_spool(tmp_path):
+        with trace.span("investigation.execute", investigation="test", revision=1, mode="recorded",
+                        model_mode="fixture") as execution:
+            trace.annotate(decision="STOP", reason="ACCESS_REVOKED")
+    from .project import DIMENSIONS
+    event, = trace.events(tmp_path)
+    identity = dict(example="stop-probe", execution=execution, arm="B", rep=1, report_version=None)
+    trial = dict(identity, terminal_status="STOPPED", mode="recorded", trace_dir=str(tmp_path),
+                 published=None, readback=None)
+    score = dict(identity, grader_sha256=digest("stop-probe"), projection_sha256=None, strict=0, critical=0,
+                 dimensions=dict.fromkeys(DIMENSIONS), reasons=dict.fromkeys(DIMENSIONS, "NO_REPORT"),
+                 start_ns=event["end_ns"], end_ns=event["end_ns"], steps=[])
+    return [trial], [score], "probe", digest(1)[:40], digest(2)
+
+
+def test_confirmed_stop_has_no_report_key_or_unexecuted_evaluation_steps(tmp_path):
+    args = stopped_control(tmp_path)
+    row, = study(*args)["rows"]
+    assert row["output"]["terminal_status"] == "STOPPED" and "report" not in row["output"]
+    assert [s["name"] for s in row["spans"]] == ["investigation.execute", "evaluation.score"]
+    assert row["results"]["strict"]["score"] == 0 and row["results"]["scope"]["score"] is None
+    args[1][0]["strict"] = 1
+    with pytest.raises(ValueError, match="stopped trial scored as valid"):
+        study(*args)
