@@ -41,7 +41,7 @@ CODES = {
         "OTHER_TARGET_OR_ROUND", "BLOCKERS_UNKNOWN", "RUN_UNPROVEN", "OTHER_LAB_REVISION",
         "BUSINESS_DAY_UNPROVEN", "DUPLICATE_RULE", "SOURCE_MISSING", "NO_APPLICABLE_RULE",
         "OTHER_PROJECT", "PACK_INVALID", "DISPUTED", "WITHDRAWN", "CLOCK_UNCERTAIN",
-        "DEADLINE_EXCEEDED", "STORAGE_ERROR",
+        "DEADLINE_EXCEEDED", "STORAGE_ERROR", "NOT_READY", "INVALID_TARGET", "SOURCE_CHANGED",
         "ACCESS_REVOKED", "BUDGET_EXHAUSTED", "INCOMPATIBLE", "INTERNAL_ERROR", "UPSTREAM_ERROR",
     },
     "state": {
@@ -50,7 +50,7 @@ CODES = {
         "accepted for processing", "request accepted", "registered", "FO:CHECKING_FAILED", "FO:FAILED",
         "FO:WAITING", "FO:SUSPENDED", "FO:CANCELLED", "FO:PROCESSING", "FO:SCHEDULED", "FO:COMPLETED",
         "receiving_confirmation", "blockers", "position_readback", "STATUS_CONFLICT", "LIST_CONFLICT",
-        "EMPTY_WHILE_WAITING",
+        "EMPTY_WHILE_WAITING", "none",
         "COMPLETE", "PARTIAL", "UNKNOWN", "running", "recovering", "published",
     },
     "role": {
