@@ -70,12 +70,13 @@ def claim(db, seconds: int) -> dict | None:
         except Stop as error:
             stop_job(db, row, str(error).upper())
             return {"retired": True}
-        return db.execute("""
+        claimed = db.execute("""
             UPDATE jobs SET generation=generation+1,execution=%s,
               state=CASE WHEN generation=0 THEN 'running' ELSE 'recovering' END,
               last_clock=%s,lease_until=least(deadline,%s)
             WHERE job=%s AND revision=%s RETURNING *
         """, (uuid4().hex, now, now + timedelta(seconds=seconds), row["job"], row["revision"])).fetchone()
+        return dict(claimed, previous_execution=row["execution"])
 
 
 def attempt_digest(row, snapshot: str) -> str:

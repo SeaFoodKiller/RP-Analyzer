@@ -215,7 +215,13 @@ def revise(request: Request, response: Response, investigation_id: Job, project:
 @routes.get(BY_ID + "/revisions/{revision}/report", operation_id="report", responses=errors(404, 409))
 def report(request: Request, investigation_id: Job, project: ProjectHeader, revision: Revision) -> Report:
     with authorized(request, project) as (db, access, binding, _):
-        return read_report(db, visible_job(db, access, investigation_id, revision), binding)
+        from .trace import span, annotate
+        row = visible_job(db, access, investigation_id, revision)
+        with span("authorized_readback", investigation=investigation_id, revision=revision,
+                  execution=row["execution"], mode=binding.lab_mode):
+            report = read_report(db, row, binding)
+            annotate(decision="ACCEPT", report_version=report.report_id, projection=report.model_dump(mode="json"))
+            return report
 
 
 app.include_router(routes)

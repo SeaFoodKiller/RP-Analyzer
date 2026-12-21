@@ -52,10 +52,19 @@ class Project(Identity):
     origin: str
     local_admin_sample: LocalS1 | None = None
     log_profile: Literal["off", "A", "B", "C"] = "off"
+    lab_mode: Literal["live_service", "replay_service"] | None = None
+    domain_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     approved_study: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
     @model_validator(mode="after")
     def check_analysis(self):
+        if self.lab_mode:
+            if (self.environment != "m32" or self.local_admin_sample or self.log_profile != "A"
+                    or self.approved_study or not self.origin.startswith("http://127.0.0.1:")):
+                raise ValueError("LAB requires an ordinary local model-free project")
+            return self
+        if self.domain_digest:
+            raise ValueError("Missing LAB scope")
         if self.log_profile != "off" and (self.local_admin_sample or self.environment != "m31"):
             raise ValueError("Log analysis needs an ordinary synthetic project")
         if (self.log_profile in ("B", "C")) != bool(self.approved_study):
@@ -73,11 +82,13 @@ class Project(Identity):
 
     def scope(self) -> dict:
         exclude = {"credential_ref", "enabled", "project"}
+        if not self.lab_mode:
+            exclude.update(("lab_mode", "domain_digest"))
         if self.log_profile == "off":
             exclude.update(("log_profile", "approved_study"))
         fields = self.model_dump(exclude=exclude)
         if self.log_profile != "off":
-            fields["interpretation_version"] = "original-log-v2"
+            fields["interpretation_version"] = "scoped-lab-v1" if self.lab_mode else "original-log-v2"
         return fields
 
 

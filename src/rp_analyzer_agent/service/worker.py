@@ -14,6 +14,7 @@ from .evidence import (
     ProjectGET, ProjectReader, ProjectScope, authorize_view, compare_sources, current_project, locate,
 )
 from .storage import connect
+from .trace import annotate, span
 from .worker_ledger import ServiceLedger, ServiceProgress, claim
 
 __all__ = ["run_one", "authorize_view"]
@@ -53,7 +54,9 @@ def investigate(ledger: ServiceLedger, row: dict, settings: Settings) -> None:
     denied = set()
     if row["state"] == "recovering":
         denied = compare_sources(ledger, reader(project, ledger), "resume")
-    source = locate(ledger, row, project, reader(project, ledger))
+    with span("resolve_attempt", target=row["failed_item_id"]):
+        source = locate(ledger, row, project, reader(project, ledger))
+        annotate(decision="ACCEPT")
     saver = ServiceProgress(ledger.db, ledger)
     prior = None
     if row["state"] == "recovering":
@@ -62,8 +65,13 @@ def investigate(ledger: ServiceLedger, row: dict, settings: Settings) -> None:
     if not prior or "report" not in prior["channel_values"]:
         graph = build_graph(source.request, evidence_source=source, limits=source.limits,
                             checkpointer=saver, before_read=ledger.action)
-        graph.invoke(None if prior else initial_state(source.request, source.limits),
-                     config=saver.config | {"recursion_limit": 3 * source.limits["actions"] + 5}, durability="sync")
+        with span("read_pages"):
+            graph.invoke(None if prior else initial_state(source.request, source.limits),
+                         config=saver.config | {"recursion_limit": 3 * source.limits["actions"] + 5}, durability="sync")
+            if project.lab_mode:
+                pages = [entry for entry in ledger.journal() if entry["operation"] == "logs"]
+                annotate(pages=len(pages), count=len(ledger.fragments),
+                         coverage="partial" if source.access_failure else "unknown")
     if source.access_failure:
         raise Unreadable(source.access_failure)
     with ledger.owned() as latest:
@@ -84,15 +92,20 @@ def investigate(ledger: ServiceLedger, row: dict, settings: Settings) -> None:
         interpret_authorized(ledger, project, row, result, source)
         ledger.event("interpreted")
         # The source and access can change while an extractor is running.
-        project = current_project(ledger.db, load_settings(), row)
-        denied = compare_sources(ledger, reader(project, ledger), "publish")
+        with span("reauthorize"):
+            project = current_project(ledger.db, load_settings(), row)
+            denied = compare_sources(ledger, reader(project, ledger), "publish")
+            annotate(decision="WITHDRAW" if denied else "KEEP", count=len(denied))
         if denied:
             source.withdraw(values, denied)
             result = revalidate_report(values, source=source)
             interpret_authorized(ledger, project, row, result, source, only_local=True)
         ledger.purpose = "final"
         reader(project, ledger).check_membership()
-    ledger.publish(result)
+    with span("publish"):
+        receipt = ledger.publish(result)
+        annotate(report_version=receipt["report_id"], state="published",
+                 count=len(result.get("business", {}).get("facts", [])))
 
 
 def run_one(settings: Settings, emit: Callable[[dict], None]) -> bool:
@@ -104,8 +117,15 @@ def run_one(settings: Settings, emit: Callable[[dict], None]) -> bool:
         if row.get("retired"):
             return True
         ledger = ServiceLedger(db, row, emit)
-        with renewing(row, settings.lease_seconds):
-            ledger.event("claimed")
+        with renewing(row, settings.lease_seconds), span(
+            "investigation.execute", investigation=row["job"], revision=row["revision"],
+            execution=row["execution"], previous_execution=row.get("previous_execution"),
+            mode=row["spec"].get("lab_mode"), model_mode="off" if row["spec"].get("lab_mode") else None,
+            snapshot=row["snapshot"], state=row["state"],
+        ):
+            with span("resume" if row["state"] == "recovering" else "admit",
+                      remaining=row["spec"]["http_limit"]-row["used"]):
+                ledger.event("claimed")
             try:
                 investigate(ledger, row, settings)
                 return True
@@ -123,6 +143,7 @@ def run_one(settings: Settings, emit: Callable[[dict], None]) -> bool:
             except Exception:
                 reason = "INTERNAL_ERROR"
             try:
+                annotate(decision="STOP", reason=reason)
                 ledger.retire(reason)
             except Stop as error:
                 if str(error) != "stale":

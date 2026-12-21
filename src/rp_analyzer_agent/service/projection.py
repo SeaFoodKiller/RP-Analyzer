@@ -59,6 +59,14 @@ def read_report(db, row: dict, project: Project) -> Report:
         if str(error) == "denied":
             raise Refusal(403, "FORBIDDEN") from None
         raise
+    return render_saved(row, project, saved)
+
+
+def render_saved(row: dict, project: Project, saved: dict) -> Report:
+    """Pure serialization after the binding, checksum and membership checks."""
+    ids = row["job"], row["revision"]
+    result, report_id = saved["result"], saved["report_id"]
+    report = result["report"]
     business = result.get("business")
     facts = claims(result, "facts")
     limitations = list(report["limitations"])
