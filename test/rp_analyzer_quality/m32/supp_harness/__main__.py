@@ -149,20 +149,31 @@ def study(args, stack: ExitStack) -> None:
     env = login | keys | {project["credential_ref"]: token, "ANALYZER_CONFIG": str(registry)}
     ports = [int(login["PGPORT"]), int(origin.rsplit(":", 1)[1])]
     out = root / "harness" / ("dev" if args.dev else arm) / (args.dev or str(rep))
-    out.mkdir(mode=0o700, parents=True)
-    cmd = sandbox(lab, out, inputs, ports)
+    trials = []
+    meta = out
+    if args.resume:
+        from .recovery import first_pass, prefix
+
+        check(not args.dev and arm in MODEL, "resume requires a formal recorded group")
+        trials, failed = prefix(root, out, args.candidate, attempts)
+        meta = out / "continuation"
+    meta.mkdir(mode=0o700, parents=True)
+    cmd = sandbox(lab, meta, inputs, ports)
     worker = INSTALL + (Path(__file__).parents[1] / "harness/worker.py").read_bytes()
-    log = stack.enter_context((out / "process.log").open("xb"))
+    log = stack.enter_context((meta / "process.log").open("xb"))
     db = stack.enter_context(psycopg.connect(host=login["PGHOST"], port=login["PGPORT"], user=login["PGUSER"],
         dbname=login["PGDATABASE"], password=login["PGPASSWORD"], autocommit=True, row_factory=dict_row))
     check(not db.execute("SELECT 1 FROM pg_class WHERE relnamespace='analyzer'::regnamespace").fetchone(),
           "use a fresh pg32 store")
-    write(out / "binding.json", dict(arm=arm, rep=rep, candidate=args.candidate, model_requests=0,
+    write(meta / "binding.json", dict(arm=arm, rep=rep, candidate=args.candidate, model_requests=0,
           prior_sha256=sha256(prior.read_bytes()).hexdigest(), worker_sha256=sha256(worker).hexdigest()))
+    if args.resume:
+        check(load(meta / "binding.json") == load(out / "binding.json"), "continuation drift")
+        write(meta / "pending.json", dict(preserved=len(trials), diagnostic=failed["execution"],
+              remaining=[a.example for a in attempts[len(trials):]]))
     subprocess.run([*cmd, "-", src, "{}", "-", "init"], cwd=temp, env=env, input=worker,
                    check=True, stdout=log, stderr=log, timeout=100)
-    trials = []
-    for index, attempt in enumerate(attempts, 1):
+    for index, attempt in enumerate(attempts[len(trials):], len(trials) + 1):
         if mode == "replay_service":
             wire.clear()
             wire.update(replies(attempt))
@@ -186,6 +197,8 @@ def study(args, stack: ExitStack) -> None:
         print(f"{arm}/{rep} {index}/{len(attempts)} sealed", flush=True)
     for field in ("execution", "report_version", "example"):
         check(len({t[field] for t in trials}) == len(trials), "duplicate " + field)
+    if args.resume:
+        first_pass(out, trials, failed)
     write(out / "trials.json", trials)
 
 
@@ -197,6 +210,7 @@ def main() -> None:
     parser.add_argument("--rep", type=int, choices=range(1, 4), required=True)
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--dev", choices=("live", "replay"))
+    parser.add_argument("--resume", action="store_true", help="keep a failed prefix and run only missing reports")
     parser.add_argument("--candidate", required=True)
     os.umask(0o077)
     with ExitStack() as stack:

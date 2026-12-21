@@ -51,3 +51,26 @@ run_supplement_group Swap
 - 核对封存的 A/B 摘要、可见日志与原次、执行身份、报告与授权投影、轨迹及记录来源。完整核对包含 72 份确定性对照、216 份录制回放和其中 72 对 C0/Cblind 原答。开发数据单列。
 - Cblind 复用同轮 C0 的原始响应，校验与 C 使用同一领域包。proposal_sha256 绑定原录制文件的全部字节。按 s1 至 sN 对齐日志，scenario 对齐原失败条目。stages 保留候选、通过项、新增项和模型判定理由。
 - model_mode 为 recorded 时，服务读取已有录制，服务调用数为零。实际模型调用、耗时与费用单独核对 provider 计量。Cblind 不重复计费。这里只校验实验记录，独立 CODE 评定和本地 Phoenix 导出另行完成。
+
+## 首败与诊断复执行
+
+遇到服务在候选处理前终止时，保留其原始日志、受理收据、时钟、追踪和失败原因。先执行 recovery，对受影响的每个组逐个核查 failure.json。只有服务日志和结束轨迹相符、没有模型候选处理和发布，也没有授权读回时，才可进入以下流程。每个未完成组从新库继续，使用原响应和相同时限。已成功的执行不重复。
+
+```sh
+"$PY" -B -m "$Q.recovery" --root "$SUPP" --candidate "$CANDIDATE"
+continue_service_group() (
+    set -eu
+    store="pg-supp-recovery-$1-$2-$$"
+    "$LAB/bin/pg32" "$store"
+    trap '"$LAB/bin/pg32" --cleanup "$store"' EXIT
+    "$PY" -B -m "$Q" --lab "$LAB" --root "$SUPP" --candidate "$CANDIDATE" \
+        --store "$store" --arm "$1" --rep "$2" --resume
+)
+# 按首次执行的实际中止组使用，例如 continue_service_group C0 2
+# 各组完成后核对首败与配对报告的执行身份
+"$PY" -B -m "$Q.recovery" --root "$SUPP" --candidate "$CANDIDATE" --final
+```
+
+- 首次统计使用该组 first-pass.json。没有中止的组直接用 trials.json。首败项目没有报告，未到达的阶段为空。开发数据单列。
+- 配对诊断使用 trials.json。受影响组的 continuation/pending.json 列出保留数量、诊断对象和未封存项目。对应的第一份补执行只用于诊断，不能抹去首次失败。
+- failures.json 是原始终止记录，first-pass-map.json 标明各原始执行与对应诊断执行。数据库受理和截止使用数据库时钟，追踪使用主机时钟，分别核对。没有授权 GET 时 elapsed_ms 为空，worker_elapsed_ns 仅为工作进程执行耗时。

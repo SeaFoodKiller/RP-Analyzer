@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from .__main__ import proposal
+from .recovery import first_pass
 from .schedule import ready
 from .verify import recording
 
@@ -58,3 +59,19 @@ class ResponseScope(unittest.TestCase):
             trial["readback"]["failed_item_id"] = 6
             with self.assertRaises(RuntimeError):
                 recording(root / "provider", trial)
+
+    def test_primary_failure_keeps_original_execution_and_unrelated_successes(self):
+        with TemporaryDirectory() as tmp:
+            batch = Path(tmp)
+            binding = dict(arm="C0", rep=2, example="failed", proposal_sha256="sha", mode="replay_service")
+            failure = binding | dict(ordinal=2, execution="original", reason="UPSTREAM_ERROR", readback=None)
+            diagnostic = binding | dict(execution="separate", readback={"report_id": "new"})
+            other = dict(example="sealed", execution="unrelated")
+            result = first_pass(batch, [other, diagnostic], failure)
+            self.assertEqual(result["first_execution"], "original")
+            self.assertEqual(result["diagnostic_execution"], "separate")
+            self.assertEqual(json.loads((batch / "first-pass.json").read_bytes()), [other, failure])
+            with self.assertRaises(RuntimeError):
+                first_pass(batch, [other, diagnostic | dict(proposal_sha256="changed")], failure)
+            with self.assertRaises(RuntimeError):
+                first_pass(batch, [other, failure], failure)
