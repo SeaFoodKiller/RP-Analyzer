@@ -28,6 +28,10 @@ def analysis(visible, project, attempt, run):
             return control,baseline["next_check"],baseline["gaps"],decisions
     engine = rebuild.Investigation(lab.LabProfile(project.project,domain,enabled=True),context,visible,span,annotate)
     facts = engine.run()
+    if getattr(project, "fixture_mode", False):
+        from .lab_fixture import propose
+        if not propose(visible, engine):
+            engine.decisions.append(dict(decision="REJECT",reason="NO_DECISION",role="fixture",rule=None,subject=""))
     if not facts:
         return control,baseline["next_check"],baseline["gaps"]+["domain_unavailable"],engine.decisions
     return facts, list(dict.fromkeys(engine.next)), [], engine.decisions
@@ -70,7 +74,9 @@ def audit(execution, visible, refs, pre, decisions, elapsed):
 def attach(ledger, project, row, result, source, visible, refs, omissions):
     with span("select_context",coverage=visible.coverage):
         # Cucumber step titles, attachment notes and plans are not business observations.
-        fragments = [f for f in visible.fragments if not is_plan(f) and not f.text.startswith("Run note\n\n")]
+        fragments = visible.fragments
+        if project.lab_mode == "live_service":
+            fragments = [f for f in fragments if not is_plan(f) and not f.text.startswith("Run note\n\n")]
         if not fragments:
             return
         visible = visible.model_copy(update={"fragments":fragments})
@@ -88,6 +94,6 @@ def attach(ledger, project, row, result, source, visible, refs, omissions):
         annotate(after=len(claims),decision="WITHDRAW" if source.denied_owners else "KEEP")
     result["business"] = dict(facts=claims, context_digest=snapshot, profile="A",
                               omissions=omissions,coverage=selected.coverage,reason=None,
-                              fallback=False,gaps=missing,next_check=actions,decisions=[])
+                              fallback=any(d["role"]=="fixture" for d in decisions),gaps=missing,next_check=actions,decisions=[])
     if not source.denied_owners:
         audit(row["execution"],visible,refs,rows,decisions,elapsed)

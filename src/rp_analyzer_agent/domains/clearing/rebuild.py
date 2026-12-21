@@ -43,10 +43,10 @@ class Investigation:
 
     def choose(self, event):
         if event not in self.selections:
-            with self.span("resolve_domain", version=self.profile.version, pack_digest=self.profile.digest):
+            with self.span("resolve_domain", topic=event, version=self.profile.version, pack_digest=self.profile.digest):
                 result = lab.select_rules(self.profile, self.context, event)
                 self.selections[event] = result
-                self.annotate(count=len(result.rules), reason=result.reason,
+                self.annotate(count=len(result.rules), rules=[r.id for r in result.rules], reason=result.reason,
                               decision="ACCEPT" if result.rules else "REJECT")
         return self.selections[event]
 

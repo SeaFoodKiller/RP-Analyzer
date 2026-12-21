@@ -53,11 +53,14 @@ class Project(Identity):
     local_admin_sample: LocalS1 | None = None
     log_profile: Literal["off", "A", "B", "C"] = "off"
     lab_mode: Literal["live_service", "replay_service"] | None = None
+    fixture_mode: bool = False
     domain_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     approved_study: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
     @model_validator(mode="after")
     def check_analysis(self):
+        if self.fixture_mode and (not self.domain_digest or self.lab_mode != "replay_service"):
+            raise ValueError("Fixtures require isolated, domain-enabled replay")
         if self.lab_mode:
             if (self.environment != "m32" or self.local_admin_sample or self.log_profile != "A"
                     or self.approved_study or not self.origin.startswith("http://127.0.0.1:")):
@@ -82,6 +85,8 @@ class Project(Identity):
 
     def scope(self) -> dict:
         exclude = {"credential_ref", "enabled", "project"}
+        if not self.fixture_mode:
+            exclude.add("fixture_mode")
         if not self.lab_mode:
             exclude.update(("lab_mode", "domain_digest"))
         if self.log_profile == "off":

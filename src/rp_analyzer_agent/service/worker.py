@@ -120,7 +120,7 @@ def run_one(settings: Settings, emit: Callable[[dict], None]) -> bool:
         with renewing(row, settings.lease_seconds), span(
             "investigation.execute", investigation=row["job"], revision=row["revision"],
             execution=row["execution"], previous_execution=row.get("previous_execution"),
-            mode=row["spec"].get("lab_mode"), model_mode="off" if row["spec"].get("lab_mode") else None,
+            mode=row["spec"].get("lab_mode"), model_mode="fixture" if row["spec"].get("fixture_mode") else "off" if row["spec"].get("lab_mode") else None,
             snapshot=row["snapshot"], state=row["state"],
         ):
             with span("resume" if row["state"] == "recovering" else "admit",
