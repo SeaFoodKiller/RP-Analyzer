@@ -53,13 +53,14 @@ class LocalPhoenix(Phoenix):
             query["cursor"] = cursor
 
 
-def experiments(client: LocalPhoenix, plan: dict) -> tuple[dict, dict, dict]:
+def experiments(client: LocalPhoenix, plan: dict, *, created: bool = False) -> tuple[dict, dict, dict]:
     """One anonymous input per example. Strategy and repetition live only on experiments."""
     batch = digest(plan)
     name = f'm32-{plan["lane"]}-{batch[:20]}'
     inputs = [dict(example=e) for e in plan["examples"]]
     datasets = client.inventory("datasets", name=name)
     if not datasets:
+        require(not created, "dataset missing after write")
         client.write("datasets/upload?sync=true", dict(name=name, action="create", inputs=inputs))
         datasets = client.inventory("datasets", name=name)
     dataset, = datasets
@@ -87,10 +88,11 @@ def experiments(client: LocalPhoenix, plan: dict) -> tuple[dict, dict, dict]:
         exact(entry["metadata"], expected[key], "experiment metadata")
         found[key] = entry
     missing = expected.keys() - found.keys()
+    require(not created or not missing, "experiment missing after write")
     for key in sorted(missing):
         client.write(endpoint, dict(name=key, repetitions=1, version_id=versions["version"], metadata=expected[key]))
     if missing:
-        return experiments(client, plan)
+        return experiments(client, plan, created=True)
     return versions, cases, found
 
 

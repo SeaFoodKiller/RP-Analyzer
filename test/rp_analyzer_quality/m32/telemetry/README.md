@@ -41,3 +41,12 @@ export PYTHONPATH=src:test
 ```
 
 探针是手工构造的两例四次控制，标有 recorded 和 fixture，只检验分页、丢确认、错配与再投递。探针的分数只用于负例演示。UI 直达来自本机 REST 回读的项目、实验、样例、Trace 和 Span 节点 ID。受控原因码字典随索引生成。
+
+## 四路失联对照
+
+只使用固定响应封存后的独立结果。off 关闭异步网络投递，保留应用本地计时。normal 写专用本机实验。unreachable 与 timeout 各用新的本机端口和无权限的占位凭据，分别拒绝连接和停止应答，0.25 秒超时。核对独立评分、报告和证据摘要、请求成本、读取记录及发布次数。首次正常投递后再次运行应为零写入。
+
+```sh
+"$PY" -B -m rp_analyzer_quality.m32.telemetry.faults --proof "$L/proof" --out "$E/faults" \
+  --key "$PX/evaluator.key" --candidate "$FIXTURE_CANDIDATE" --pack "$PACK"
+```
