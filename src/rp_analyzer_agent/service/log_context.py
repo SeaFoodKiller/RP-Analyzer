@@ -170,6 +170,9 @@ def interpret_authorized(ledger, project, row, result, source, *, only_local=Fal
     visible, refs, omissions = materialize(ledger, result, source)
     if not visible.fragments:
         return
+    if getattr(project, "lab_mode", None):
+        from .lab_analysis import attach
+        return attach(ledger, project, row, result, source, visible, refs, omissions)
     selected, coordinates, _ = select(visible)
     retained = {ref for ref, _ in coordinates.values()}
     selected_refs = set(selected.texts())
