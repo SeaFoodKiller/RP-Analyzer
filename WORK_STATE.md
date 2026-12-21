@@ -1,4 +1,24 @@
-# M3.2 补充实验 · 2026-12-21
+# M3.2-R · 工作分支准备 · 2026-12-21
+
+**基线已整合，设计待独立评审，尚未启动实现。** 统一工作分支为 `m3/3.2-r-business-investigation`。本节首次写入的合并提交是开发起点。第一父提交保留[最新规划](https://github.com/SeaFoodKiller/RP-Analyzer/commit/83d6ea8592b72199c8c3fbcbc8af4e6ae6af249d)，第二父提交纳入 [M3.0 本地服务收口](https://github.com/SeaFoodKiller/RP-Analyzer/commit/02d1bc189ac038774e16659cb54a99a437a7c84d)。后续工作参照 [M3 规划](docs/phases/M3.md) 和 [M3.2-R 草案](docs/phases/M3_2_R.md)。
+
+[PR #6](https://github.com/SeaFoodKiller/RP-Analyzer/pull/6) 仅合入 M3.0 本地工程范围。见[二线收口记录](docs/phases/M3_0_REVIEW.md)。普通权限 H01/H02、并发压力和 M2-CO-10 仍开放。保留 M3.1-FIX 与 M3.2 的 F03、F04、D04、D05 及原始失败结果。旧实验授权不延续。本次准备不启动新模型请求、M3.3 或部署。
+
+## 实验冻结点
+
+回归固定使用下列提交。保留原分支，仅将新工作提交到统一工作分支。已揭盲的事件只作回归，后续确认使用新事件。下表冻结版本与结果，不代表验收通过。
+
+| 阶段 | 原分支 | 固定提交 | 用途 |
+| --- | --- | --- | --- |
+| M3.1 | `m3/3.1-log-understanding` | [`8150da008a97691751ca8934b636be9c10e1813a`](https://github.com/SeaFoodKiller/RP-Analyzer/commit/8150da008a97691751ca8934b636be9c10e1813a) | 原日志理解与模型实验 |
+| M3.1-FIX | `m3/3.1-fix` | [`b597c011764aaa159eda3961a07ab34ff30a52e3`](https://github.com/SeaFoodKiller/RP-Analyzer/commit/b597c011764aaa159eda3961a07ab34ff30a52e3) | 独立 FIX 对照 |
+| M3.2 含补充实验 | `m3/3.2-domain-semantics` | [`08c0b4ca9b114534e76102fa3934ca3195c68112`](https://github.com/SeaFoodKiller/RP-Analyzer/commit/08c0b4ca9b114534e76102fa3934ca3195c68112) | R-A 使用该版本的确定性 B 路径 |
+
+以下为历史交接记录。原结论、执行限制与链接仅适用于各自的交接时点。
+
+---
+
+## 历史交接 · M3.2 补充实验 · 2026-12-21
 
 **本机实验已执行，待第二线整体 Architecture Review 和 Owner 决定。**
 
