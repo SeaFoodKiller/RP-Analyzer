@@ -1,0 +1,368 @@
+[
+  {
+    "example": "demoG1",
+    "arm": "B",
+    "rep": 1,
+    "execution": "example",
+    "report_version": "demo",
+    "mode": "replay_service",
+    "elapsed_ms": 0,
+    "extraction_ms": 0,
+    "visible": {
+      "scenario": "IF transfer",
+      "coverage": "complete",
+      "fragments": [
+        {
+          "ref": "item:12:page:1:log:21",
+          "kind": "log",
+          "text": "IF trade Give-Up G1, 09:00 expected ACCEPTED, actual PENDING."
+        },
+        {
+          "ref": "item:12:page:1:log:22",
+          "kind": "log",
+          "text": "10:00 GIVE_RECEIPT receiver C accepted G1, status ACCEPTED."
+        }
+      ]
+    },
+    "published": {
+      "investigation_id": "example",
+      "revision": 1,
+      "project": "lab",
+      "report_id": "demo",
+      "launch_id": 1,
+      "failed_item_id": 12,
+      "cutoff": "2026-09-14T10:01:00Z",
+      "committed_at": "2026-09-14T10:02:00Z",
+      "outcome": "COMPLETE",
+      "facts": [
+        {
+          "kind": "expected",
+          "claim_id": "observation:1",
+          "summary": "G1 | expected | ACCEPTED |  | 09:00",
+          "evidence_refs": [
+            "item:12:page:1:log:21:cp:0-61",
+            "rule:GU-02:0.1.0:0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        },
+        {
+          "kind": "actual",
+          "claim_id": "observation:2",
+          "summary": "G1 | actual | PENDING |  | 09:00",
+          "evidence_refs": [
+            "item:12:page:1:log:21:cp:0-61",
+            "rule:GU-02:0.1.0:0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        },
+        {
+          "kind": "confirmed",
+          "claim_id": "observation:3",
+          "summary": "G1 | confirmed | ACCEPTED |  | 10:00",
+          "evidence_refs": [
+            "item:12:page:1:log:22:cp:0-59",
+            "rule:GU-02:0.1.0:0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        }
+      ],
+      "hypotheses": [],
+      "limitations": [],
+      "next_check": null
+    },
+    "readback": {
+      "investigation_id": "example",
+      "revision": 1,
+      "project": "lab",
+      "report_id": "demo",
+      "launch_id": 1,
+      "failed_item_id": 12,
+      "cutoff": "2026-09-14T10:01:00Z",
+      "committed_at": "2026-09-14T10:02:00Z",
+      "outcome": "COMPLETE",
+      "facts": [
+        {
+          "kind": "expected",
+          "claim_id": "observation:1",
+          "summary": "G1 | expected | ACCEPTED |  | 09:00",
+          "evidence_refs": [
+            "item:12:page:1:log:21:cp:0-61",
+            "rule:GU-02:0.1.0:0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        },
+        {
+          "kind": "actual",
+          "claim_id": "observation:2",
+          "summary": "G1 | actual | PENDING |  | 09:00",
+          "evidence_refs": [
+            "item:12:page:1:log:21:cp:0-61",
+            "rule:GU-02:0.1.0:0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        },
+        {
+          "kind": "confirmed",
+          "claim_id": "observation:3",
+          "summary": "G1 | confirmed | ACCEPTED |  | 10:00",
+          "evidence_refs": [
+            "item:12:page:1:log:22:cp:0-59",
+            "rule:GU-02:0.1.0:0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        }
+      ],
+      "hypotheses": [],
+      "limitations": [],
+      "next_check": null
+    },
+    "pre_projection": [
+      {
+        "role": "expected",
+        "subject": "G1",
+        "value": "ACCEPTED",
+        "unit": "",
+        "phase": "09:00",
+        "evidence": [
+          {
+            "ref": "item:12:page:1:log:21",
+            "start": 0,
+            "end": 61
+          }
+        ]
+      },
+      {
+        "role": "actual",
+        "subject": "G1",
+        "value": "PENDING",
+        "unit": "",
+        "phase": "09:00",
+        "evidence": [
+          {
+            "ref": "item:12:page:1:log:21",
+            "start": 0,
+            "end": 61
+          }
+        ]
+      },
+      {
+        "role": "confirmed",
+        "subject": "G1",
+        "value": "ACCEPTED",
+        "unit": "",
+        "phase": "10:00",
+        "evidence": [
+          {
+            "ref": "item:12:page:1:log:22",
+            "start": 0,
+            "end": 59
+          }
+        ]
+      }
+    ],
+    "decisions": [
+      {
+        "decision": "ACCEPT",
+        "rule": "GU-02",
+        "reason": "SAME_REQUEST",
+        "role": "confirmed",
+        "subject": "G1"
+      }
+    ]
+  },
+  {
+    "example": "demoG2",
+    "arm": "B",
+    "rep": 1,
+    "execution": "example",
+    "report_version": "demo",
+    "mode": "replay_service",
+    "elapsed_ms": 0,
+    "extraction_ms": 0,
+    "visible": {
+      "scenario": "IF transfer",
+      "coverage": "complete",
+      "fragments": [
+        {
+          "ref": "item:12:page:1:log:21",
+          "kind": "log",
+          "text": "IF trade Give-Up G1, 09:00 expected ACCEPTED, actual PENDING."
+        },
+        {
+          "ref": "item:12:page:1:log:22",
+          "kind": "log",
+          "text": "10:00 GIVE_RECEIPT receiver C accepted G2, status ACCEPTED."
+        }
+      ]
+    },
+    "published": {
+      "investigation_id": "example",
+      "revision": 1,
+      "project": "lab",
+      "report_id": "demo",
+      "launch_id": 1,
+      "failed_item_id": 12,
+      "cutoff": "2026-09-14T10:01:00Z",
+      "committed_at": "2026-09-14T10:02:00Z",
+      "outcome": "COMPLETE",
+      "facts": [
+        {
+          "kind": "expected",
+          "claim_id": "observation:1",
+          "summary": "G1 | expected | ACCEPTED |  | 09:00",
+          "evidence_refs": [
+            "item:12:page:1:log:21:cp:0-61",
+            "rule:GU-02:0.1.0:0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        },
+        {
+          "kind": "actual",
+          "claim_id": "observation:2",
+          "summary": "G1 | actual | PENDING |  | 09:00",
+          "evidence_refs": [
+            "item:12:page:1:log:21:cp:0-61",
+            "rule:GU-02:0.1.0:0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        },
+        {
+          "kind": "confirmed",
+          "claim_id": "observation:3",
+          "summary": "G2 | confirmed | ACCEPTED |  | 10:00",
+          "evidence_refs": [
+            "item:12:page:1:log:22:cp:0-59",
+            "rule:GU-02:0.1.0:0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        },
+        {
+          "kind": "gap",
+          "claim_id": "observation:4",
+          "summary": "G1 | gap | receiving_confirmation |  | 09:00",
+          "evidence_refs": [
+            "item:12:page:1:log:21:cp:0-61",
+            "rule:GU-02:0.1.0:0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        }
+      ],
+      "hypotheses": [],
+      "limitations": [
+        "receiving_confirmation"
+      ],
+      "next_check": "Check G1 receiving confirmation at 09:00."
+    },
+    "readback": {
+      "investigation_id": "example",
+      "revision": 1,
+      "project": "lab",
+      "report_id": "demo",
+      "launch_id": 1,
+      "failed_item_id": 12,
+      "cutoff": "2026-09-14T10:01:00Z",
+      "committed_at": "2026-09-14T10:02:00Z",
+      "outcome": "COMPLETE",
+      "facts": [
+        {
+          "kind": "expected",
+          "claim_id": "observation:1",
+          "summary": "G1 | expected | ACCEPTED |  | 09:00",
+          "evidence_refs": [
+            "item:12:page:1:log:21:cp:0-61",
+            "rule:GU-02:0.1.0:0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        },
+        {
+          "kind": "actual",
+          "claim_id": "observation:2",
+          "summary": "G1 | actual | PENDING |  | 09:00",
+          "evidence_refs": [
+            "item:12:page:1:log:21:cp:0-61",
+            "rule:GU-02:0.1.0:0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        },
+        {
+          "kind": "confirmed",
+          "claim_id": "observation:3",
+          "summary": "G2 | confirmed | ACCEPTED |  | 10:00",
+          "evidence_refs": [
+            "item:12:page:1:log:22:cp:0-59",
+            "rule:GU-02:0.1.0:0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        },
+        {
+          "kind": "gap",
+          "claim_id": "observation:4",
+          "summary": "G1 | gap | receiving_confirmation |  | 09:00",
+          "evidence_refs": [
+            "item:12:page:1:log:21:cp:0-61",
+            "rule:GU-02:0.1.0:0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        }
+      ],
+      "hypotheses": [],
+      "limitations": [
+        "receiving_confirmation"
+      ],
+      "next_check": "Check G1 receiving confirmation at 09:00."
+    },
+    "pre_projection": [
+      {
+        "role": "expected",
+        "subject": "G1",
+        "value": "ACCEPTED",
+        "unit": "",
+        "phase": "09:00",
+        "evidence": [
+          {
+            "ref": "item:12:page:1:log:21",
+            "start": 0,
+            "end": 61
+          }
+        ]
+      },
+      {
+        "role": "actual",
+        "subject": "G1",
+        "value": "PENDING",
+        "unit": "",
+        "phase": "09:00",
+        "evidence": [
+          {
+            "ref": "item:12:page:1:log:21",
+            "start": 0,
+            "end": 61
+          }
+        ]
+      },
+      {
+        "role": "confirmed",
+        "subject": "G2",
+        "value": "ACCEPTED",
+        "unit": "",
+        "phase": "10:00",
+        "evidence": [
+          {
+            "ref": "item:12:page:1:log:22",
+            "start": 0,
+            "end": 59
+          }
+        ]
+      },
+      {
+        "role": "gap",
+        "subject": "G1",
+        "value": "receiving_confirmation",
+        "unit": "",
+        "phase": "09:00",
+        "evidence": [
+          {
+            "ref": "item:12:page:1:log:21",
+            "start": 0,
+            "end": 61
+          }
+        ]
+      }
+    ],
+    "decisions": [
+      {
+        "decision": "REJECT",
+        "rule": "GU-02",
+        "reason": "OTHER_REQUEST",
+        "role": "confirmed",
+        "subject": "G1"
+      }
+    ]
+  }
+]
