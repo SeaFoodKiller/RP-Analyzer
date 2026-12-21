@@ -1,4 +1,14 @@
-# M3.1-FIX 与 M3.2 · 2026-12-21
+# M3.2 补充实验 · 2026-12-21
+
+**本机实验已执行，待第二线整体 Architecture Review 和 Owner 决定。**
+
+[补充报告](docs/phases/M3_2_SUPPLEMENT.md) · [架构依赖](docs/architecture/M32_SUPPLEMENT.md) · [独立评价](docs/evaluation/M3_2_SUPPLEMENT.md) · [原机逐例核对](../supp/cases.html)
+
+原 12 个合成事件用于探索性对比。Python 事件重建后完整可复核 8/24，加入经审领域包后仍为 8/24。Gemini 原始候选 F1 从 25.33% 到 33.36%，现有增量校验没有接纳模型新增事实。累计 148 次真实请求，258,592 个 token，实付未知。首轮四次服务失败单独计零，原答复验分开报告。F03、F04、D04、D05 继续开放。模型默认关闭。仅在本轮获准推送工作分支，没有 PR、合并、部署或 M3.3。
+
+---
+
+## 历史交接 · M3.1-FIX 与 M3.2 · 2026-12-21
 
 **本机一线已执行，工程未通过。等待第二线 Architecture Review 与 Owner 决定。**
 
