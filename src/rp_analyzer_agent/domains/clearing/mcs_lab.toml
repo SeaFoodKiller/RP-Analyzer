@@ -1,0 +1,145 @@
+[pack]
+id = "mcs_lab.clearing"
+version = "0.1.0"
+author = "DomainAuthor32"
+environment = "MCS_LAB"
+revision = "3e7fe9fe614fe2e626ae763e67066646aaaccd67"
+scope = "仅限授权项目原次内可证明的单一模拟运行。按固定 LAB 修订适用，不设真实生效日期。显式业务日用香港时间，跨日不自动串联。"
+exclude = "不覆盖现场规则、移仓、期权冻结、选价归因或交付完成判定。目录和外部市场资料只作溯源线索。"
+
+[files]
+"kit/specs/CYCLE_AND_POST_TRADE.md" = "137afcd20bc22601c698622e2159480acdc6eab500f909b20da958301aa3a2d6"
+"B.md" = "197b0068b5304b3c0f7cae606ff27ff986df57b4c6bf9dfac7df53c6df033029"
+"positions.py" = "ba933ff7778a549b82e7193cca65655a989fd6aa98f4a44d27d995c4f0063d0c"
+
+[sources.ownership]
+kind = "模拟规格"
+locator = "kit/specs/CYCLE_AND_POST_TRADE.md#L32"
+summary = "申请后原方仍持有，接收方确认且条件成立才变更归属。拒绝或到期未确认保留原方。并发决定只能有一个终态。"
+
+[sources.commands]
+kind = "模拟契约"
+locator = "B.md#L5"
+summary = "give 预留一整条有效成交腿，take 提交接受或拒绝决定，未获答复的申请收市过期。"
+
+[sources.states]
+kind = "模拟契约"
+locator = "B.md#L17"
+summary = "申请可待处理、被接收、被拒绝或过期。表中还涉及期权冻结，不能据此推导 IF 的固定截止钟点。"
+
+[sources.quantity]
+kind = "模拟契约"
+locator = "B.md#L22"
+summary = "gross 分列多头和空头，positions 记录带符号净数量。两者以张计，含义不同。"
+
+[sources.give]
+kind = "字段映射"
+locator = "positions.py#L588-L607"
+summary = "give 校验整腿可用量与请求号唯一性。GIVE_REQUEST 含请求号、成交腿、双方、状态和业务日。"
+
+[sources.take]
+kind = "字段映射"
+locator = "positions.py#L610-L622"
+summary = "take 只接受待处理请求。GIVE_RECEIPT 仅带 request 与 status，接收方须从对应的申请或明确决定中核对。"
+
+[sources.close]
+kind = "字段映射"
+locator = "positions.py#L821-L825"
+summary = "on_close 释放待处理腿的预留，写入 EXPIRED 并发出带请求号的 GIVE_EXPIRED。"
+
+[sources.reserve]
+kind = "字段映射"
+locator = "positions.py#L228-L245"
+summary = "reserve 按账户、系列和方向统计预留。与 give 合看，可用量扣除了预留量。"
+
+[[rules]]
+id = "GU-01"
+version = "0.1.0"
+replaces = "无"
+status = "DRAFT"
+entity = "trade_give_up_request"
+operation = "trade_give_up"
+product = "IF"
+events = ["GIVE_REQUEST", "REQUEST_STATUS"]
+sources = ["ownership", "commands", "states", "give"]
+question = "提交获受理后，成交腿归谁？"
+terms = "成交转出 Trade Give-Up · 受理 accepted for processing · 待处理 PENDING"
+meaning = "受理只表明接口接下了申请。按模拟规则，登记会预留成交腿，确认前归属仍在原方。只有明确状态才可报告待处理。"
+evidence = "提交响应须指明申请和受理动作。发布 PENDING 还须有该请求的显式状态记录。"
+insufficient = "孤立的 accepted、成功码、步骤或预期不证明受理。受理不能推出接收方决定、状态枚举或实仓。"
+conflict = "同号申请的腿或参与方相冲突时分列观察，暂停关联。"
+positive = "K7 提交响应为 accepted for processing，另有 K7 status=PENDING。可分别报告受理和待处理。"
+negative = "只见 accepted，未指明哪次操作。不能决定是谁接受了什么。"
+remove = "删掉显式状态后只保留提交获受理。"
+change = "细分提交响应、显式枚举和无主体短语，补充预留依据。"
+validator = "supports_fact"
+test = "test_submission_alone_cannot_decide_status"
+
+[[rules]]
+id = "GU-02"
+version = "0.1.0"
+replaces = "无"
+status = "DRAFT"
+entity = "trade_give_up_request"
+operation = "trade_give_up"
+product = "IF"
+events = ["GIVE_RECEIPT", "REQUEST_STATUS"]
+sources = ["ownership", "commands", "states", "give", "take"]
+question = "接收方作出了哪项决定，属于哪笔申请？"
+terms = "接收 Take-Up · 接收回执 GIVE_RECEIPT · 接受 ACCEPTED · 拒绝 REJECTED"
+meaning = "命令表示尝试。匹配的决定回执能证明接收或拒绝。终态快照只证明读到该状态，不能还原具体操作时刻。"
+evidence = "在同一授权范围内按请求号唯一对应，已知的业务日、腿、系列和双方须相容。短回执可继承唯一申请的上下文。自然语言决定须有明确接收方与请求。"
+insufficient = "只有 take 指令、其他请求的回执、同一接收方或最近时间均不能补足。同号复用、缺少单次运行或跨日关系未明时仅列局部观察。"
+conflict = "拒绝与过期含义不同。同一生命周期的不同终态并列保留，暂停决定，见 GU-03。"
+positive = "K7 唯一登记给 C，短回执 GIVE_RECEIPT K7 REJECTED。可报告该申请被拒绝。"
+negative = "take K7 accept=false 只有命令，不能报告拒绝已经发生。"
+remove = "回执号改为 K8，即使接收方仍是 C，K7 的决定也未知。"
+change = "补充短回执的继承条件，区分命令、决定和终态快照。"
+validator = "match_receipt"
+test = "test_short_receipt_needs_one_matching_request"
+
+[[rules]]
+id = "GU-03"
+version = "0.1.0"
+replaces = "无"
+status = "DRAFT"
+entity = "trade_give_up_request"
+operation = "trade_give_up"
+product = "IF"
+events = ["GIVE_EXPIRED", "GIVE_RECEIPT", "REQUEST_STATUS"]
+sources = ["ownership", "states", "close", "take"]
+question = "收市后读到过期，早先的断言还成立吗？"
+terms = "收市 close · 过期 EXPIRED · 终态 terminal state · 观察时点 observed at"
+meaning = "早先待处理与后来过期可以同时成立。过期说明该申请没有经接受而完成。已读到过期后，无需再等接收决定。"
+evidence = "同一申请明确的 EXPIRED 读回或 GIVE_EXPIRED 事件。按显式先后或可比较的业务时点排序，观察时间与生效时间分开。"
+insufficient = "收市、未见回执或其他请求过期都不能确定本次结果。不能倒填过期、推算精确截止时刻或猜测接收方动机。"
+conflict = "同一请求的 ACCEPTED、REJECTED、EXPIRED 互斥。引述所有相冲突的观察，不以先后取舍。相同时间戳不定序。"
+positive = "09:00 K7 预期 ACCEPTED、实际 PENDING。20:31 读到 K7 EXPIRED。保留断言差异，单列后来读到的过期。"
+negative = "若还有 K7 接受回执，接受和过期构成终态冲突。此对照为手写反例。"
+remove = "删去期末读回，即使收市仍有记录，也只保留 09:00 差异，终态未知。"
+change = "将断言观察、后续快照和终态互斥并入同一条，禁止按时间覆盖。"
+validator = "terminal_outcome"
+test = "test_expiry_keeps_earlier_mismatch_and_conflicting_receipts"
+
+[[rules]]
+id = "GU-04"
+version = "0.1.0"
+replaces = "无"
+status = "DRAFT"
+entity = "position"
+operation = "trade_give_up"
+product = "IF"
+events = ["POSITION"]
+sources = ["ownership", "quantity", "reserve", "give"]
+question = "可用张数能代表接收后的持仓吗？"
+terms = "分向持仓 gross · 净仓 positions · 预留 reserved · 可用 available"
+meaning = "预留减少可用量。确认后的账户持仓要另查同一时点的实际记录，其他交易也可能改变数量。"
+evidence = "实际读回要有来源。只在同范围、账户、合约系列、方向、单位、口径与观察时点完全相符时计算实际减预期。"
+insufficient = "计划、预期、申请终态和可用量均不能替代持仓读回。数值相符不能证明变动全由本次转出引起。"
+conflict = "同口径同时点的实仓读数矛盾时保留各条引文，不选值或给出唯一差额。"
+positive = "同一账户及合约的收盘多仓预期 6 张，独立读回 7 张，实际减预期为 +1 张。"
+negative = "此前持有 10 张，预留 4 张，可用 6 张。不能据此断言已剩 6 张。"
+remove = "删掉收盘读回，只剩预期和此前数量，收盘实际值与差额均未知。"
+change = "补充净仓和分向仓来源、同口径复算条件及实仓冲突处理。"
+validator = "position_difference"
+test = "test_available_lots_do_not_prove_a_holding"
