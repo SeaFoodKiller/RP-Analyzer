@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from .compare_fix import compare
 from .receipts import digest, verify_original
 from .source import Attempt, public_lines, replay_attempts, replay_server, replies
 
@@ -72,6 +73,27 @@ class ObservationScope(unittest.TestCase):
             wrong["response"]["content"][0].update(altered)
             with self.assertRaises(RuntimeError):
                 verify_original(target, [*items, wrong], visible)
+
+
+class FixControl(unittest.TestCase):
+    def test_equal_facts_still_need_identical_authorized_citations(self):
+        ref = "item:5:page:2:log:8"
+        intent = dict(role="intent", value="Check status", evidence=[dict(ref="scenario")])
+        observed = dict(role="actual", subject="G1", value="PENDING", unit="", phase="09:00")
+        extent = dict(start=0, end=7)
+        baseline = dict(report=[intent, observed | dict(evidence=[extent | dict(ref="s1")])],
+                        gaps=[], next_check=[])
+        observation = dict(claim_id="observation:1", kind="actual", summary="G1 | actual | PENDING |  | 09:00",
+                           evidence_refs=[ref + ":cp:0-7"])
+        report = dict(report_id="r", facts=[observation], limitations=[], next_check=None)
+        trial = dict(example="demo", arm="A", mode="replay_service", model_mode="off", execution="e",
+                     published=report, readback=report, report_version="r",
+                     visible=dict(scenario="Check status", fragments=[dict(ref=ref, text="PENDING")]),
+                     pre_projection=[observed | dict(evidence=[extent | dict(ref=ref)])])
+        self.assertEqual(compare(trial, baseline)["observations"], 1)
+        observation["evidence_refs"] = [ref + ":cp:1-7"]
+        with self.assertRaises(RuntimeError):
+            compare(trial, baseline)
 
 
 if __name__ == "__main__":
