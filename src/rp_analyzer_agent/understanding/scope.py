@@ -16,7 +16,7 @@ BLOCK = re.compile(r"(?:blockers? for (?:IF|FO) check #\d+ were |blockers?|block
 STATE = r"WAITING|CHECKING_FAILED|PROCESSING|SCHEDULED|COMPLETED|FAILED|READY|RELEASED|BLOCKED|RUNNING"
 LEG = re.compile(r"\b(stock|cash)\b|股票|现金|股份|尾差款", re.I)
 VERSION = re.compile(r"\b(?:CCD\s+)?(C\d+)(?:\s+revision\s+(\d+))?\b", re.I)
-CLAUSE = re.compile(r"[\n;；]|[,，|](?=\s*(?:\d\d:\d\d\s+)?(?:IF|FO|SO|G\d+|CCD|stock|cash)\b(?!:))", re.I)
+CLAUSE = re.compile(r"[\n;；]|[,，|](?=\s*(?:\d\d:\d\d\s+)?(?:IF|FO|SO|G\d+|CCD|stock(?= leg \d)|cash(?= leg \d))\b(?!:))", re.I)
 
 
 def capture(pattern, text):
@@ -143,12 +143,25 @@ def scoped(f):
                 re.search(r"(?i)engine (used|quote|price).*V\d+", f.text))
 
 
+def bound_events(visible, fragment):
+    """Only an immediately preceding single explicit heading may qualify a table."""
+    for event in events(fragment):
+        if not event["phase"] and len(event["evidence"]) == 2:
+            index = visible.fragments.index(fragment)
+            header = visible.fragments[index-1] if index else None
+            if (header and usable(header) and "CCD" in header.text and
+                    len(ROUND.findall(header.text)) == 1 and not re.search(STATE,header.text)):
+                event["phase"] = check(header.text)
+                event["evidence"].append(dict(ref=header.ref,start=0,end=len(header.text)))
+        yield event
+
+
 def same_event(fact, visible):
     refs = {e["ref"] for e in fact["evidence"]}
     for fragment in visible.fragments:
         if fragment.ref not in refs or not scoped(fragment):
             continue
-        for observation in events(fragment):
+        for observation in bound_events(visible, fragment):
             if all(fact[k] == observation[k] for k in ("subject","role","phase","value","unit")):
                 if all(any(e["ref"] == s["ref"] and e["start"] <= s["start"] and e["end"] >= s["end"]
                            for e in fact["evidence"]) for s in observation["evidence"]):
@@ -159,7 +172,7 @@ def same_event(fact, visible):
 def status_conflicts(visible):
     by_key = defaultdict(dict)
     for f in visible.fragments:
-        for event in events(f):
+        for event in bound_events(visible, f):
             if event["role"] not in ("observed","blocked_by"):
                 continue
             key = (event["subject"],event["phase"],event["role"],capture(VERSION,f.text),capture(DAY,f.text),capture(CLOCK,f.text))
@@ -175,7 +188,7 @@ def needs(visible):
     records = [f for f in visible.fragments if usable(f)]
     lines = [f.text for f in records]
     topic = "\n".join([visible.scenario, *lines])
-    observations = [(f,e) for f in records for e in events(f)]
+    observations = [(f,e) for f in records for e in bound_events(visible, f)]
     if re.search(r"\bVA\b|variation adjustment|变动调整", topic,re.I):
         required = [s for s in lines if list(comparisons(s))] or [visible.scenario]
         for s in required:

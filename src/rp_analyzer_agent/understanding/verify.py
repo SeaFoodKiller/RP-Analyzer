@@ -34,7 +34,7 @@ def consistent_subject(who, cited, role):
     if role == "intent" and who.lower() in ("test", "scenario"):
         return True
     if who == "test quote":
-        return bool(re.search(r"test.{0,35}quote|测试.{0,15}价", cited, re.I))
+        return bool(re.search(r"test.{0,35}quote|测试.{0,15}(?:价|试算)", cited, re.I))
     if who.lower() in ("request", "assertion", "status"):
         return not re.search(ACCOUNT, cited)
     return contains(cited, who)
@@ -95,7 +95,7 @@ def supports(fact, visible):
     if (not all(TOKEN.fullmatch(s) for s in (value, who, unit, when) if s)
             or FORBIDDEN.search(" ".join([value, who, when])) or not value or not who):
         return "unsafe_field"
-    if role == "accepted" and re.search(r"take[- ]?up|\bclose\b|decision|GIVE_RECEIPT|receiver|接收方|期末|截止后|查询|状态 ACCEPTED",full,re.I):
+    if role == "accepted" and re.search(r"take[- ]?up|\bclose\b|decision|GIVE_RECEIPT|receiver|接收方|期末|截止后|查询|状态 ACCEPTED|回覆|回复|回执|回復",full,re.I):
         return "not_submission"
     if role == "conflict":
         return None if any(all(fact[k] == other[k] for k in ("subject","value","phase","evidence"))

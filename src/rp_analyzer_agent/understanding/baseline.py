@@ -160,7 +160,7 @@ def explicit(visible: Visible) -> list[dict]:
             add("entity", "account", name)
         for name in re.findall(r"\bSIM-[A-Z0-9-]+\b", text):
             add("entity", "series", name)
-        if m := re.search(r"\b(?:test|tester|测试端).{0,38}?\b(V\d+)\b", text, re.I):
+        if m := re.search(r"(?:\btest(?:er)?|测试端).{0,38}?\b(V\d+)\b", text, re.I):
             add("observed", "test quote", m[1])
         for role, value, unit, owner in comparisons(text):
             if scope.check(text) and (task := scope.TASK.search(text)):
@@ -179,7 +179,7 @@ def explicit(visible: Visible) -> list[dict]:
         if size:
             add("observed", size[2], size[1], size[2].split()[0])
         if scope.scoped(f):
-            rows.extend(scope.events(f))
+            rows.extend(scope.bound_events(visible, f))
             continue
         for match in re.finditer(STATUS, text):
             if match[0] in ("PAID", "SETTLED") and not who:

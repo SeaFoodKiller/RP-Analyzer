@@ -69,3 +69,9 @@ class Scopes(TestCase):
     def test_not_a_submission(self):
         v=view('Close :: request=G3 / status=ACCEPTED','Take-Up G3 decision ACCEPTED',goal="Give-up")
         self.assertNotIn("accepted",[r["role"] for r in interpret(v)["report"]])
+
+    def test_receipt_not_ack_and_header_not_lost(self):
+        v=view('接着收到 C 给 G8 的回覆，ACCEPTED。',goal="Give-up")
+        self.assertNotIn("accepted",[r["role"] for r in interpret(v)["report"]])
+        v=view("2026-09-11 CCD C1 revision 2 check #8","State | Task\nWAITING | IF\nFAILED | FO",goal="CCD")
+        self.assertEqual(["check #8"]*2, [r["phase"] for r in interpret(v)["report"] if r["role"]=="observed"])
