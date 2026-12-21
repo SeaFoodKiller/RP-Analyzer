@@ -30,20 +30,32 @@ CODES = {
     "mode": {"live_service", "replay_service", "recorded"},
     "model_mode": {"off", "fixture", "recorded", "live"},
     "coverage": {"complete", "empty", "partial", "denied", "unread", "unknown", "timeout"},
+    "topic": {"GIVE_REQUEST", "GIVE_RECEIPT", "GIVE_EXPIRED", "POSITION",
+              "REQUEST_STATUS", "CCD_STATUS", "CCD_BLOCKERS"},
     "decision": {"ACCEPT", "REJECT", "UNKNOWN", "CONFLICT", "SKIP", "WITHDRAW", "KEEP", "STOP"},
     "reason": {
         "SELECTED", "DISABLED", "OUT_OF_SCOPE", "PACK_MISMATCH", "REVIEW_REQUIRED", "ACCESS_DENIED",
         "AMBIGUOUS_SCOPE", "UNBOUND_RECEIPT", "EXPLICIT_OBSERVATION", "SAME_TARGET_AND_ROUND",
         "NO_POSITION_READBACK", "NO_RECEIPT", "TERMINAL_CONFLICT", "NO_STATUS", "NO_DECISION",
-        "EARLIER_ROUND", "NOT_OBSERVED", "DISPLAY_LIMITS", "OTHER_REQUEST", "SAME_REQUEST", "OTHER_TARGET_OR_ROUND", "BLOCKERS_UNKNOWN",
+        "EARLIER_ROUND", "NOT_OBSERVED", "DISPLAY_LIMITS", "OTHER_REQUEST", "SAME_REQUEST",
+        "OTHER_TARGET_OR_ROUND", "BLOCKERS_UNKNOWN", "RUN_UNPROVEN", "OTHER_LAB_REVISION",
+        "BUSINESS_DAY_UNPROVEN", "DUPLICATE_RULE", "SOURCE_MISSING", "NO_APPLICABLE_RULE",
+        "OTHER_PROJECT", "PACK_INVALID", "DISPUTED", "WITHDRAWN", "CLOCK_UNCERTAIN",
+        "DEADLINE_EXCEEDED", "STORAGE_ERROR",
         "ACCESS_REVOKED", "BUDGET_EXHAUSTED", "INCOMPATIBLE", "INTERNAL_ERROR", "UPSTREAM_ERROR",
     },
     "state": {
-        "CHECKING_FAILED", "PROCESSING", "COMPLETED", "SCHEDULED", "ACCEPTED", "PENDING", "EXPIRED", "REJECTED", "WAIT", "WAITING", "FAILED", "PASS",
+        "CHECKING_FAILED", "PROCESSING", "COMPLETED", "SCHEDULED", "ACCEPTED", "PENDING", "EXPIRED",
+        "REJECTED", "WAIT", "WAITING", "FAILED", "PASS", "TIME", "SUSPENDED", "CANCELLED",
+        "accepted for processing", "request accepted", "registered", "FO:CHECKING_FAILED", "FO:FAILED",
+        "FO:WAITING", "FO:SUSPENDED", "FO:CANCELLED", "FO:PROCESSING", "FO:SCHEDULED", "FO:COMPLETED",
+        "receiving_confirmation", "blockers", "position_readback", "STATUS_CONFLICT", "LIST_CONFLICT",
+        "EMPTY_WHILE_WAITING",
         "COMPLETE", "PARTIAL", "UNKNOWN", "running", "recovering", "published",
     },
     "role": {
-        "observed", "request", "accepted", "expected", "actual", "confirmed", "submitted", "blocked_by", "gap", "conflict", "status",
+        "observed", "request", "accepted", "expected", "actual", "confirmed", "submitted", "blocked_by",
+        "gap", "conflict", "status",
         "amount", "difference", "assertion", "observation",
     },
     "kind": {"request", "check", "transfer", "batch", "confirmation", "logs", "items", "membership"},
@@ -56,7 +68,9 @@ def allowed(key: str, value: object) -> bool:
     if key in COUNTS:
         return type(value) is int and 0 <= value < 2**63
     if key in {"evidence", "counterevidence"} and isinstance(value, list):
-        return len(value) <= 64 and all(allowed("subject", item) for item in value)
+        return 0 < len(value) <= 64 and all(allowed("subject", item) for item in value)
+    if key == "rules" and isinstance(value, list):
+        return 0 < len(value) <= 8 and all(allowed("rule", item) for item in value)
     if type(value) is not str:
         return False
     if key in ALIASES:
