@@ -1,0 +1,178 @@
+"""Opt-in LAB timing journal. No collector, evaluator, user text or exception capture."""
+
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
+from dataclasses import dataclass
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+from time import monotonic_ns, time_ns
+
+
+OPERATIONS = {
+    "investigation.execute", "admit", "resume", "resolve_attempt", "read_pages", "select_context",
+    "resolve_domain", "extract", "propose", "bind_event", "verify_claim", "check_conflict",
+    "identify_gap", "reauthorize", "project", "publish", "authorized_readback",
+}
+ALIASES = {
+    "investigation", "revision", "execution", "previous_execution", "subject", "target", "round",
+    "snapshot", "report_version", "projection", "evidence", "counterevidence",
+}
+COUNTS = {
+    "count", "pages", "remaining", "total", "visible", "before", "after", "calls", "tokens",
+    "elapsed_ns", "clipped",
+}
+CODES = {
+    "mode": {"live_service", "replay_service", "recorded"},
+    "model_mode": {"off", "fixture", "recorded", "live"},
+    "coverage": {"complete", "empty", "partial", "denied", "unread", "unknown", "timeout"},
+    "decision": {"ACCEPT", "REJECT", "UNKNOWN", "CONFLICT", "SKIP", "WITHDRAW", "KEEP", "STOP"},
+    "reason": {
+        "OTHER_REQUEST", "SAME_REQUEST", "OTHER_TARGET_OR_ROUND", "BLOCKERS_UNKNOWN",
+        "ACCESS_REVOKED", "BUDGET_EXHAUSTED", "INCOMPATIBLE", "INTERNAL_ERROR", "UPSTREAM_ERROR",
+    },
+    "state": {
+        "ACCEPTED", "PENDING", "EXPIRED", "REJECTED", "WAIT", "WAITING", "FAILED", "PASS",
+        "COMPLETE", "PARTIAL", "UNKNOWN", "running", "recovering", "published",
+    },
+    "role": {
+        "expected", "actual", "confirmed", "submitted", "blocked_by", "gap", "conflict", "status",
+        "amount", "difference", "assertion", "observation",
+    },
+    "kind": {"request", "check", "transfer", "batch", "confirmation", "logs", "items", "membership"},
+    "rule": {"GU-01", "GU-02", "GU-03", "GU-04", "CCD-01", "CCD-02", "CCD-03", "CCD-04"},
+    "outcome": {"finished", "interrupted", "missing_end"},
+}
+
+
+def allowed(key: str, value: object) -> bool:
+    if key in COUNTS:
+        return type(value) is int and 0 <= value < 2**63
+    if key in {"evidence", "counterevidence"} and isinstance(value, list):
+        return len(value) <= 64 and all(allowed("subject", item) for item in value)
+    if type(value) is not str:
+        return False
+    if key in ALIASES:
+        return bool(re.fullmatch("[0-9a-f]{32}", value))
+    if key in {"pack_digest", "template_digest"}:
+        return bool(re.fullmatch("[0-9a-f]{64}", value))
+    if key == "version":
+        return bool(re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", value))
+    return value in CODES.get(key, ())
+
+
+def alias(secret: bytes, field: str, raw: object) -> str:
+    """One local secret per trial across worker retries and authorized reads."""
+    namespace = {"previous_execution": "execution", "counterevidence": "evidence", "target": "subject"}
+    payload = json.dumps([namespace.get(field, field), raw], sort_keys=True, default=str).encode()
+    return hmac.digest(secret, payload, "sha256").hex()[:32]
+
+
+@dataclass
+class Window:
+    directory: Path
+    secret: bytes
+    event: dict
+
+    def append(self) -> None:
+        path = self.directory / (self.event["trace_id"] + ".ndjson")
+        with path.open("ab", buffering=0) as stream:
+            stream.write(json.dumps(self.event, separators=(",", ":")).encode() + b"\n")
+
+
+_current: ContextVar[Window | None] = ContextVar("business_span", default=None)
+
+
+def annotate(**fields: object) -> None:
+    window = _current.get()
+    if not window:
+        return
+    for key, value in fields.items():
+        if value is None:
+            continue
+        with suppress(Exception):
+            if key in ALIASES:
+                if key in {"evidence", "counterevidence"} and isinstance(value, (list, tuple)):
+                    value = [alias(window.secret, key, item) for item in value]
+                else:
+                    value = alias(window.secret, key, value)
+            if allowed(key, value):
+                window.event["attrs"][key] = value
+
+
+def begin(name: str) -> Window | None:
+    parent = _current.get()
+    if name not in OPERATIONS:
+        return None
+    if parent:
+        directory, secret = parent.directory, parent.secret
+    else:
+        directory = Path(os.environ["RPA_TRACE_DIR"])
+        if not directory.is_absolute() or directory.stat().st_mode & 0o077:
+            return None
+        key = directory / "aliases.key"
+        with suppress(FileExistsError):
+            with key.open("xb") as file:
+                file.write(secrets.token_bytes(32))
+        secret = key.read_bytes()
+        if len(secret) != 32:
+            return None
+    return Window(directory, secret, dict(
+        name=name, trace_id=parent.event["trace_id"] if parent else secrets.token_hex(16),
+        span_id=secrets.token_hex(8), parent_id=parent.event["span_id"] if parent else None,
+        start_ns=time_ns(), end_ns=None, attrs={},
+    ))
+
+
+@contextmanager
+def span(name: str, **fields: object) -> Iterator[str | None]:
+    """Record both edges. Failure to observe must never swallow a business exception."""
+    window = None
+    if _current.get() or os.environ.get("RPA_TRACE_DIR"):
+        with suppress(Exception):
+            window = begin(name)
+    if window is None:
+        yield None
+        return
+    token = _current.set(window)
+    started = monotonic_ns()
+    finished = False
+    try:
+        if name == "investigation.execute" and fields.get("execution") is None:
+            window.event["attrs"]["execution"] = window.event["trace_id"]
+        annotate(**fields)
+        with suppress(OSError):
+            window.append()
+        yield window.event["trace_id"]
+        finished = True
+    finally:
+        window.event["end_ns"] = time_ns()
+        annotate(elapsed_ns=monotonic_ns() - started, outcome="finished" if finished else "interrupted")
+        _current.reset(token)
+        with suppress(OSError):
+            window.append()
+
+
+def events(directory: Path) -> list[dict]:
+    """Read only a sealed trial. A killed worker has no fabricated end or duration."""
+    by_span = {}
+    for journal in directory.glob("*.ndjson"):
+        for line in journal.read_bytes().splitlines():
+            item = json.loads(line)
+            key = item["span_id"]
+            start = by_span.get(key)
+            if journal.stem != item["trace_id"] or bool(start) != (item["end_ns"] is not None):
+                raise ValueError("unpaired trace edge")
+            if start and (start["end_ns"] or any(start[k] != item[k] for k in (
+                "name", "trace_id", "parent_id", "start_ns",
+            ))):
+                raise ValueError("changed span identity")
+            by_span[key] = item
+    for item in by_span.values():
+        if item["end_ns"] is None:
+            item["attrs"]["outcome"] = "missing_end"
+    return sorted(by_span.values(), key=lambda event: event["start_ns"])
