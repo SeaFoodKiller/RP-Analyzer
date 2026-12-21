@@ -118,3 +118,12 @@ def test_long_values_get_explicit_gap():
                              evidence=[dict(ref="s1",start=0,end=90)])],{"s1":"item:9:page:2:log:33"},omissions)
         assert facts[0]["kind"] == "gap" and value not in facts[0]["summary"] and omissions
         assert facts[0]["evidence_refs"] == ["item:9:page:2:log:33:cp:0-90"]
+
+
+def test_explicit_none_is_not_missing():
+    message = "17:14 IF check #7 returned COMPLETED."
+    rows = inspect(CYCLE,message,"C9 / IF check #7 — blockers: none")[0]
+    assert any(r["value"]=="none" and r["role"]=="blocked_by" for r in rows)
+    assert not any(r["role"]=="blocked_by" for r in inspect(CYCLE,message)[0])
+    rows = inspect(CYCLE,WAITING,"C9 / IF check #7 — blockers: none")[0]
+    assert any(r["value"]=="EMPTY_WHILE_WAITING" and r["role"]=="conflict" for r in rows)

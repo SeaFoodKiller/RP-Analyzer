@@ -192,7 +192,7 @@ def supports_fact(selection: Selection, fact: Mapping[str, object]) -> bool:
         return (subject in ("IF", "FO") and role in ("expected", "actual", "observed")
                 and value in _BATCH)
     if event == "CCD_BLOCKERS":
-        return subject == "IF" and role == "blocked_by" and _blocker(value)
+        return subject == "IF" and role == "blocked_by" and (value == "none" or _blocker(value))
     return False
 
 

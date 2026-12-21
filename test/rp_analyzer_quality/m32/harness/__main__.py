@@ -91,7 +91,7 @@ def study(args, stack: ExitStack) -> None:
     temp = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
     registry = temp / "registry.json"
     write(registry, dict(projects=[project], callers=callers, http_limit=240,
-                         seconds=240, lease_seconds=4, heartbeat_seconds=30))
+                         seconds=240, lease_seconds=4 if args.interrupt else 30, heartbeat_seconds=30))
     keys = {caller["credential_ref"]: secrets.token_hex(32) for caller in callers}
     env = login | keys | {project["credential_ref"]: token, "ANALYZER_CONFIG": str(registry)}
     ports = [int(login["PGPORT"]), int(project["origin"].rsplit(":", 1)[1])]

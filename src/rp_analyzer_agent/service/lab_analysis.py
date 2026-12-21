@@ -102,5 +102,5 @@ def attach(ledger, project, row, result, source, visible, refs, omissions):
     result["business"] = dict(facts=claims, context_digest=snapshot, profile="A",
                               omissions=omissions,coverage=selected.coverage,reason=None,
                               fallback=any(d["role"]=="fixture" for d in decisions),gaps=missing,next_check=actions,decisions=[])
-    if not source.denied_owners:
-        audit(row["execution"],visible,refs,rows,decisions,elapsed)
+    # Do not export a provisional context. It may still be withdrawn during reauthorization.
+    ledger.lab_audit = None if source.denied_owners else (row["execution"],visible,refs,rows,decisions,elapsed)

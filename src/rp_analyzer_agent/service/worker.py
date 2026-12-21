@@ -97,6 +97,7 @@ def investigate(ledger: ServiceLedger, row: dict, settings: Settings) -> None:
             denied = compare_sources(ledger, reader(project, ledger), "publish")
             annotate(decision="WITHDRAW" if denied else "KEEP", count=len(denied))
         if denied:
+            ledger.lab_audit = None
             source.withdraw(values, denied)
             result = revalidate_report(values, source=source)
             interpret_authorized(ledger, project, row, result, source, only_local=True)
@@ -106,6 +107,13 @@ def investigate(ledger: ServiceLedger, row: dict, settings: Settings) -> None:
         receipt = ledger.publish(result)
         annotate(report_version=receipt["report_id"], state="published",
                  count=len(result.get("business", {}).get("facts", [])))
+    if getattr(ledger, "lab_audit", None):
+        from .lab_analysis import audit
+        try:
+            audit(*ledger.lab_audit)
+        except (OSError,ValueError,TypeError):
+            # A missing receipt fails the offline trial. A committed result remains committed.
+            pass
 
 
 def run_one(settings: Settings, emit: Callable[[dict], None]) -> bool:

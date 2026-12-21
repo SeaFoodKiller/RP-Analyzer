@@ -198,6 +198,8 @@ class Investigation:
                     items = tuple(item.strip() for item in value.split(",")) if value != "empty" else ()
                     details.append(lab.BlockerRead(key,"complete",items,f.ref))
                     citations[(key,"detail")].extend(anchors)
+                    if not items:
+                        self.admit("CCD_BLOCKERS",row(who,role,"none",label,anchors,"CCD-02"))
                     for item in items:
                         rule = "CCD-02" if item == "TIME" else "CCD-01"
                         self.admit("CCD_BLOCKERS",row(who,role,item,label,anchors,rule),"SAME_TARGET_AND_ROUND")

@@ -172,8 +172,11 @@ class ServiceLedger(Ledger):
     def pin(self, target: dict) -> None:
         """Lock series before revision, the same order as explicit reanalysis."""
         with self.lock, self.db.transaction():
-            series = self.db.execute("SELECT * FROM investigations WHERE job=%s FOR UPDATE",
-                                     (self.ids[0],)).fetchone()
+            # A concurrent renewal holds the revision and can recheck its parent FK.
+            # LAB only changes UUID columns. Keep concurrent parent key reads compatible.
+            query = ("SELECT * FROM investigations WHERE job=%s FOR NO KEY UPDATE" if self.spec.get("lab_mode")
+                     else "SELECT * FROM investigations WHERE job=%s FOR UPDATE")
+            series = self.db.execute(query, (self.ids[0],)).fetchone()
             with self.owned() as row:
                 ensure(series["latest_revision"] == self.ids[1] and series["binding_id"] == self.spec["binding_id"]
                        and row["launch_id"] == target["launch"] and row["failed_item_id"] == target["original"])
