@@ -95,6 +95,8 @@ def supports(fact, visible):
     if (not all(TOKEN.fullmatch(s) for s in (value, who, unit, when) if s)
             or FORBIDDEN.search(" ".join([value, who, when])) or not value or not who):
         return "unsafe_field"
+    if role == "accepted" and re.search(r"take[- ]?up|\bclose\b|decision|GIVE_RECEIPT|receiver|接收方|期末|截止后|查询|状态 ACCEPTED",full,re.I):
+        return "not_submission"
     if role == "conflict":
         return None if any(all(fact[k] == other[k] for k in ("subject","value","phase","evidence"))
                            for other in scope.status_conflicts(visible)) else "unverified_conflict"

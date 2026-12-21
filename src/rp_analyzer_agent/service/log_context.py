@@ -159,7 +159,7 @@ def describe_observation(fact, visible):
         if date := re.search(r"^(?:As of )?(\d{4}-\d\d-\d\d)\b", text):
             if date[1] not in phase:
                 phase = (phase+" "+date[1]).strip()
-    label = "" if role.casefold() == fact["value"].casefold() else role
+    label = "submission" if role == "accepted" else role
     summary = " ".join(t for t in (subject, label, fact["value"], fact["unit"], phase) if t)
     return summary + (" (actual minus expected, decimal)" if role == "derived" else "")
 

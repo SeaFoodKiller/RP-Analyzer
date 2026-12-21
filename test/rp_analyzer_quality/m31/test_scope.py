@@ -55,3 +55,17 @@ class Scopes(TestCase):
         v = view("A-HOUSE VA report R3 expected 65 HKD actual 61 HKD.",
                  "B-HOUSE report R3 engine used V1.")
         self.assertIn("engine price version",interpret(v)["gaps"])
+
+    def test_round_in_structured_records(self):
+        for text in ('Poll :: time=08:00:00 / scope=IF / attempt=9 / status=WAITING',
+                     'Poll\ntime | scope | attempt | status\n08:00:00 | IF | 9 | WAITING',
+                     'Poll {"time":"08:00:00","scope":"IF","attempt":9,"status":"WAITING"}',
+                     'Waiting on :: scope=IF / attempt=9 / blockers=TIME, FO:SCHEDULED'):
+            v=view(text,goal="CCD")
+            event, = [r for r in interpret(v)["report"] if r["role"] in ("observed","blocked_by")]
+            self.assertEqual(event["phase"], "check #9")
+            self.assertTrue(supports(event | {"phase":""}, v))
+
+    def test_not_a_submission(self):
+        v=view('Close :: request=G3 / status=ACCEPTED','Take-Up G3 decision ACCEPTED',goal="Give-up")
+        self.assertNotIn("accepted",[r["role"] for r in interpret(v)["report"]])

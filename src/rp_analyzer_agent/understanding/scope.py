@@ -1,4 +1,5 @@
 """Literal record boundaries. An assertion, a title and an event have different authority."""
+import json
 import re
 from collections import defaultdict
 
@@ -39,20 +40,51 @@ def delivery(text):
     return capture(DELIVERY, CLOCK.sub(" ", text))
 
 
+def statement(cells):
+    task = cells.get("scope", cells.get("task"))
+    attempt = str(cells.get("attempt", cells.get("check", cells.get("round","")))).lstrip("#")
+    status = cells.get("status", cells.get("state",""))
+    blockers = cells.get("blockers")
+    if task not in ("IF","FO") or not (attempt == "" or re.fullmatch(r"[1-9][0-9]{0,6}",attempt)):
+        return ""
+    if status and (not isinstance(status,str) or not re.fullmatch(STATE,status)):
+        return ""
+    if isinstance(blockers, list):
+        if not all(isinstance(item,str) for item in blockers):
+            return ""
+        blockers = ", ".join(blockers)
+    if blockers is not None and (not isinstance(blockers,str) or not re.fullmatch(r"[A-Z0-9_:, ]+",blockers)):
+        return ""
+    return " ".join(filter(None,[task,"check #"+attempt if attempt else "",status,
+                              "blockers: "+blockers if blockers else ""]))
+
+
 def clauses(text):
     """Retain the source coordinates, including a table heading when column order matters."""
+    if re.search(r"\b(?:scope|task)\b",text,re.I) and ("{" in text or "=" in text):
+        try:
+            if "{" in text:
+                pairs = json.loads(text[text.index("{"):],object_pairs_hook=list)
+            else:
+                pairs = [part.split("=",1) for part in re.split(r"\s+/\s+|::\s*",text) if "=" in part]
+            data = {k.strip().lower(): v for k,v in pairs}
+            if len(data) == len(pairs) and (line := statement(data)):
+                yield line, [(0,len(text))]
+            if "attempt" in data:
+                return
+        except (ValueError,TypeError,AttributeError,RecursionError):
+            return
     heading = None
     start = 0
     for line in text.splitlines(keepends=True):
         cells = [x.strip() for x in re.split(r"[|\t]", line.strip().strip("|"))]
         names = [c.lower() for c in cells]
-        if {"task", "state"} <= set(names) or {"task", "status"} <= set(names):
+        if set(names) & {"scope", "task"} and set(names) & {"state","status","blockers"}:
             heading = (start, len(line.rstrip()), ["state" if x == "status" else x for x in names])
         elif heading and len(cells) == len(heading[2]) and len(set(heading[2])) == len(cells):
             row = dict(zip(heading[2], cells))
-            label = row.get("check", row.get("round", "")).lstrip("#")
-            yield (row["task"] + (" check #"+label if label else "") + " " + row["state"],
-                   [(heading[0], heading[0]+heading[1]), (start, start+len(line.rstrip()))])
+            if rendered := statement(row):
+                yield rendered, [(heading[0], heading[0]+heading[1]), (start, start+len(line.rstrip()))]
         else:
             offset = 0
             for part in CLAUSE.split(line.rstrip()):
@@ -106,7 +138,7 @@ def events(f):
 
 
 def scoped(f):
-    return bool((TASK.search(f.text) and (re.search(rf"\b(?:{STATE})\b",f.text) or BLOCK.search(f.text))
+    return bool((TASK.search(f.text) and (re.search(rf"\b(?:{STATE})\b",f.text) or BLOCK.search(f.text) or "blockers" in f.text.lower())
                  and not REQUEST.search(f.text)) or delivery(f.text) or
                 re.search(r"(?i)engine (used|quote|price).*V\d+", f.text))
 
