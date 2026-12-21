@@ -190,6 +190,8 @@ def interpret_authorized(ledger, project, row, result, source, *, only_local=Fal
         report = interpret(visible, arm)
     # Only compact controlled values and coordinates persist. Model prose and
     # rejected candidates cannot enter the service result or its graph.
+    if any(d["reason"] == "unsafe_field" for d in report["dropped"]):
+        omissions.append("observation_outside_display_limits")
     facts = []
     for f in report["report"]:
         role = f["role"]
@@ -204,18 +206,21 @@ def interpret_authorized(ledger, project, row, result, source, *, only_local=Fal
             summary = next((goal for pattern, goal in goals if re.search(pattern, visible.scenario, re.I)),
                            "Verify the selected scenario against its original observations.")
         elif role == "conflict":
-            summary = "The observations disagree. Check both cited sources."
+            summary = describe_observation(f, visible) + ". Check both cited sources."
         else:
             if any(len(f[k]) > 64 or len(f[k].split()) > 7 for k in ("value", "subject", "phase")):
-                continue
-            summary = describe_observation(f, visible)
+                role = "gap"
+                summary = "Field outside display limits. Check the cited observation in its original scope."
+                omissions.append("field_outside_display_limits")
+            else:
+                summary = describe_observation(f, visible)
         citations = list(dict.fromkeys(f'{refs[e["ref"]]}:cp:{e["start"]}-{e["end"]}' for e in f["evidence"]))
         if citations:
             facts.append(dict(claim_id=f"observation:{len(facts)+1}", kind=role, summary=summary,
                               evidence_refs=citations))
     next_check = report["next_check"]
     if any(f["kind"] == "conflict" for f in facts):
-        next_check = ["Compare the cited source record and assertion at the same revision before using either amount."]
+        next_check = ["Compare both cited readings for the same object and observation before relying on either."]
     elif not next_check and any(f["kind"] == "actual" for f in facts):
         if re.search(r"exercise|行权", visible.scenario, re.I):
             next_check = ["Check the whole-share rounding rule against the original delivery allocation."]

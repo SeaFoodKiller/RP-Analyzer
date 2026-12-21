@@ -7,22 +7,11 @@ import re
 from .baseline import (
     ACCOUNT, FIELDS, NEGATED, NUMBER, PREDICATES, STATUS, UNIT, comparisons, number, phase, subject, table_rows, unit_name,
 )
+from . import scope
 from .contract import EXCLUDED, INSTRUCTION, Visible, digest, is_plan
 
 FORBIDDEN = re.compile(r"root cause|wrong price|because|caused by|incorrect price|price error|用错|根因|定价错误|由于|公司行动", re.I)
 TOKEN = re.compile(r"[\w .,:#+%/()×+−=-]{1,112}")
-NEEDS = (
-    (r"\bVA\b|variation adjustment|变动调整", r"engine (?:used|price|quote)|引擎用价",
-     "engine price version", "Check the engine quote version for this report revision."),
-    (r"give[- ]?up|转出|transfer", r"receiver confirmed|take.up.{0,120}?(?:confirmed|decision.{1,8}(?:ACCEPTED|REJECTED))|接收方已确认",
-     "receiving confirmation", "Check the receiving account acknowledgement and effective position."),
-    (r"\bWAITING\b|等待", r"blockers?\s*(?:for|:|=)|阻塞项",
-     "blockers", "Check the blocker list at the failed batch observation."),
-    (r"fractional|exercise|尾差|行权", r"(?:cash|尾差|fraction).{0,75}(?:SETTLED|PAID|已支付|DELAY)",
-     "cash receipt", "Check the dated cash-leg receipt separately from the stock leg."),
-)
-
-
 def contains(text, token):
     return bool(token and re.search(r"(?<![a-z0-9_])" + re.escape(token) + r"(?![a-z0-9_])", text, re.I))
 
@@ -86,7 +75,7 @@ def supported_comparison(fact, pieces, texts, fact_scope):
                 continue
             if not owner and len(matches) != 1:
                 continue
-            if fact["phase"] and not contains(full, fact["phase"]):
+            if fact["phase"] and not contains(full, fact["phase"]) and scope.check(full) != fact["phase"]:
                 continue
             if val.casefold() == value.casefold() and unit_name(u) == unit_name(unit):
                 if u and not contains(" ".join(pieces), u):
@@ -106,20 +95,37 @@ def supports(fact, visible):
     if (not all(TOKEN.fullmatch(s) for s in (value, who, unit, when) if s)
             or FORBIDDEN.search(" ".join([value, who, when])) or not value or not who):
         return "unsafe_field"
-    if not consistent_subject(who, cited, role) or when and not contains(cited, when):
+    if role == "conflict":
+        return None if any(all(fact[k] == other[k] for k in ("subject","value","phase","evidence"))
+                           for other in scope.status_conflicts(visible)) else "unverified_conflict"
+    if role == "gap":
+        for name, action in scope.needs(visible):
+            if value == name and who in action and (not when or when in action) and contains(cited, who):
+                return None
+        return "unsupported_gap"
+    if role in ("observed","blocked_by","effective") and any(
+            scope.scoped(f) and any(e["ref"] == f.ref for e in fact["evidence"]) for f in visible.fragments):
+        if role == "blocked_by" or re.fullmatch(STATUS+"|REJECT|SCHEDULED|V[0-9]+", value):
+            return None if scope.same_event(fact, visible) else "unbound_event"
+    if not consistent_subject(who, cited, role) or when and not (contains(cited, when) or scope.check(cited) == when):
         return "wrong_scope"
     if role != "intent" and any(is_plan(f) and any(e["ref"] == f.ref for e in fact["evidence"])
                                 for f in visible.fragments):
         return "plan_only"
-    if role == "gap":
-        return None if any(value == key and re.search(signal, cited, re.I)
-                           and not re.search(proof, "\n".join(texts.values()), re.I)
-                           for signal, proof, key, _ in NEEDS) else "unsupported_gap"
+    if (role in ("observed","confirmed","accepted","effective","request") and
+            (keys := set(scope.REQUEST.findall(full))) and keys != {who}):
+        return "ambiguous_request"
+    if (role in ("observed","effective") and value.upper() in ("PAID","SETTLED")
+            and not (scope.LEG.search(cited) and re.search(ACCOUNT, cited))):
+        return "missing_leg"
     if not contains(cited, value):
         return "unsupported_value"
     if unit and (not re.fullmatch(UNIT, unit, re.I) or not contains(cited, unit)):
         return "wrong_unit"
     if role in ("expected", "actual"):
+        if (scope.check(full) and (scope.check(full) != when or
+                (scope.TASK.search(full) and scope.TASK.search(full)[0] != who))):
+            return "wrong_round"
         if not any(e["ref"] in {f.ref for f in visible.fragments if not is_plan(f)}
                    for e in fact["evidence"]):
             return "plan_only"
@@ -287,7 +293,7 @@ def review(visible: Visible, raw: list[dict]):
             rejected.append(dict(candidate=digest(fact), reason=reason))
             continue
         key = tuple(fact[k] for k in ("role", "subject", "value", "unit", "phase"))
-        if key in seen:
+        if key in seen or fact["role"] == "conflict":
             continue
         seen.add(key)
         approved.append(fact)
@@ -331,10 +337,9 @@ def review(visible: Visible, raw: list[dict]):
                     delta = format(y-x, "f")
                 derived.append(a | dict(role="derived", value=delta,
                                         evidence=a["evidence"] + [e for e in b["evidence"] if e not in a["evidence"]]))
+    clashes.extend(scope.status_conflicts(visible))
     return approved, rejected, clashes, derived
 
 
 def advice(visible):
-    scope = "\n".join(visible.texts().values())
-    return [(name, action) for trigger, proof, name, action in NEEDS
-            if re.search(trigger, scope, re.I) and not re.search(proof, scope, re.I)]
+    return list(dict.fromkeys(scope.needs(visible)))

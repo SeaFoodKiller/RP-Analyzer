@@ -4,13 +4,14 @@ from decimal import Decimal, InvalidOperation
 import json
 import re
 
+from . import scope
 from .contract import INSTRUCTION, Visible, is_plan
 
 NUMBER = r"[-+−]?\d+(?:,\d{3})*(?:\.\d+)?"
 UNIT = r"HKD|USD|CNY|RMB|港元|港币|张|股|shares?|lots?|contracts?|points?"
 STATUS = r"\b(?:PENDING|EXPIRED|ACCEPTED|REJECTED|CONFIRMED|EFFECTIVE|WAITING|READY|FAILED|COMPLETED|RELEASED|PAID|SETTLED|PASSED|BLOCKED|OPEN|CLOSED|DONE|SUCCESS|RUNNING|WAIT|PASS|FAIL|CHECKING_FAILED|PROCESSING|DELAY|UNKNOWN|YES|NO)\b"
 FIELDS = {"expected": r"expected?|expectation|should(?: be)?|want(?:ed)?|exp|target|预期|期望|应为|应得",
-          "actual": r"actual(?:ly)?|observed|received|got|saw|seen|found|was|act|实测|实际|实得|读到|结果"}
+          "actual": r"actual(?:ly)?|observed|received|got|saw|seen|found|was|act|实测|实际|实得|实见|读到|结果"}
 FIELDS["expected"] += r"|expect"
 ACCOUNT = r"\b(?:[A-Z]\w*-(?:HOUSE|CLIENT|OMNI|ACCT)\w*|ACCT[-_][A-Z\d_-]+)\b"
 SUBJECT = re.compile(ACCOUNT + r"|\b(?i:account|acct|source|owner|账户|账号)\s*[=:：]?\s+([A-Z][\w-]{0,29})\b")
@@ -54,6 +55,8 @@ def subject(text):
 
 
 def phase(text):
+    if scope.check(text):
+        return scope.check(text)
     for pattern in (r"\bcheck #\d+\b", PHASE):
         if found := re.search(pattern, text):
             return found.group()
@@ -107,17 +110,17 @@ def comparisons(text):
                 if result:
                     value, unit = result
                     yield role, value, "" if unit.lower() == "status" else unit, owner
-    if rows or "|" in text or re.search(r'"assertion"\s*:', text):
+    if rows or re.search(r'"assertion"\s*:', text):
         return
     for role, term in FIELDS.items():
-        pattern = rf"(?<![A-Za-z])(?:{term})(?![a-z])[\s'\"=:：>~]*(?:is |of |为)?\s*({UNIT})?\s*({NUMBER}|{STATUS})(?![\d.]\d)\s*({UNIT})?"
+        pattern = rf"(?<![A-Za-z])(?:{term})(?![a-z])[\s.'\"=:：>~]*(?:is |of |为)?\s*({UNIT})?\s*({NUMBER}|{STATUS})(?![\d.]\d)\s*({UNIT})?"
         for m in re.finditer(pattern, text, re.I):
             if NEGATED.search(text[max(0,m.start()-9):m.start()]):
                 continue
             unit = m[1] or m[3]
             if not unit and number(m[2]) is not None:
                 # One printed measurement can apply to both terms of the comparison.
-                units = set(re.findall(rf"(?<!\w)(?:{UNIT})(?!\w)", text, re.I))
+                units = set(re.findall(rf"(?<![A-Za-z])(?:{UNIT})(?![A-Za-z])", text, re.I))
                 if len(units) == 1:
                     unit, = units
             yield role, m[2], unit or "", ""
@@ -160,6 +163,8 @@ def explicit(visible: Visible) -> list[dict]:
         if m := re.search(r"\b(?:test|tester|测试端).{0,38}?\b(V\d+)\b", text, re.I):
             add("observed", "test quote", m[1])
         for role, value, unit, owner in comparisons(text):
+            if scope.check(text) and (task := scope.TASK.search(text)):
+                who = task[0]
             add(role, owner or who or "assertion", value, unit, phase(text), extra)
         if f.kind == "assertion" or any(True for _ in comparisons(text)):
             continue
@@ -173,7 +178,12 @@ def explicit(visible: Visible) -> list[dict]:
         size = re.search(rf"\b({NUMBER}) (shares? per contract)\b", text, re.I)
         if size:
             add("observed", size[2], size[1], size[2].split()[0])
+        if scope.scoped(f):
+            rows.extend(scope.events(f))
+            continue
         for match in re.finditer(STATUS, text):
+            if match[0] in ("PAID", "SETTLED") and not who:
+                continue
             add("observed", who or "status", match[0], "", phase(text), extra)
         for role, term in PREDICATES.items():
             if (m := re.search(term, text, re.I)) and not NEGATED.search(text):

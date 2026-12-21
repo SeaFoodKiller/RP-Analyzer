@@ -74,6 +74,9 @@ def read_report(db, row: dict, project: Project) -> Report:
             limitations.append(business["reason"])
         if business["next_check"]:
             advice = " ".join(business["next_check"])
+            if len(advice) > 512:
+                advice = business["next_check"][0]
+                limitations.append("additional_checks_required")
     return Report(investigation_id=ids[0], revision=ids[1], project=project.project, report_id=report_id,
                   launch_id=row["launch_id"], failed_item_id=row["failed_item_id"],
                   cutoff=instant(report["cutoff"]), committed_at=saved["committed_at"],
