@@ -32,15 +32,18 @@ CODES = {
     "coverage": {"complete", "empty", "partial", "denied", "unread", "unknown", "timeout"},
     "decision": {"ACCEPT", "REJECT", "UNKNOWN", "CONFLICT", "SKIP", "WITHDRAW", "KEEP", "STOP"},
     "reason": {
-        "OTHER_REQUEST", "SAME_REQUEST", "OTHER_TARGET_OR_ROUND", "BLOCKERS_UNKNOWN",
+        "SELECTED", "DISABLED", "OUT_OF_SCOPE", "PACK_MISMATCH", "REVIEW_REQUIRED", "ACCESS_DENIED",
+        "AMBIGUOUS_SCOPE", "UNBOUND_RECEIPT", "EXPLICIT_OBSERVATION", "SAME_TARGET_AND_ROUND",
+        "NO_POSITION_READBACK", "NO_RECEIPT", "TERMINAL_CONFLICT", "NO_STATUS", "NO_DECISION",
+        "EARLIER_ROUND", "NOT_OBSERVED", "DISPLAY_LIMITS", "OTHER_REQUEST", "SAME_REQUEST", "OTHER_TARGET_OR_ROUND", "BLOCKERS_UNKNOWN",
         "ACCESS_REVOKED", "BUDGET_EXHAUSTED", "INCOMPATIBLE", "INTERNAL_ERROR", "UPSTREAM_ERROR",
     },
     "state": {
-        "ACCEPTED", "PENDING", "EXPIRED", "REJECTED", "WAIT", "WAITING", "FAILED", "PASS",
+        "CHECKING_FAILED", "PROCESSING", "COMPLETED", "SCHEDULED", "ACCEPTED", "PENDING", "EXPIRED", "REJECTED", "WAIT", "WAITING", "FAILED", "PASS",
         "COMPLETE", "PARTIAL", "UNKNOWN", "running", "recovering", "published",
     },
     "role": {
-        "expected", "actual", "confirmed", "submitted", "blocked_by", "gap", "conflict", "status",
+        "observed", "request", "accepted", "expected", "actual", "confirmed", "submitted", "blocked_by", "gap", "conflict", "status",
         "amount", "difference", "assertion", "observation",
     },
     "kind": {"request", "check", "transfer", "batch", "confirmation", "logs", "items", "membership"},
