@@ -11,9 +11,13 @@ Five delivery milestones share one evidence contract. The research track runs in
 | [M2 · Investigation Core & Evaluation Readiness](M2.md) | In Progress | Recovery, evaluation integrity and two Analyzer CI jobs | Which core and evaluation capabilities are verified? Review [carryover](TECHNICAL_DEBT.md#m2-carryover) separately. |
 | [M3.0 · Local service](M3_0_SERVICE.md) | In Review | One durable failure investigation shared across authorized callers | Architecture Review required. |
 | [M3.1 · Clearing test logs](M3_1_HANDOFF.md) | In Review | Reconstruct an original failure from authorized logs and measure Gemini on paired synthetic evidence | Architecture Review and Owner decision. Model access remains off by default. |
-| [M3.1-FIX and M3.2 · Clearing semantics](M3_1_FIX_M3_2_HANDOFF.md) | In Review | Review field ownership, authorized reports, local Phoenix traces and the paired LAB comparison | Four open engineering gates. Keep off pending Architecture Review and Owner decision. |
-| [M3.2 supplement · Five strategies](M3_2_SUPPLEMENT.md) | In Review | Separate Python reconstruction, rule eligibility and model-visible knowledge with paired reports | Review the [application boundary](../architecture/M32_SUPPLEMENT.md) and [independent scores](../evaluation/M3_2_SUPPLEMENT.md) alongside the four open gates. |
-| [M3 · Production Agent](M3.md) | Planned | A measured comparison, an operating decision and a reversible rollout plan | Enable for a defined scope, revise, or keep the workflow |
+| [M3.1-FIX and M3.2 · Clearing semantics](M3_1_FIX_M3_2_HANDOFF.md) | In Progress | Second-line review requested revisions to evidence binding and reporting | Recheck F03, F04, D04 and D05. Keep disabled pending new evidence and owner decision. |
+| [M3.2 supplement · Five strategies](M3_2_SUPPLEMENT.md) | In Review | Separate Python reconstruction, rule eligibility and model-visible knowledge with paired reports | Preserve the [application boundary](../architecture/M32_SUPPLEMENT.md) and [independent scores](../evaluation/M3_2_SUPPLEMENT.md) as exploratory evidence. Owner decision pending. |
+| [M3.2-R · Give-Up from logs](M3_2_R.md) | Planned | Investigate one result-trade discrepancy from readable logs with a fixed workflow | Independent design review and owner scope decision. |
+| [M3.3 · Knowledge and evidence tools](M3.md#m3-delivery-sequence) | Planned | Fill a named gap with applicable rules and authorized historical evidence | Which gaps can a read resolve? |
+| [M3.4 · Investigation skills](M3.md#m3-delivery-sequence) | Planned | Reuse a verified check and test business attribution | Are the inputs and causal evidence sufficient? |
+| [M3.5 · Bounded agent](M3.md#architecture) | Planned | Choose an authorized next action or stop | Is the policy ready for a paired comparison? |
+| [M3.6 · Production evaluation](M3.md#comparison-and-production-decision) | Planned | A measured comparison, an operating decision and a reversible rollout plan | Enable for a defined scope, revise, or keep the workflow |
 | [M4 · Domain Expansion](M4.md) | Planned | Versioned knowledge and isolated project and domain extensions | Which bindings and rules may be reused? |
 | [Research Track](../research/README.md) | Parallel, unscheduled | Independent hypothesis, memory and evolution experiments | Reject, revise or propose a scoped change |
 
@@ -46,7 +50,12 @@ flowchart TD
     Site --> Pilot["Deferred integrated pilot"]
     M2 -->|Separate start decision| Service["M3.0 service integration"]
     Service --> Pilot
-    Service --> M3["M3 agent comparison"]
+    Service --> Logs["M3.1 and M3.2 evidence"]
+    Logs --> Slice["M3.2-R Give-Up from logs"]
+    Slice --> Tools["M3.3 rules and evidence tools"]
+    Tools --> Skills["M3.4 investigation skills"]
+    Skills --> Policy["M3.5 bounded agent"]
+    Policy --> M3["M3.6 policy comparison"]
     Pilot -->|Required for site rollout| Live["Site enablement"]
     Agent --> Live
     M3 --> Choice{"Owner rollout decision"}
@@ -85,6 +94,7 @@ Start an independent [Test Data Producer Agent](../evaluation/TEST_DATA_PRODUCER
 | --- | --- | --- |
 | [M1-DATA](M1.md#data-readiness) | Neutral attempt cases, separate clearing examples, novel protected inputs | Cold replay, mechanism pairs, intentional gaps, no answer access |
 | [M2-DATA](M2_TASKS.md#m2-data-independent-inputs) | Recovery sequences, restricted RP sample and public judge calibration inputs | Retry, child and page coverage, failure inputs and independent human labels |
+| [M3.2-R inputs](M3_2_R.md#independent-evaluation) | Matched Give-Up attempts with natural wording, missing evidence and field changes | Replay, event-level separation, reference independence and positive and negative controls |
 | [M3-DATA](M3.md#data-readiness) | Frozen workload, paired eligible subset and provider failure controls | Identical evidence, assigned arms and repetition counts |
 | [M4-DATA](M4.md#data-readiness) | Project collision pairs, knowledge revisions and second pack | Isolation, rule dates and original regression retention |
 | [R1–R3-DATA](../research/README.md#data-readiness) | Independent study splits and harmful counterexamples | Leakage checks, replay parity and fresh holdouts |
