@@ -235,4 +235,4 @@
 - `B.md`　`197b0068b5304b3c0f7cae606ff27ff986df57b4c6bf9dfac7df53c6df033029`
 - `positions.py`　`ba933ff7778a549b82e7193cca65655a989fd6aa98f4a44d27d995c4f0063d0c`
 
-仓库内清单位于 `src/rp_analyzer_agent/domains/clearing/mcs_lab.toml`，程序与清单同目录。用例在 `test/rp_analyzer_quality/m32/domain/`。在仓库根目录执行 `python3.12 -B docs/domains/render.py` 可重新生成本稿。
+仓库内清单位于 `src/rp_analyzer_agent/domains/clearing/mcs_lab.py`，程序与清单同目录。用例在 `test/rp_analyzer_quality/m32/domain/`。在仓库根目录执行 `python3.12 -B docs/domains/render.py` 可重新生成本稿。

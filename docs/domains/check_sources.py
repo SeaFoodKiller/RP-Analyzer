@@ -6,11 +6,11 @@ from pathlib import Path
 import subprocess
 import tomllib
 
-from render import MANIFEST
+from render import MANIFEST, read_manifest
 
 
 def check_sources(checkout: Path, manifest_path: Path) -> None:
-    content = manifest_path.read_bytes()
+    content = read_manifest(manifest_path)
     manifest = tomllib.loads(content.decode())
     revision = subprocess.check_output(
         ["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True

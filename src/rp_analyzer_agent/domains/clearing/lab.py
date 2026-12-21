@@ -19,7 +19,7 @@ from .lab_review import LAB_REVIEWS
 MCS_REVISION = "3e7fe9fe614fe2e626ae763e67066646aaaccd67"
 PACK_VERSION = "0.1.2"
 PACK_DIGEST = "bc20ab469f90252ce3b9a481e13dd8cf9161f60d4a16f279573d6d340a46ec2b"
-MANIFEST = Path(__file__).with_name("mcs_lab.toml")
+MANIFEST = Path(__file__).with_name("mcs_lab.py")
 
 
 @dataclass(frozen=True)
@@ -128,6 +128,18 @@ def _select_reviewed(manifest: dict, scope: LabScope, event: str) -> Selection:
     return Selection(event, "SELECTED" if selected else "NO_APPLICABLE_RULE", tuple(selected))
 
 
+def manifest_bytes() -> bytes:
+    """Read the exact TOML without importing or executing a data file.
+
+    The package inventory accepts Python files only. The literal is a container,
+    not part of the reviewed bytes. Re-read it even when a worker resumes.
+    """
+    raw = MANIFEST.read_bytes()
+    if not raw.startswith(b"TOML = r\'\'\'") or not raw.endswith(b"\'\'\'\n"):
+        return b""
+    return raw[len(b"TOML = r\'\'\'"):-4]
+
+
 def select_rules(profile: LabProfile, scope: LabScope, event: str) -> Selection:
     """Recheck the original pin and current authorization before each use."""
     if profile.enabled is not True:
@@ -139,7 +151,7 @@ def select_rules(profile: LabProfile, scope: LabScope, event: str) -> Selection:
     if profile.digest != PACK_DIGEST or profile.version != PACK_VERSION:
         return Selection(event, "PACK_MISMATCH")
     try:
-        content = MANIFEST.read_bytes()
+        content = manifest_bytes()
         if sha256(content).hexdigest() != profile.digest:
             return Selection(event, "PACK_MISMATCH")
         return _select_reviewed(tomllib.loads(content.decode()), scope, event)

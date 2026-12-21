@@ -32,7 +32,7 @@ def fact(subject, role, value, phase="", unit=""):
 
 
 def test_chinese_sheet_matches_manifest_and_names_real_checks():
-    content = lab.MANIFEST.read_bytes()
+    content = lab.manifest_bytes()
     assert sha256(content).hexdigest() == lab.PACK_DIGEST
     data = tomllib.loads(content.decode())
     assert tuple(row["id"] for row in data["rules"]) == IDS
@@ -98,7 +98,7 @@ def test_empty_review_and_author_self_review_cannot_admit_rules(simulated_decisi
 
 
 def test_duplicate_ids_and_missing_sources_do_not_select_first_match():
-    manifest = tomllib.loads(lab.MANIFEST.read_text())
+    manifest = tomllib.loads(lab.manifest_bytes().decode())
     first = manifest["rules"][0]
     manifest["rules"].append(first)
     assert lab._select_reviewed(manifest, TRADE, "GIVE_REQUEST").reason == "DUPLICATE_RULE"

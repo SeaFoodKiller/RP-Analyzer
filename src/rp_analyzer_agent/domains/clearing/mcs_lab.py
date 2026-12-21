@@ -1,4 +1,4 @@
-[pack]
+TOML = r'''[pack]
 id = "mcs_lab.clearing"
 version = "0.1.2"
 author = "DomainAuthor32"
@@ -278,3 +278,4 @@ remove = "去掉目标状态只引述清单，不能说 IF 在等待。"
 change = "补入调度与取消的例外，明确状态矛盾时不替目标择一。"
 validator = "explain_check"
 test = "test_blockers_never_override_explicit_target_status"
+'''

@@ -8,8 +8,18 @@ import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = ROOT / "src/rp_analyzer_agent/domains/clearing/mcs_lab.toml"
+MANIFEST = ROOT / "src/rp_analyzer_agent/domains/clearing/mcs_lab.py"
 SHEET = Path(__file__).with_name("MCS_LAB.zh-CN.md")
+
+
+def read_manifest(path: Path) -> bytes:
+    """The review digest is for the literal TOML, independent of packaging."""
+    data = path.read_bytes()
+    if path.suffix == ".py":
+        if not data.startswith(b"TOML = r\'\'\'") or not data.endswith(b"\'\'\'\n"):
+            raise ValueError("Malformed LAB data container")
+        return data[len(b"TOML = r\'\'\'"):-4]
+    return data
 
 
 def render(content: bytes, review: Path | None = None) -> str:
@@ -116,7 +126,7 @@ def render(content: bytes, review: Path | None = None) -> str:
     lines += [f"- `{path}`　`{digest}`" for path, digest in manifest["files"].items()]
     lines += [
         "",
-        "仓库内清单位于 `src/rp_analyzer_agent/domains/clearing/mcs_lab.toml`，"
+        "仓库内清单位于 `src/rp_analyzer_agent/domains/clearing/mcs_lab.py`，"
         "程序与清单同目录。用例在 `test/rp_analyzer_quality/m32/domain/`。"
         "在仓库根目录执行 `python3.12 -B docs/domains/render.py` 可重新生成本稿。",
     ]
@@ -130,4 +140,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.review and args.output.resolve() == SHEET.resolve():
         parser.error("Use --output outside the repository to keep local evidence private")
-    args.output.write_text(render(MANIFEST.read_bytes(), args.review), encoding="utf-8")
+    args.output.write_text(render(read_manifest(MANIFEST), args.review), encoding="utf-8")

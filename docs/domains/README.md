@@ -1,6 +1,6 @@
 # MCS LAB 规则与审阅
 
-先看[中文审阅稿](MCS_LAB.zh-CN.md)。[清单](../../src/rp_analyzer_agent/domains/clearing/mcs_lab.toml)是业务释义的唯一来源。清单的初始状态、独立审查意见、二线评审、Owner 决定分别记录。只限本机实验，默认关闭。X03 留出与 X05 全状态覆盖仍无新结论。
+先看[中文审阅稿](MCS_LAB.zh-CN.md)。[清单](../../src/rp_analyzer_agent/domains/clearing/mcs_lab.py)内的 TOML 文本是业务释义的唯一来源。旧安装检查仅接收 Python 源文件，核对清单时读取其中的原始 UTF-8 字节，不执行清单。清单的初始状态、独立审查意见、二线评审、Owner 决定分别记录。只限本机实验，默认关闭。X03 留出与 X05 全状态覆盖仍无新结论。
 
 ## 离线复查
 
