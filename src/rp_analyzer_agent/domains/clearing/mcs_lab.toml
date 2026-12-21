@@ -1,6 +1,6 @@
 [pack]
 id = "mcs_lab.clearing"
-version = "0.1.1"
+version = "0.1.2"
 author = "DomainAuthor32"
 environment = "MCS_LAB"
 revision = "3e7fe9fe614fe2e626ae763e67066646aaaccd67"
@@ -8,6 +8,7 @@ scope = "仅限授权项目原次内可证明的单一模拟运行。按固定 L
 exclude = "不覆盖现场规则、移仓、期权冻结、选价归因或交付完成判定。目录和外部市场资料只作溯源线索。"
 
 [files]
+"common.py" = "3ea98638cad74ee01b519c7a35fc111b61e6a72300df18d26e9d96c067fe5c9a"
 "kit/specs/PLATFORM.md" = "fb40c5e8f735f6fd64f7fa1706afaacbdc936f3c4c4c2ac46c555d244d3faf32"
 "engine.py" = "a0d52c0a4ff0c3e400bfda80211a78eaa62613624555efd95c2951293bc9d9f9"
 "kit/specs/CYCLE_AND_POST_TRADE.md" = "137afcd20bc22601c698622e2159480acdc6eab500f909b20da958301aa3a2d6"
@@ -37,12 +38,17 @@ summary = "gross 分列多头和空头，positions 记录带符号净数量。�
 [sources.give]
 kind = "字段映射"
 locator = "positions.py#L588-L607"
-summary = "give 校验整腿可用量与请求号唯一性。GIVE_REQUEST 含请求号、成交腿、双方、状态和业务日。"
+summary = "give 只接受 OPEN 开仓腿，校验整腿可用量与请求号唯一性。GIVE_REQUEST 含请求号、成交腿、双方、状态和业务日。"
 
 [sources.take]
 kind = "字段映射"
 locator = "positions.py#L610-L622"
-summary = "take 只接受待处理请求。GIVE_RECEIPT 仅带 request 与 status，接收方须从对应的申请或明确决定中核对。"
+summary = "take 只接受待处理请求。发出 GIVE_RECEIPT 时传入的业务字段仅为 request 与 status，接收方须从对应的申请或明确决定中核对。"
+
+[sources.emit]
+kind = "字段映射"
+locator = "common.py#L9-L23"
+summary = "emit 还会写入 day、event_at、seq 等公共字段。事件时间不能替代接收方身份。"
 
 [sources.close]
 kind = "字段映射"
@@ -79,10 +85,20 @@ kind = "字段映射"
 locator = "engine.py#L42-L94"
 summary = "check 按目标递增 attempt，生成 TASK。先收集 TIME 及未在本修订完成的依赖。缺省状态为 SCHEDULED。取消、调度、暂停先于 WAITING 判断。"
 
+[sources.open]
+kind = "字段映射"
+locator = "engine.py#L214-L221"
+summary = "开账递增修订并清空任务。把旧修订的已完成任务保留在当前清单中只作手写边界测试。"
+
+[sources.correction]
+kind = "字段映射"
+locator = "engine.py#L272-L288"
+summary = "报表更正递增报表修订，不能据此推断批次修订迁移。"
+
 [[rules]]
 id = "GU-01"
-version = "0.1.0"
-replaces = "无"
+version = "0.1.1"
+replaces = "0.1.0"
 status = "DRAFT"
 entity = "trade_give_up_request"
 operation = "trade_give_up"
@@ -91,7 +107,7 @@ events = ["GIVE_REQUEST", "REQUEST_STATUS"]
 sources = ["ownership", "commands", "states", "give"]
 question = "提交获受理后，成交腿归谁？"
 terms = "成交转出 Trade Give-Up · 受理 accepted for processing · 待处理 PENDING"
-meaning = "受理只表明接口接下了申请。按模拟规则，登记会预留成交腿，确认前归属仍在原方。只有明确状态才可报告待处理。"
+meaning = "受理只表明接口接下了申请。按模拟规则，成功登记会预留整条有效开仓腿，确认前归属仍在原方。只有明确状态才可报告待处理。"
 evidence = "提交响应须指明申请和受理动作。发布 PENDING 还须有该请求的显式状态记录。"
 insufficient = "孤立的 accepted、成功码、步骤或预期不证明受理。受理不能推出接收方决定、状态枚举或实仓。"
 conflict = "同号申请的腿或参与方相冲突时分列观察，暂停关联。"
@@ -104,14 +120,14 @@ test = "test_submission_alone_cannot_decide_status"
 
 [[rules]]
 id = "GU-02"
-version = "0.1.0"
-replaces = "无"
+version = "0.1.1"
+replaces = "0.1.0"
 status = "DRAFT"
 entity = "trade_give_up_request"
 operation = "trade_give_up"
 product = "IF"
 events = ["GIVE_RECEIPT", "REQUEST_STATUS"]
-sources = ["ownership", "commands", "states", "give", "take"]
+sources = ["ownership", "commands", "states", "give", "take", "emit"]
 question = "接收方作出了哪项决定，属于哪笔申请？"
 terms = "接收 Take-Up · 接收回执 GIVE_RECEIPT · 接受 ACCEPTED · 拒绝 REJECTED"
 meaning = "命令表示尝试。匹配的决定回执能证明接收或拒绝。终态快照只证明读到该状态，不能还原具体操作时刻。"
@@ -127,14 +143,14 @@ test = "test_short_receipt_needs_one_matching_request"
 
 [[rules]]
 id = "GU-03"
-version = "0.1.0"
-replaces = "无"
+version = "0.1.1"
+replaces = "0.1.0"
 status = "DRAFT"
 entity = "trade_give_up_request"
 operation = "trade_give_up"
 product = "IF"
 events = ["GIVE_EXPIRED", "GIVE_RECEIPT", "REQUEST_STATUS"]
-sources = ["ownership", "states", "close", "take"]
+sources = ["ownership", "states", "close", "take", "emit"]
 question = "收市后读到过期，早先的断言还成立吗？"
 terms = "收市 close · 过期 EXPIRED · 终态 terminal state · 观察时点 observed at"
 meaning = "早先待处理与后来过期可以同时成立。过期说明该申请没有经接受而完成。已读到过期后，无需再等接收决定。"
@@ -150,8 +166,8 @@ test = "test_expiry_keeps_earlier_mismatch_and_conflicting_receipts"
 
 [[rules]]
 id = "GU-04"
-version = "0.1.0"
-replaces = "无"
+version = "0.1.1"
+replaces = "0.1.0"
 status = "DRAFT"
 entity = "position"
 operation = "trade_give_up"
@@ -173,8 +189,8 @@ test = "test_available_lots_do_not_prove_a_holding"
 
 [[rules]]
 id = "CCD-01"
-version = "0.1.0"
-replaces = "无"
+version = "0.1.1"
+replaces = "0.1.0"
 status = "DRAFT"
 entity = "batch_check"
 operation = "ccd"
@@ -187,7 +203,7 @@ meaning = "谁在等待、谁检查失败，分别以各自的状态记录为准
 evidence = "按行、列或子句核对主体，在同一业务日、周期、修订、目标和检查号下，核对 WAITING 及明示的阻塞项。"
 insufficient = "同秒出现、表格相邻或示例依赖不证明实际阻塞。检查失败不能改写为处理失败，也不能套在另一任务上。"
 conflict = "同一轮目标状态矛盾时保留各条引文，停止选择状态及解释其等待原因。"
-positive = "IF 第四轮 WAITING，阻塞项为 FO:CHECKING_FAILED。该轮在等 FO 的就绪检查通过。"
+positive = "IF 第四轮 WAITING，阻塞项为 FO:CHECKING_FAILED。该轮明细将 FO 就绪检查失败列为阻塞项。即使检查通过，FO 处于 PROCESSING 时仍会阻塞。解除这项依赖须 FO 在本修订达到 COMPLETED，其他门槛另核。"
 negative = "两行分别记录 IF WAITING 和 FO CHECKING_FAILED。只支持两项状态。"
 remove = "删掉同轮关系，保留 IF 和 FO 各自读回，补查该轮 IF 阻塞明细。"
 change = "明确表格、分行、合行的主体归属和建立关系的必要条件。"
@@ -219,21 +235,21 @@ test = "test_only_same_round_blockers_count_and_coverage_survives"
 
 [[rules]]
 id = "CCD-03"
-version = "0.1.0"
-replaces = "无"
+version = "0.1.1"
+replaces = "0.1.0"
 status = "DRAFT"
 entity = "batch_check"
 operation = "ccd"
 product = "IF"
 events = ["CCD_BLOCKERS"]
-sources = ["cycle", "wait", "platform", "check"]
+sources = ["cycle", "wait", "platform", "check", "open", "correction"]
 question = "明细写了上游已完成，当前依赖解除了吗？"
 terms = "批次修订 revision · 已完成 COMPLETED · 已调度 SCHEDULED"
 meaning = "旧修订完成不能释放当前依赖。阻塞项所列的是目标检查时记录的上游值。SCHEDULED 还可能是缺省值。"
 evidence = "分别核对目标回执修订和上游独立记录的修订。上游有自己的检查序号，不套用目标序号。"
 insufficient = "FO:COMPLETED 本身不证明版本错配。缺版本时只引述明细，不推断旧版、上游最新状态或独立 FO 读回。"
 conflict = "上游同版独立读回与阻塞记录不符，先核对是否同一观察时点。不可比时分别保留，不据此解除依赖。"
-positive = "目标修订 9 等待，明细列 FO:COMPLETED。另见 FO 修订 8 已完成，旧版读回不能解除修订 9 的阻塞。"
+positive = "手写修订边界例。目标修订 9 等待，明细列 FO:COMPLETED。另见 FO 修订 8 已完成，旧版读回不能解除修订 9 的阻塞。"
 negative = "明细写 FO:SCHEDULED，缺少独立 FO 回执，无法确认实际已调度。"
 remove = "删去 FO 修订号，仍能说明目标清单，但不再能确认 FO 记录属于旧版。"
 change = "区分上游独立读回与清单默认值，加入未明修订的限制。"

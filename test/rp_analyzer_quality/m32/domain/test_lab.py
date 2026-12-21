@@ -168,6 +168,8 @@ def test_waiting_and_failed_rows_need_an_explicit_link():
     assert outcome == lab.CheckOutcome("WAITING", "MISSING")
     read = lab.BlockerRead(TARGET, "complete", ("FO:CHECKING_FAILED",), "list")
     assert lab.explain_check(TARGET, states, [read]).waiting_on == {"FO:CHECKING_FAILED"}
+    processing = replace(read, items=("FO:PROCESSING",))
+    assert lab.explain_check(TARGET, states[:1], [processing]).waiting_on == {"FO:PROCESSING"}
     for change in (dict(cycle="previous"), dict(revision="8"), dict(target="FO"),
                    dict(number=3), dict(scope=replace(CCD, business_date="2028-02-28"))):
         other = replace(read, check=replace(TARGET, **change))

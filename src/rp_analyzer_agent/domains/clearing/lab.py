@@ -17,8 +17,8 @@ from .lab_review import LAB_REVIEWS
 
 
 MCS_REVISION = "3e7fe9fe614fe2e626ae763e67066646aaaccd67"
-PACK_VERSION = "0.1.1"
-PACK_DIGEST = "05c3f7b2d71c7bb74d1cf90a7a24257958d9810981d1b0cd080681351331f69c"
+PACK_VERSION = "0.1.2"
+PACK_DIGEST = "bc20ab469f90252ce3b9a481e13dd8cf9161f60d4a16f279573d6d340a46ec2b"
 MANIFEST = Path(__file__).with_name("mcs_lab.toml")
 
 
