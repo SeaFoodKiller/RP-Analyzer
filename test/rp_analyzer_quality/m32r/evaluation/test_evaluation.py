@@ -34,6 +34,7 @@ from .grade import (
     score_explanation,
     verify_multipage_receipt,
 )
+from .oracle_check import verify_reference_case, verify_reference_suite
 from .schema import (
     BOOTSTRAP_RESAMPLES,
     BOOTSTRAP_SEED,
@@ -1713,6 +1714,50 @@ def test_rubric_collision_and_readback_or_visible_drift_fail_closed():
     bad_vis["visible"]["fragments"][0]["text"] += " hidden"
     with pytest.raises(ValueError, match="diverge from frozen reference"):
         grade_report(bad_vis, ref, pack_digest=PACK_DIGEST)
+
+
+def test_oracle_and_mutation_self_checker_validates_reference_cases():
+    trial, ref = build_teaching_case()
+    suite = verify_reference_suite({"CAL01": ref}, {"CAL01": trial["visible"]}, pack_digest=PACK_DIGEST)
+    assert suite["all_passed"] is True
+    assert suite["cases_verified"] == 1
+    assert suite["oracle_pass_count"] == 1
+    assert suite["total_mutations_verified"] >= 6
+
+
+def test_admit_supports_investigation_context_and_paired_neighbor_receipts(tmp_path: Path):
+    """Verify admit handles attempt_id/cutoff fields, instance_sha256, and <event>_main/_neighbor receipts."""
+    producer_root = tmp_path / "prod_paired"
+    _build_mock_producer_pack(producer_root)
+
+    # Add attempt_id + cutoff to all inputs and switch EV16 receipt to EV16_main.json + EV16_neighbor.json
+    # using instance_sha256 (matching InvestigationContext + real MCS cold-replay output).
+    for copy_name, inst_sha in (("first", "1" * 64), ("cold", "2" * 64)):
+        copy_dir = producer_root / copy_name
+        for inp_path in sorted((copy_dir / "inputs").glob("*.json")):
+            vis = json.loads(inp_path.read_bytes())
+            vis["attempt_id"] = "original"
+            vis["cutoff"] = "2026-10-30T23:59:00Z"
+            inp_path.write_bytes(canonical_json_bytes(vis))
+        for rec_path in sorted((copy_dir / "receipts").glob("*.json")):
+            rec = json.loads(rec_path.read_bytes())
+            rec.pop("instance", None)
+            rec["instance_sha256"] = inst_sha
+            rec_path.write_bytes(canonical_json_bytes(rec))
+        ev16 = copy_dir / "receipts" / "EV16.json"
+        ev16_data = ev16.read_bytes()
+        ev16.unlink()
+        (copy_dir / "receipts" / "EV16_main.json").write_bytes(ev16_data)
+        (copy_dir / "receipts" / "EV16_neighbor.json").write_bytes(ev16_data)
+
+    manifest = admit_confirmation_pack(
+        producer_root=producer_root,
+        eval_private_dir=tmp_path / "eval_paired",
+        study_py=KIT_STUDY_PY,
+        study_id="m32r-20261221",
+    )
+    assert manifest["counts"]["keys"] == 544
+    assert manifest["counts"]["cold_receipts_verified"] == 17
 
 
 def test_evaluator_has_zero_implementation_imports():

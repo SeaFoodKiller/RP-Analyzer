@@ -42,7 +42,7 @@ PINNED_MCS_SHA = "3e7fe9fe614fe2e626ae763e67066646aaaccd67"
 
 INVENTORY_COLUMNS = ("event", "input", "variant", "visible_sha256")
 ALLOWED_VISIBLE_TOP_KEYS = frozenset(
-    {"scenario", "coverage", "omissions", "fragments", "pages_read", "complete_pages"}
+    {"attempt_id", "cutoff", "scenario", "coverage", "omissions", "fragments", "pages_read", "complete_pages"}
 )
 ALLOWED_FRAGMENT_KEYS = frozenset(
     {"ref", "kind", "text", "source_ref", "item_id", "page", "log_id", "step_path", "ingested_at", "has_table_header"}
@@ -285,6 +285,7 @@ def verify_cold_receipt_pair(first_receipt: Record, cold_receipt: Record, event_
     # Confirm cold copy came from a fresh execution rather than a copied folder.
     fresh_markers = [
         (first_receipt.get("instance"), cold_receipt.get("instance")),
+        (first_receipt.get("instance_sha256"), cold_receipt.get("instance_sha256")),
         (first_receipt.get("run_ref"), cold_receipt.get("run_ref")),
         (first_receipt.get("created_at"), cold_receipt.get("created_at")),
         (
@@ -485,14 +486,34 @@ def admit_confirmation_pack(
         "Producer pack must include first/receipts/ and cold/receipts/ for cold-replay and fingerprint verification",
     )
 
+    # Also incorporate Producer's first/dev_receipts/ automatically when present.
+    dev_receipts_dir = first_dir / "dev_receipts"
+    if dev_receipts_dir.is_dir():
+        for dev_path in sorted(dev_receipts_dir.glob("*.json")):
+            det, shp = compute_business_fingerprint(read_json(dev_path))
+            prior_detailed.add(det)
+            prior_structural.add(shp)
+
     for event_id in sorted(by_event.keys()):
         f_rec_path = first_receipts_dir / f"{event_id}.json"
         c_rec_path = cold_receipts_dir / f"{event_id}.json"
+        if not f_rec_path.exists():
+            f_rec_path = first_receipts_dir / f"{event_id}_main.json"
+            c_rec_path = cold_receipts_dir / f"{event_id}_main.json"
         require(f_rec_path.exists() and c_rec_path.exists(), f"missing first/cold receipt for event {event_id}")
         f_rec = read_json(f_rec_path)
         c_rec = read_json(c_rec_path)
         verify_cold_receipt_pair(f_rec, c_rec, event_id)
         cold_receipts_checked += 1
+
+        # If a paired variant has its own MCS command tape (e.g., <event>_neighbor.json), verify cold parity too.
+        for paired_v in PAIRED_VARIANTS:
+            f_var_rec = first_receipts_dir / f"{event_id}_{paired_v}.json"
+            c_var_rec = cold_receipts_dir / f"{event_id}_{paired_v}.json"
+            if f_var_rec.exists() or c_var_rec.exists():
+                require(f_var_rec.exists() and c_var_rec.exists(), f"missing paired cold receipt for {event_id}_{paired_v}")
+                verify_cold_receipt_pair(read_json(f_var_rec), read_json(c_var_rec), f"{event_id}_{paired_v}")
+                cold_receipts_checked += 1
 
         # If pass-control receipts exist, verify their cold-replay parity as well.
         f_ctrl_path = first_dir / "controls" / f"{event_id}.json"
