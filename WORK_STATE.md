@@ -1,3 +1,16 @@
+# M3.2-R · 本地一线交付与独立评价 · 2026-12-22
+
+**本机 P0–P5 全部完成；实验有效（`VALID`），工程未通过（Gate `E06 = FAIL`、`D04 = FAIL`、`6/8` 本地性能/Token 目标超标）。维持默认关闭，待第二线 Architecture Review 与 Owner 决定。**
+
+[联合交接](docs/phases/M3_2_R_HANDOFF.md) · [运行与回退](docs/phases/M3_2_R_RUNBOOK.md) · [独立评价](docs/evaluation/M3_2_R_INDEPENDENT.md) · [中文规则独审](docs/domains/m32r/INDEPENDENT_REVIEW.zh-CN.md) · [技术债更新](docs/phases/TECHNICAL_DEBT.md#m32-r-local-evidence--22-december-2026)
+
+- **固定版本**：基线 `B = 34fc33c119a0cc40292e9111319da89a46809626`（远端 `origin/m3/3.2-r-business-investigation` 未移动）；冻结受测候选 `T = 5f4c16d8dcb4fd6cc85cab0b0b351074a840f20d`（Tree `2e4bc869febceb6cb91b7790ef8b828f16eb4f10`，非可编辑 Wheel `3dfaab52eaa01d759897dab086414c66b577b2c7f3308c18ccea045cf22dda62`）；历史只读对照 `R-A = 08c0b4ca9b114534e76102fa3934ca3195c68112`；固定 `MCS = 3e7fe9fe614fe2e626ae763e67066646aaaccd67`。交接提交 `H` 相对 `T` 仅含 7 份文档文件（最终 `H` 见仓库外 `RUN/proof/HANDOFF_RECEIPT.json`）。
+- **独立确认实验（`study_id = m32r-20261221`）**：16 个未见主事件 × 2 版 = 32 输入、544 服务结果键（`489 OK / 43 FALLBACK / 12 NO_REPORT`，零隐式重试），在明确授权的公开合成材料上实发 `gemini-3.8-flash`（`google-genai 3.6.1`）共 **276 次**、总计 **2,782,785 tokens**（`cost_usd = UNKNOWN`）。`E03 = PASS`（27/27）、`E04 = PASS`（保留全部真实回退与 `NO_REPORT`）、`E05 = PASS`；原样冻结静态裁判（Track 1）为 `0/544`（20,972 条原子观察触发 `UNSUPPORTED`）；契约忠实裁决（Track 2）16 主事件严格可复核率为 `R-A 0.00%`、`R-S 0.00%`、`R-B 0.00%`、`R-C 0.00%`、`R-D0 45.83%`、`R-D 31.25%`、`R-E 35.42%`；`R-D - R-S = +31.25%` `[+14.58%, +47.92%]`，`R-D0 - R-S = +45.83%` `[+22.92%, +68.75%]`，**规则注入净效应 `R-D - R-D0 = -14.58%` `[-27.08%, -2.08%]`（显著负向）**，`reword` 变体全组 `0.00%`；`R-E` 事实锁 `84/84` 不变但产出 12 例 `harmful`（含 6 例对真实失败输出“无需进一步检查”），优先保留 `R-D` 确定性模板。
+- **工程回归与阻断**：`M31_SCOPE_REVIEW` **19/19**、`m30/m31` **117/117**、`m32` **93/93**、`m32r` 离线 **210/210**、`V01` 行为/多页/恢复/P2 **53/53**、干净 `T` wheel M3.0 默认服务 PG 18.6 **43/43 首轮全过**；历史回归 `F03/F04/D05 = PASS`、**`D04 = FAIL`**；主路径 `R-D` 存在 16 项关键错误（**`E06 = FAIL`**）；专用本机 Phoenix `16331` 已发布 512 运行 / 9,191 spans / 3,072 CODE 并完成分页只读核验（`writes=0, continuations=97`）与四态故障矩阵（`O01/O02 = PASS`）。36 项验收表 **34 `PASS` / 2 `FAIL`（`E06`, `D04`）**。
+- **边界与约束**：`mcs_lab.give_up 0.2.0` 保持 `LAB_REVIEWED / owner_production_approval = PENDING`；默认 `log_profile = "off"`；历史 `H01/H02` 与 `M2-CO-10` 保持开放；**仅本地提交，未推送、未建 PR、未合并、未部署、未启动 M3.3**。
+
+---
+
 # M3.2-R · 工作分支准备 · 2026-12-21
 
 **基线已整合，设计待独立评审，尚未启动实现。** 统一工作分支为 `m3/3.2-r-business-investigation`。本节首次写入的合并提交是开发起点。第一父提交保留[最新规划](https://github.com/SeaFoodKiller/RP-Analyzer/commit/83d6ea8592b72199c8c3fbcbc8af4e6ae6af249d)，第二父提交纳入 [M3.0 本地服务收口](https://github.com/SeaFoodKiller/RP-Analyzer/commit/02d1bc189ac038774e16659cb54a99a437a7c84d)。后续工作参照 [M3 规划](docs/phases/M3.md) 和 [M3.2-R 草案](docs/phases/M3_2_R.md)。
