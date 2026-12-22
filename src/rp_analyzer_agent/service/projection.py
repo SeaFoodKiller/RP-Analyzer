@@ -69,10 +69,13 @@ def render_saved(row: dict, project: Project, saved: dict) -> Report:
     report = result["report"]
     business = result.get("business")
     facts = claims(result, "facts")
+    hypotheses = claims(result, "hypotheses")
     limitations = list(report["limitations"])
     advice = report["nextCheck"]
     if business:
         facts.extend(Claim.model_validate(fact) for fact in business["facts"])
+        if "hypotheses" in business:
+            hypotheses.extend(Claim.model_validate(item) for item in business["hypotheses"])
         limitations += business["omissions"] + [gap.replace(" ", "_") for gap in business["gaps"]]
         if business["coverage"] != "complete":
             limitations.append("incomplete_context")
@@ -89,5 +92,5 @@ def render_saved(row: dict, project: Project, saved: dict) -> Report:
                   launch_id=row["launch_id"], failed_item_id=row["failed_item_id"],
                   cutoff=instant(report["cutoff"]), committed_at=saved["committed_at"],
                   outcome=report["stopReason"].upper(), facts=facts,
-                  hypotheses=claims(result, "hypotheses"), limitations=list(dict.fromkeys(limitations)),
+                  hypotheses=hypotheses, limitations=list(dict.fromkeys(limitations)),
                   next_check=advice)
