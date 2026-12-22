@@ -678,6 +678,7 @@ def _write_m32r_audit(
     }
     payload = {
         "visible": visible_payload,
+        "context": context.model_dump(mode="json"),
         "visible_digest": context.visible_digest(),
         "arm": inv_result.arm,
         "facts_digest": inv_result.facts_digest,

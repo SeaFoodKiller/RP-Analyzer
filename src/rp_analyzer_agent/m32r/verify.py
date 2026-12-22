@@ -590,7 +590,11 @@ def _verify_event_metadata(
             continue
         if key == "request_id":
             if not _token_in_text(val, combined_text):
-                return False, "SUBJECT_MISMATCH"
+                # Allow clause-level quote inside a single-request fragment ONLY when the cited
+                # fragment mentions no competing request ID (never guess between G1 and G2!).
+                frag_req_ids = set(re.findall(r"\b[GK]\d+\b", cited_fragments_text)) if cited_fragments_text else set()
+                if not (cited_fragments_text and _token_in_text(val, cited_fragments_text) and frag_req_ids == {val}):
+                    return False, "SUBJECT_MISMATCH"
         elif key == "receiver":
             if not _token_in_text(val, combined_text):
                 return False, "RECEIVER_MISMATCH"

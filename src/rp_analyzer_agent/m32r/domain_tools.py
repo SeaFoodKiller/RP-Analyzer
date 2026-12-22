@@ -304,6 +304,28 @@ def _run_give_up_checks(
                 if src and src not in ast_recs:
                     ast_recs.append(src)
 
+        # If an accepted decision/expiry event explicitly names this request_id and was
+        # never rejected by receipt_for_request checks (e.g. receiver/chronology OK),
+        # recognize it even when the model used another relation label on the link.
+        bad_rcp_from = {
+            lk.from_id
+            for lk in verified.links
+            if lk.relation == "receipt_for_request" and lk.status in ("rejected", "conflict", "local_only")
+        }
+        req_rcv = req_rec.event.object_ids.get("receiver")
+        for ev_rec in verified.events.values():
+            if ev_rec.status != "accepted" or ev_rec.event_id in bad_rcp_from:
+                continue
+            if ev_rec.event.object_ids.get("request_id") != req_id:
+                continue
+            ev_rcv = ev_rec.event.object_ids.get("receiver")
+            if ev_rcv and req_rcv and ev_rcv != req_rcv:
+                continue
+            if ev_rec.event.kind == "decision" and ev_rec not in dec_recs:
+                dec_recs.append(ev_rec)
+            elif ev_rec.event.kind == "expiry" and ev_rec not in exp_recs:
+                exp_recs.append(ev_rec)
+
         # Follow selection -> novation (`selected_leg`)
         sel_ids = {s.event_id for s in sel_recs}
         for lk in accepted_links:
