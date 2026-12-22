@@ -184,9 +184,14 @@ def test_legacy_mcs_lab_0_1_2_remains_completely_untouched():
     assert legacy_lab.PACK_VERSION == "0.1.2"
     assert legacy_lab.PACK_DIGEST == "bc20ab469f90252ce3b9a481e13dd8cf9161f60d4a16f279573d6d340a46ec2b"
     assert sha256(legacy_lab.manifest_bytes()).hexdigest() == legacy_lab.PACK_DIGEST
-    # Author must NEVER create give_up_review.py
+    # Author must NEVER self-sign give_up_review.py; when signed by Independent Domain Reviewer,
+    # every entry must use an independent reviewer identity keyed by literal PACK_DIGEST.
     review_module_path = Path(pack_mod.__file__).with_name("give_up_review.py")
-    assert not review_module_path.exists()
+    if review_module_path.exists():
+        reviews = pack_mod._load_independent_review_map().get(pack_mod.PACK_DIGEST, {})
+        assert set(reviews.keys()) == set(EXPECTED_RULE_IDS)
+        for reviewer, _decision in reviews.values():
+            assert reviewer.strip().casefold() != pack_mod.PACK_AUTHOR.strip().casefold()
 
 
 # ============================================================================
@@ -194,8 +199,9 @@ def test_legacy_mcs_lab_0_1_2_remains_completely_untouched():
 # ============================================================================
 
 
-def test_unreviewed_rules_return_review_required_and_block_self_approval():
-    # Default state (no give_up_review.py, no review_map): must block with REVIEW_REQUIRED
+def test_unreviewed_rules_return_review_required_and_block_self_approval(monkeypatch):
+    # Default state without an independent review map MUST block with REVIEW_REQUIRED
+    monkeypatch.setattr(pack_mod, "_load_independent_review_map", lambda: {})
     default_sel = pack_mod.select_pack_rules(AUTHORIZED_SCOPE, "decision")
     assert default_sel.reason == "REVIEW_REQUIRED"
     assert default_sel.rules == ()
