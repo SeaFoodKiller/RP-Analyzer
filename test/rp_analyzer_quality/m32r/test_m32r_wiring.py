@@ -62,7 +62,7 @@ def test_resolve_pack_rules_loads_reviewed_give_up_pack_and_rejects_mismatch():
     assert isinstance(rules, dict)
     assert set(rules["give_up_result"]) == {"GU2R-04", "GU2R-05", "GU2R-08"}
     assert set(rules["give_up_expectation"]) == {"GU2R-06", "GU2R-08"}
-    assert rules["applicable_products"] == ["IF"]
+    assert rules["ccd_status"] == []
 
     bad_rules, _, _ = resolve_pack_rules(pack_digest="0" * 64)
     assert bad_rules is None

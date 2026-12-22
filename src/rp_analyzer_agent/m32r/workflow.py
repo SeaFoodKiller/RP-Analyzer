@@ -86,14 +86,14 @@ def resolve_pack_rules(
             if getattr(selected, "reason", None) == "SELECTED" and getattr(selected, "rules", None):
                 active_ids = {r.id for r in selected.rules}
                 mapped: dict[str, Any] = {
-                    "applicable_products": ["IF"],
                     "give_up_request": [r for r in ("GU2R-01",) if r in active_ids],
                     "give_up_receipt": [r for r in ("GU2R-02", "GU2R-03") if r in active_ids],
                     "give_up_expiry": [r for r in ("GU2R-03",) if r in active_ids],
                     "give_up_result": [r for r in ("GU2R-04", "GU2R-05", "GU2R-08") if r in active_ids],
                     "give_up_expectation": [r for r in ("GU2R-06", "GU2R-08") if r in active_ids],
                     "give_up_holding": [r for r in ("GU2R-07",) if r in active_ids],
-                    "default": sorted(active_ids),
+                    "ccd_status": [],
+                    "ccd_blockers": [],
                     "_selected": selected,
                 }
                 return mapped, mod_digest, pack_version or mod_version
