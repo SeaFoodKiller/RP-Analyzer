@@ -97,12 +97,46 @@ _EN_DIGITS: dict[str, int] = {
     "ten": 10,
 }
 
+_OBJECT_ID_KEY_ALIASES: dict[str, str] = {
+    "request": "request_id",
+    "req": "request_id",
+    "give_up_id": "request_id",
+    "giveup_id": "request_id",
+    "to": "receiver",
+    "receiving_account": "receiver",
+    "receiver_account": "receiver",
+    "from": "sender",
+    "sending_account": "sender",
+    "sender_account": "sender",
+    "trade_id": "trade",
+    "leg_id": "leg",
+    "source_revision": "source_rev",
+}
+
+
+def _normalize_event_object_ids(event: ProposedEvent) -> ProposedEvent:
+    """Canonicalize common object_ids key aliases (e.g. 'request' -> 'request_id') without altering values."""
+    normalized: dict[str, str] = {}
+    changed = False
+    for raw_k, val in event.object_ids.items():
+        canon_k = _OBJECT_ID_KEY_ALIASES.get(raw_k.strip().lower(), raw_k.strip())
+        if canon_k != raw_k:
+            changed = True
+        if canon_k not in normalized or not normalized[canon_k]:
+            normalized[canon_k] = val
+    if not changed:
+        return event
+    return event.model_copy(update={"object_ids": normalized})
+
+
 _STATUS_ANCHORS: dict[str, tuple[str, ...]] = {
     "ACCEPTED": (
         "ACCEPTED",
         "ACCEPT",
         "已接受",
         "同意承接",
+        "同意接手",
+        "确认接手",
         "同意接收",
         "确认接受",
         "确认接收",
@@ -111,6 +145,7 @@ _STATUS_ANCHORS: dict[str, tuple[str, ...]] = {
         "批准",
         "approved",
         "confirmed acceptance",
+        "confirmed take-up",
         "agreed to take up",
     ),
     "REJECTED": (
@@ -226,7 +261,7 @@ _EXPLICIT_FROM_TO_RE = re.compile(
     re.I,
 )
 _EXPLICIT_EXPIRY_DATE_RE = re.compile(
-    r"(?:(?:合约)?到期日|expiry(?:\s+date)?|maturity(?:\s+date)?)\s*[:：=]?\s*(\d{4}-\d{2}-\d{2})",
+    r"(?:(?:合约)?到期日|expir(?:y(?:\s+date)?|ing|es)|maturity(?:\s+date)?)\s*[:：=]?\s*(\d{4}-\d{2}-\d{2})",
     re.I,
 )
 _EXPLICIT_BUSINESS_DATE_RE = re.compile(
@@ -245,11 +280,11 @@ _EXP_ACT_ZH_RE = re.compile(
 )
 _ROOT_CAUSE_ASSERT_RE = re.compile(
     r"(?:"
-    r"根因(?:是|为)|根本原因(?:是|为)|确定由.{0,24}(?:导致|引起|造成)|确认由.{0,24}(?:导致|引起|造成)|"
-    r"确定是.{0,20}(?:bug|缺陷|故障)|一定是.{0,20}(?:bug|缺陷|故障)|肯定(?:是|由)|"
-    r"后台\s*bug|后端\s*bug|系统缺陷导致|证实.{0,16}(?:代码错误|系统故障|后台故障)|"
-    r"确认为系统故障|明确由.{0,24}(?:导致|造成)|已经确定.{0,16}(?:根因|原因)|"
-    r"\broot\s+cause\s+is\b|\bdefinitely\s+caused\s+by\b|\bconfirmed\s+backend\s+bug\b|"
+    r"根因(?:是|为)|根本原因(?:是|为)|确定由.{0,24}(?:导致|引起|造成)|确认(?:由|是|为).{0,28}(?:导致|引起|造成|bug|缺陷|故障|篡改)|"
+    r"确定是.{0,24}(?:bug|缺陷|故障|篡改)|一定是.{0,24}(?:bug|缺陷|故障)|肯定(?:是|由)|必然(?:是|由|导致)|"
+    r"后台.{0,12}bug|后端.{0,12}bug|系统.{0,8}bug|系统缺陷导致|证实.{0,16}(?:代码错误|系统故障|后台故障)|"
+    r"确认为系统故障|明确由.{0,24}(?:导致|造成)|已(?:经)?(?:确定|确认).{0,16}(?:根因|原因|故障|缺陷)|"
+    r"\broot\s+cause\s+is\b|\bdefinitely\s+caused\s+by\b|\bconfirmed\s+(?:backend\s+bug|root\s+cause|system\s+bug|defect)\b|"
     r"\bproven\s+bug\b|\bcertainly\s+caused\s+by\b|\bconfirms?\s+(?:a\s+)?system\s+defect\b"
     r")",
     re.I,
@@ -546,6 +581,7 @@ def _verify_event_metadata(
     full_context_text: str,
     table_map: dict[str, str] | None,
     ingested_times: set[str],
+    cited_fragments_text: str = "",
 ) -> tuple[bool, str]:
     """Verify object_ids, revision, check_number, event_time, observed_at, and dates."""
     # 1. Object IDs must be literally grounded in the cited spans
@@ -605,14 +641,15 @@ def _verify_event_metadata(
         if not _check_number_anchored(event.check_number, combined_text, table_map):
             return False, "SUBJECT_MISMATCH"
 
-    # 5. Event time & observed_at grounding
+    # 5. Event time & observed_at grounding (allow timestamp on the cited fragment's line/header)
+    time_scope = cited_fragments_text or combined_text
     if event.event_time is not None:
-        if event.event_time not in combined_text:
-            # Allow HH:MM matching HH:MM:SS in text
-            if not re.search(re.escape(event.event_time) + r"(?::\d{2})?\b", combined_text):
+        if event.event_time not in time_scope:
+            # Allow HH:MM matching HH:MM:SS in cited fragment text
+            if not re.search(re.escape(event.event_time) + r"(?::\d{2})?\b", time_scope):
                 return False, "UNGROUNDED_VALUE"
     if event.observed_at is not None:
-        if event.observed_at not in combined_text and event.observed_at not in ingested_times:
+        if event.observed_at not in time_scope and event.observed_at not in ingested_times:
             return False, "UNGROUNDED_VALUE"
 
     # 6. Business date & expiry date separation (NEVER confuse expiry date with business date!)
@@ -853,7 +890,8 @@ def verify_proposals(
     # Phase 1: Verify events & atomic field observations
     # ------------------------------------------------------------------
     for origin, bundle in ordered_inputs:
-        for ev in bundle.events:
+        for raw_ev in bundle.events:
+            ev = _normalize_event_object_ids(raw_ev)
             spans_ok, span_reason = _check_spans_valid(ev.evidence, frag_texts, denied_refs)
             if not spans_ok:
                 outcome.decisions.append(
@@ -888,7 +926,10 @@ def verify_proposals(
 
             ev_table = _extract_table_row_map(ev.evidence, frag_texts)
             ingested = {frag_ingested[s.ref] for s in ev.evidence if frag_ingested.get(s.ref)}
-            meta_ok, meta_reason = _verify_event_metadata(ev, combined, full_context_text, ev_table, ingested)
+            cited_frags = "\n".join(dict.fromkeys(frag_texts[s.ref] for s in ev.evidence if s.ref in frag_texts))
+            meta_ok, meta_reason = _verify_event_metadata(
+                ev, combined, full_context_text, ev_table, ingested, cited_fragments_text=cited_frags
+            )
             if not meta_ok:
                 outcome.decisions.append(
                     dict(
@@ -1961,8 +2002,8 @@ def verify_explanation(
             )
             continue
 
-        assumption = hyp.unresolved_assumption.strip()
-        check = hyp.discriminating_check.strip()
+        assumption = hyp.unresolved_assumption.strip().rstrip(".。!！;；,， ")
+        check = hyp.discriminating_check.strip().rstrip(".。!！;；,， ")
         if (
             not assumption
             or assumption.casefold() in ("none", "n/a", "无", "-")

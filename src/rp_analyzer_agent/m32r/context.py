@@ -614,29 +614,32 @@ def build_context_from_ledger(
             complete_pages = False
             omissions.append("truncated")
 
-    # Detect same-second ties globally, missing timestamps, or backward jumps within one owner.
+    # Detect same-second ties globally, missing timestamps, or non-monotonic jumps within one owner.
+    # ReportPortal returns logs in descending order (page.sort=logTime,DESC), so either
+    # strictly monotonic ASC or strictly monotonic DESC within an owner is valid order.
     parsed_timestamps = [row[0] for row in raw_log_rows]
     has_missing_ts = any(ts is None for ts in parsed_timestamps)
     has_duplicate_ts = len(set(parsed_timestamps)) != len(parsed_timestamps)
     has_out_of_order_ts = False
-    previous_ts_by_owner: dict[int, datetime] = {}
+    ts_by_owner: dict[int, list[datetime]] = {}
     for row in raw_log_rows:
         ts, owner = row[0], row[2]
-        if ts is None:
-            continue
-        previous_ts = previous_ts_by_owner.get(owner)
-        if previous_ts is not None and ts < previous_ts:
+        if ts is not None:
+            ts_by_owner.setdefault(owner, []).append(ts)
+    for owner_ts in ts_by_owner.values():
+        saw_inc = any(b > a for a, b in zip(owner_ts, owner_ts[1:]))
+        saw_dec = any(b < a for a, b in zip(owner_ts, owner_ts[1:]))
+        if saw_inc and saw_dec:
             has_out_of_order_ts = True
             break
-        previous_ts_by_owner[owner] = ts
     if has_missing_ts or has_duplicate_ts or has_out_of_order_ts:
         omissions.append("ambiguous_order")
 
-    # Sort chronologically when timestamps exist while preserving arrival order on ties.
+    # Sort chronologically when timestamps exist while tie-breaking deterministically by log_id.
     epoch_min = datetime.min.replace(tzinfo=timezone.utc)
     ordered_logs = sorted(
         raw_log_rows,
-        key=lambda row: (row[0] is None, row[0] or epoch_min, row[1]),
+        key=lambda row: (row[0] is None, row[0] or epoch_min, row[3], row[1]),
     )
 
     fragments: list[ContextFragment] = []

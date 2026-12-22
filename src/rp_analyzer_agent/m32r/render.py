@@ -172,7 +172,8 @@ def _render_discrepancy_summary(disc: Discrepancy) -> str:
     unit_suffix = f" {disc.unit}" if disc.unit else ""
 
     if disc.status == "mismatch":
-        parts = [f"目标 {disc.target_object} {field_zh}差异："]
+        header = f"目标 {disc.target_object} {field_zh}差异："
+        parts: list[str] = []
         if disc.readback_value is not None:
             parts.append(f"独立查询读回 {disc.readback_value}{unit_suffix}")
         if disc.expected_value is not None:
@@ -185,27 +186,27 @@ def _render_discrepancy_summary(disc: Discrepancy) -> str:
         if disc.first_visible_at:
             parts.append(f"首次可见于 {disc.first_visible_at}")
         parts.append("无法确认变化发生在哪一步")
-        return _clamp_summary("，".join(parts) + "。")
+        return _clamp_summary(header + "，".join(parts) + "。")
 
     if disc.status == "expectation_mismatch":
+        header = f"目标 {disc.target_object} {field_zh}测试预期不符："
         parts = [
-            f"目标 {disc.target_object} {field_zh}测试预期不符：",
             f"独立读回 {disc.readback_value}{unit_suffix} 与原腿/适用合同一致",
             f"测试预期 {disc.expected_value}{unit_suffix} 与来源冲突",
         ]
         if disc.difference is not None:
             parts.append(f"差值 {disc.difference}{unit_suffix}")
         parts.append("不能直接归因系统缺陷")
-        return _clamp_summary("，".join(parts) + "。")
+        return _clamp_summary(header + "，".join(parts) + "。")
 
     if disc.status == "assertion_only":
+        header = f"目标 {disc.target_object} {field_zh}仅见于测试断言（缺少独立查询读回）："
         parts = [
-            f"目标 {disc.target_object} {field_zh}仅见于测试断言（缺少独立查询读回）：",
             f"预期 {disc.expected_value or '未知'}{unit_suffix}",
             f"断言实测 {disc.assertion_actual or '未知'}{unit_suffix}",
             "不可将断言充当独立读回",
         ]
-        return _clamp_summary("，".join(parts) + "。")
+        return _clamp_summary(header + "，".join(parts) + "。")
 
     if disc.status == "ambiguous_target":
         return _clamp_summary(
