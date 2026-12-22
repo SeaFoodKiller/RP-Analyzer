@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from rp_analyzer_agent.adapters.reportportal.access import unique_fields
+from rp_analyzer_agent.m32r.contracts import StudyArm
 
 Alias = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,62}$")]
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")]
@@ -56,13 +57,16 @@ class Project(Identity):
     fixture_mode: bool = False
     domain_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     approved_study: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    m32r_arm: StudyArm | None = None
 
     @model_validator(mode="after")
     def check_analysis(self):
+        if self.m32r_arm is not None and (self.environment != "m32r" or not self.lab_mode):
+            raise ValueError("m32r_arm requires m32r LAB scope")
         if self.fixture_mode and (not self.domain_digest or self.lab_mode != "replay_service"):
             raise ValueError("Fixtures require isolated, domain-enabled replay")
         if self.lab_mode:
-            if (self.environment != "m32" or self.local_admin_sample or self.log_profile != "A"
+            if (self.environment not in ("m32", "m32r") or self.local_admin_sample or self.log_profile != "A"
                     or self.approved_study or not self.origin.startswith("http://127.0.0.1:")):
                 raise ValueError("LAB requires an ordinary local model-free project")
             return self
@@ -89,11 +93,16 @@ class Project(Identity):
             exclude.add("fixture_mode")
         if not self.lab_mode:
             exclude.update(("lab_mode", "domain_digest"))
+        if self.m32r_arm is None:
+            exclude.add("m32r_arm")
         if self.log_profile == "off":
             exclude.update(("log_profile", "approved_study"))
         fields = self.model_dump(exclude=exclude)
         if self.log_profile != "off":
-            fields["interpretation_version"] = "scoped-lab-v1" if self.lab_mode else "original-log-v2"
+            if self.environment == "m32r" and self.lab_mode:
+                fields["interpretation_version"] = "m32r-v1"
+            else:
+                fields["interpretation_version"] = "scoped-lab-v1" if self.lab_mode else "original-log-v2"
         return fields
 
 

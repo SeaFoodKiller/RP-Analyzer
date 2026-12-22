@@ -170,6 +170,9 @@ def interpret_authorized(ledger, project, row, result, source, *, only_local=Fal
     visible, refs, omissions = materialize(ledger, result, source)
     if not visible.fragments:
         return
+    if getattr(project, "environment", None) == "m32r" and getattr(project, "lab_mode", None):
+        from rp_analyzer_agent.m32r.workflow import attach_m32r
+        return attach_m32r(ledger, project, row, result, source, visible, refs, omissions, only_local=only_local)
     if getattr(project, "lab_mode", None):
         from .lab_analysis import attach
         return attach(ledger, project, row, result, source, visible, refs, omissions)

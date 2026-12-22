@@ -15,8 +15,9 @@ from time import monotonic_ns, time_ns
 
 OPERATIONS = {
     "investigation.execute", "admit", "resume", "resolve_attempt", "read_pages", "select_context",
-    "resolve_domain", "extract", "propose", "bind_event", "verify_claim", "check_conflict",
-    "identify_gap", "reauthorize", "project", "publish", "authorized_readback",
+    "resolve_domain", "extract", "propose", "bind_event", "verify_claim", "verify_link",
+    "compare_fields", "check_conflict", "identify_gap", "explain", "verify_explanation",
+    "reauthorize", "project", "publish", "authorized_readback",
 }
 ALIASES = {
     "investigation", "revision", "execution", "previous_execution", "subject", "target", "round",
@@ -28,11 +29,15 @@ COUNTS = {
 }
 CODES = {
     "mode": {"live_service", "replay_service", "recorded"},
+    "arm": {"R-A", "R-S", "R-B", "R-C", "R-D0", "R-D", "R-E"},
     "model_mode": {"off", "fixture", "recorded", "live"},
     "coverage": {"complete", "empty", "partial", "denied", "unread", "unknown", "timeout"},
     "topic": {"GIVE_REQUEST", "GIVE_RECEIPT", "GIVE_EXPIRED", "POSITION",
               "REQUEST_STATUS", "CCD_STATUS", "CCD_BLOCKERS"},
-    "decision": {"ACCEPT", "REJECT", "UNKNOWN", "CONFLICT", "SKIP", "WITHDRAW", "KEEP", "STOP"},
+    "decision": {
+        "ACCEPT", "REJECT", "UNKNOWN", "CONFLICT", "SKIP", "WITHDRAW", "KEEP", "STOP",
+        "DUPLICATE", "LOCAL_ONLY", "UNSUPPORTED",
+    },
     "reason": {
         "SELECTED", "DISABLED", "OUT_OF_SCOPE", "PACK_MISMATCH", "REVIEW_REQUIRED", "ACCESS_DENIED",
         "AMBIGUOUS_SCOPE", "UNBOUND_RECEIPT", "EXPLICIT_OBSERVATION", "SAME_TARGET_AND_ROUND",
@@ -43,6 +48,14 @@ CODES = {
         "OTHER_PROJECT", "PACK_INVALID", "DISPUTED", "WITHDRAWN", "CLOCK_UNCERTAIN",
         "DEADLINE_EXCEEDED", "STORAGE_ERROR", "NOT_READY", "INVALID_TARGET", "SOURCE_CHANGED",
         "ACCESS_REVOKED", "BUDGET_EXHAUSTED", "INCOMPATIBLE", "INTERNAL_ERROR", "UPSTREAM_ERROR",
+        "VERIFIED", "VERIFIED_HYPOTHESIS", "INVALID_SPAN", "PLAN_OR_NEGATION_NOT_COMPLETED",
+        "UNGROUNDED_VALUE", "SUBJECT_MISMATCH", "RECEIVER_MISMATCH", "SENDER_MISMATCH",
+        "LEG_MISMATCH", "REVISION_MISMATCH", "COLUMN_MISMATCH", "VALUE_CONFLICT",
+        "DUPLICATE_OBSERVATION", "CHRONOLOGICAL_INVERSION", "MISSING_MAPPING", "AMBIGUOUS_TARGET",
+        "AMBIGUOUS_REQUEST", "UNBOUND_RESULT_ROW", "NO_RESULT_ROWS", "ASSERTION_ONLY_NO_READBACK",
+        "INCOMPATIBLE_UNIT", "EXPECTATION_MISMATCH", "INVALID_FACT_ID", "INVALID_CONTRARY_FACT_ID",
+        "UNVERIFIED_ROOT_CAUSE", "ALTERED_FACT_VALUE", "MISSING_ASSUMPTION_OR_CHECK",
+        "MODEL_FALLBACK",
     },
     "state": {
         "CHECKING_FAILED", "PROCESSING", "COMPLETED", "SCHEDULED", "ACCEPTED", "PENDING", "EXPIRED",
@@ -57,6 +70,9 @@ CODES = {
         "observed", "request", "accepted", "expected", "actual", "confirmed", "submitted", "blocked_by",
         "gap", "conflict", "status",
         "amount", "difference", "assertion", "observation",
+        "expected_origin", "readback", "rule_derived", "discrepancy", "expectation_mismatch",
+        "assertion_only", "ambiguous_target", "missing_result", "incompatible_unit",
+        "verified_link", "hypothesis", "local_only",
     },
     "kind": {"request", "check", "transfer", "batch", "confirmation", "logs", "items", "membership"},
     "rule": {"GU-01", "GU-02", "GU-03", "GU-04", "CCD-01", "CCD-02", "CCD-03", "CCD-04"},
