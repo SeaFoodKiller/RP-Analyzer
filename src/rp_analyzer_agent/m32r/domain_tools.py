@@ -1112,6 +1112,11 @@ def run_domain_checks(
     all_conflicts = list(verified.conflicts) + list(result.extra_conflicts)
     if context.coverage == "denied":
         result.outcome = "DENIED"
+    elif context.coverage in ("changed", "invalid"):
+        result.outcome = "INVALID"
+        code = "source_changed" if context.coverage == "changed" else "invalid_coverage"
+        if code not in result.limitations:
+            result.limitations.append(code)
     elif context.coverage in ("partial", "empty", "timeout", "unavailable"):
         result.outcome = "PARTIAL" if context.coverage == "partial" else "EVIDENCE_GAP"
     elif all_conflicts or any(d.status == "conflict" for d in result.discrepancies):

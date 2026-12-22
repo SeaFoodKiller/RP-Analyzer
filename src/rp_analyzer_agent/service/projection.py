@@ -88,9 +88,17 @@ def render_saved(row: dict, project: Project, saved: dict) -> Report:
             if len(advice) > 512:
                 advice = business["next_check"][0]
                 limitations.append("additional_checks_required")
+    outcome = report["stopReason"].upper()
+    if (
+        project.environment == "m32r"
+        and business
+        and outcome == "COMPLETE"
+        and isinstance(business.get("outcome"), str)
+    ):
+        outcome = business["outcome"]
     return Report(investigation_id=ids[0], revision=ids[1], project=project.project, report_id=report_id,
                   launch_id=row["launch_id"], failed_item_id=row["failed_item_id"],
                   cutoff=instant(report["cutoff"]), committed_at=saved["committed_at"],
-                  outcome=report["stopReason"].upper(), facts=facts,
+                  outcome=outcome, facts=facts,
                   hypotheses=hypotheses, limitations=list(dict.fromkeys(limitations)),
                   next_check=advice)

@@ -44,7 +44,7 @@ def resolve_pack_rules(
     pack_digest: str | None = None,
     pack_version: str | None = None,
 ) -> tuple[Any, str | None, str | None]:
-    """Softly load Give-Up domain rules when available without hard-coupling branches."""
+    """Load independently reviewed Give-Up domain rules when ``pack_digest`` matches."""
     if pack_rules is not None:
         return pack_rules, pack_digest, pack_version
     if not pack_digest:
@@ -59,14 +59,116 @@ def resolve_pack_rules(
             continue
         mod_digest = getattr(mod, "PACK_DIGEST", None)
         mod_version = getattr(mod, "PACK_VERSION", None)
-        if mod_digest and mod_digest == pack_digest:
-            loader = getattr(mod, "load_rules", None) or getattr(mod, "active_rules", None)
-            if callable(loader):
-                return loader(pack_digest), mod_digest, pack_version or mod_version
-            rules = getattr(mod, "RULES", None)
-            if rules is not None:
-                return rules, mod_digest, pack_version or mod_version
+        if not (mod_digest and mod_digest == pack_digest):
+            continue
+        selector = getattr(mod, "select_pack_rules", None)
+        scope_cls = getattr(mod, "PackScope", None)
+        mcs_rev = getattr(mod, "MCS_REVISION", None)
+        if callable(selector) and scope_cls is not None and mcs_rev:
+            selected = selector(
+                scope_cls(
+                    environment="MCS_LAB",
+                    revision=mcs_rev,
+                    product="IF",
+                    operation="trade_give_up",
+                    authorized=True,
+                    allow_synthetic_contract=True,
+                ),
+                "*",
+                expected_digest=pack_digest,
+            )
+            if getattr(selected, "reason", None) == "SELECTED" and getattr(selected, "rules", None):
+                active_ids = {r.id for r in selected.rules}
+                mapped: dict[str, Any] = {
+                    "applicable_products": ["IF"],
+                    "give_up_request": [r for r in ("GU2R-01",) if r in active_ids],
+                    "give_up_receipt": [r for r in ("GU2R-02", "GU2R-03") if r in active_ids],
+                    "give_up_expiry": [r for r in ("GU2R-03",) if r in active_ids],
+                    "give_up_result": [r for r in ("GU2R-04", "GU2R-05", "GU2R-08") if r in active_ids],
+                    "give_up_expectation": [r for r in ("GU2R-06", "GU2R-08") if r in active_ids],
+                    "give_up_holding": [r for r in ("GU2R-07",) if r in active_ids],
+                    "default": sorted(active_ids),
+                    "_selected": selected,
+                }
+                return mapped, mod_digest, pack_version or mod_version
+            return None, mod_digest, pack_version or mod_version
+        loader = getattr(mod, "load_rules", None) or getattr(mod, "active_rules", None)
+        if callable(loader):
+            return loader(pack_digest), mod_digest, pack_version or mod_version
+        rules = getattr(mod, "RULES", None)
+        if rules is not None:
+            return rules, mod_digest, pack_version or mod_version
     return None, pack_digest, pack_version
+
+
+def rules_payload_for_arm(
+    arm: str,
+    pack_digest: str | None = None,
+) -> dict[str, Any]:
+    """Return the exact model-visible ``reference_clauses`` dict for an arm.
+
+    - ``R-B`` / ``R-D0`` / ``R-S``: always empty ``{}`` (strict B/C parity baseline).
+    - ``R-C`` / ``R-D`` / ``R-E``: approved rule meanings and evidence requirements
+      only (from ``give_up_pack.rules_for_model``), excluding examples/tests/internals.
+    """
+    if arm not in ("R-C", "R-D", "R-E"):
+        return {}
+    if not pack_digest:
+        try:
+            mod = import_module("rp_analyzer_agent.domains.clearing.give_up_pack")
+            pack_digest = getattr(mod, "PACK_DIGEST", None)
+        except ImportError:
+            return {}
+    resolved, _, _ = resolve_pack_rules(pack_digest=pack_digest)
+    if not isinstance(resolved, dict) or "_selected" not in resolved:
+        return {}
+    try:
+        mod = import_module("rp_analyzer_agent.domains.clearing.give_up_pack")
+        to_model = getattr(mod, "rules_for_model", None)
+    except ImportError:
+        return {}
+    if not callable(to_model):
+        return {}
+    items = to_model(resolved["_selected"])
+    return {
+        item["id"]: {
+            "version": item["version"],
+            "scope": item["scope"],
+            "meaning": item["meaning"],
+            "evidence": item["evidence"],
+        }
+        for item in items
+    }
+
+
+def build_frozen_facts_payload(
+    context: InvestigationContext,
+    rd_result: InvestigationResult,
+) -> dict[str, Any]:
+    """Serialize frozen verified R-D outputs into the exact schema accepted by ``build_explanation_request``."""
+    return {
+        "facts_digest": rd_result.facts_digest,
+        "target_summary": rd_result.target_summary,
+        "object_chain": list(rd_result.object_chain),
+        "first_visible_discrepancy": rd_result.first_visible_discrepancy,
+        "facts": [
+            f.model_dump(mode="json")
+            for f in rd_result.facts
+            if f.status in ("accepted", "local_only")
+        ],
+        "links": [
+            lk.model_dump(mode="json")
+            for lk in rd_result.links
+            if lk.status in ("accepted", "local_only")
+        ],
+        "discrepancies": [d.model_dump(mode="json") for d in rd_result.discrepancies],
+        "conflicts": [c.model_dump(mode="json") for c in rd_result.conflicts],
+        "gaps": [g.model_dump(mode="json") for g in rd_result.gaps],
+        "coverage": context.coverage,
+        "omissions": list(context.omissions),
+        "limitations": list(rd_result.limitations),
+        "outcome": rd_result.outcome,
+    }
 
 
 def _detect_page_gaps(pages_read: list[int], *, complete_pages: bool) -> list[str]:
@@ -429,19 +531,33 @@ def attach_m32r(
     cutoff = (result.get("report") or {}).get("cutoff")
 
     with span("select_context", arm=arm, coverage=getattr(visible, "coverage", "unknown")):
-        context = build_context_from_service(
-            visible,
-            refs,
-            omissions,
-            attempt_id=str(row.get("failed_item_id", "original")),
-            cutoff=cutoff,
-            ledger=ledger,
-        )
+        context: InvestigationContext
+        if (
+            ledger is not None
+            and hasattr(ledger, "fragments")
+            and hasattr(ledger, "journal")
+            and isinstance(result, dict)
+            and "request" in result
+            and "evidence" in result
+        ):
+            from .context import build_context_from_ledger
+
+            context, _, _ = build_context_from_ledger(ledger, result, source)
+        else:
+            context = build_context_from_service(
+                visible,
+                refs,
+                omissions,
+                attempt_id=str(row.get("failed_item_id", "original")),
+                cutoff=cutoff,
+                ledger=ledger,
+            )
         annotate(visible=len(context.fragments), total=len(context.fragments), snapshot=context.visible_digest())
 
     proposals: ProposalBundle | None = None
     explanation: ExplanationProposal | None = None
     fallback = False
+    provider_meta: dict[str, Any] = {}
 
     if arm in ("R-B", "R-C", "R-D0", "R-D", "R-E") and not only_local and not denied_owners:
         if proposal_provider is not None:
@@ -451,8 +567,7 @@ def attach_m32r(
                 proposals = None
                 fallback = True
         else:
-            # Softly check if an external M3.2-R provider hook is configured on project/adapter
-            proposals, fallback = _try_configured_proposal_provider(context, arm, project, ledger, row)
+            proposals, fallback, provider_meta = _try_configured_proposal_provider(context, arm, project, ledger, row)
 
     if arm == "R-E":
         rd_res = run_investigation(
@@ -463,8 +578,10 @@ def attach_m32r(
             pack_digest=getattr(project, "domain_digest", None),
             pack_version=pack_version,
             denied_owners=denied_owners,
+            model_meta=provider_meta or None,
             fallback=fallback,
         )
+        exp_meta: dict[str, Any] = {}
         if not only_local and not denied_owners:
             if explanation_provider is not None:
                 try:
@@ -473,7 +590,7 @@ def attach_m32r(
                     explanation = None
                     fallback = True
             else:
-                explanation = _try_configured_explanation_provider(context, rd_res, project, ledger, row)
+                explanation, exp_meta = _try_configured_explanation_provider(context, rd_res, project, ledger, row)
         inv_result = run_investigation(
             context,
             arm="R-E",
@@ -483,6 +600,7 @@ def attach_m32r(
             pack_digest=getattr(project, "domain_digest", None),
             pack_version=pack_version,
             denied_owners=denied_owners,
+            model_meta={**provider_meta, **exp_meta} or None,
             fallback=fallback,
         )
     else:
@@ -494,6 +612,7 @@ def attach_m32r(
             pack_digest=getattr(project, "domain_digest", None),
             pack_version=pack_version,
             denied_owners=denied_owners,
+            model_meta=provider_meta or None,
             fallback=fallback,
         )
 
@@ -520,20 +639,24 @@ def _try_configured_proposal_provider(
     project: Any,
     ledger: Any,
     row: dict[str, Any],
-) -> tuple[ProposalBundle | None, bool]:
-    """Softly invoke Impl-A's provider adapter ONLY if installed and explicitly enabled."""
+) -> tuple[ProposalBundle | None, bool, dict[str, Any]]:
+    """Softly invoke Impl-A's read-only recorded replay provider if configured."""
     try:
         mod = import_module("rp_analyzer_agent.m32r.provider")
     except ImportError:
-        return None, True
+        return None, True, {"replay_reason": "provider_missing"}
     fetcher = getattr(mod, "fetch_proposals", None)
     if not callable(fetcher):
-        return None, True
+        return None, True, {"replay_reason": "fetcher_missing"}
     try:
-        bundle = fetcher(context, arm=arm, project=project, ledger=ledger, row=row)
-        return bundle, bundle is None
-    except Exception:
-        return None, True
+        fetched = fetcher(context, arm=arm, project=project, ledger=ledger, row=row)
+        if isinstance(fetched, tuple) and len(fetched) == 2:
+            bundle, meta = fetched
+            meta_dict = dict(meta) if isinstance(meta, dict) else {}
+            return bundle, bundle is None, meta_dict
+        return fetched, fetched is None, {}
+    except Exception as exc:
+        return None, True, {"replay_error": type(exc).__name__}
 
 
 def _try_configured_explanation_provider(
@@ -542,16 +665,21 @@ def _try_configured_explanation_provider(
     project: Any,
     ledger: Any,
     row: dict[str, Any],
-) -> ExplanationProposal | None:
-    """Softly invoke Impl-A's explanation adapter ONLY if installed and explicitly enabled."""
+) -> tuple[ExplanationProposal | None, dict[str, Any]]:
+    """Softly invoke Impl-A's read-only recorded explanation replay provider if configured."""
     try:
         mod = import_module("rp_analyzer_agent.m32r.provider")
     except ImportError:
-        return None
+        return None, {"replay_reason": "provider_missing"}
     fetcher = getattr(mod, "fetch_explanation", None)
     if not callable(fetcher):
-        return None
+        return None, {"replay_reason": "fetcher_missing"}
     try:
-        return fetcher(context, rd_result=rd_result, project=project, ledger=ledger, row=row)
-    except Exception:
-        return None
+        fetched = fetcher(context, rd_result=rd_result, project=project, ledger=ledger, row=row)
+        if isinstance(fetched, tuple) and len(fetched) == 2:
+            exp, meta = fetched
+            meta_dict = dict(meta) if isinstance(meta, dict) else {}
+            return exp, meta_dict
+        return fetched, {}
+    except Exception as exc:
+        return None, {"replay_error": type(exc).__name__}

@@ -450,6 +450,7 @@ def project_to_business(
         decisions=result.decisions,
         facts_digest=result.facts_digest,
         outcome=result.outcome,
+        model_meta=dict(result.model_meta),
     )
     if hypothesis_claims:
         payload["hypotheses"] = hypothesis_claims

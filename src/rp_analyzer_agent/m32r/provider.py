@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 from contextlib import closing
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import sqlite3
 import threading
@@ -1605,3 +1606,175 @@ def replay_recorded_proposal(
         raise ValueError("Recorded proposal failed ProposalBundle validation") from exc
 
     return bundle, meta | {"usable": True, "replay_reason": "replayed_ok"}
+
+
+def replay_recorded_explanation(
+    packet: Mapping[str, Any],
+    expected_facts_digest: str,
+    *,
+    expected_visible_digest: str | None = None,
+) -> tuple[ExplanationProposal | None, dict[str, Any]]:
+    """Perform read-only offline replay of a recorded R-E explanation packet.
+
+    Verifies ``operation == 'explain'``, ``facts_digest``, optional
+    ``visible_digest`` and ``packet_checksum``, receipt eligibility, and strict
+    ``ExplanationProposal`` validation without ever making a network call.
+    """
+    if not isinstance(packet, Mapping):
+        raise ValueError("Recorded explanation packet must be a mapping")
+    if packet.get("operation") != "explain":
+        raise ValueError("Recorded explanation packet is not an explanation packet")
+
+    pkt_facts_digest = packet.get("facts_digest")
+    if pkt_facts_digest is not None and pkt_facts_digest != expected_facts_digest:
+        raise ValueError("Recorded explanation facts_digest mismatch")
+    if expected_visible_digest is not None and packet.get("visible_digest") != expected_visible_digest:
+        raise ValueError("Recorded explanation visible_digest mismatch")
+
+    if "packet_checksum" in packet:
+        without_checksum = {k: v for k, v in packet.items() if k != "packet_checksum"}
+        if _packet_checksum(without_checksum) != packet["packet_checksum"]:
+            raise ValueError("Recorded explanation packet_checksum mismatch")
+
+    receipt = packet.get("receipt")
+    if not isinstance(receipt, Mapping):
+        raise ValueError("Recorded explanation packet missing receipt")
+    if expected_visible_digest is not None and receipt.get("visible_digest") not in (None, expected_visible_digest):
+        raise ValueError("Receipt visible_digest disagrees with explanation packet")
+
+    meta: dict[str, Any] = {
+        "mode": "recorded_replay",
+        "live_calls": 0,
+        "explanation_call_id": receipt.get("call_id") or packet.get("call_id"),
+        "explanation_study_key": receipt.get("study_key") or packet.get("study_key"),
+        "explanation_model_version": receipt.get("model_version"),
+        "explanation_outcome": receipt.get("outcome"),
+        "explanation_reason": receipt.get("reason", ""),
+        "explanation_raw_sha256": receipt.get("raw_sha256") or packet.get("raw_sha256"),
+        "facts_digest": expected_facts_digest,
+    }
+
+    if receipt.get("halt") is True or receipt.get("outcome") not in ("OK", "PARTIAL"):
+        return None, meta | {
+            "usable": False,
+            "replay_reason": receipt.get("reason") or "ineligible_receipt",
+        }
+
+    raw_proposal = packet.get("proposal")
+    if raw_proposal is None:
+        return None, meta | {"usable": False, "replay_reason": "empty_proposal"}
+
+    try:
+        proposal = ExplanationProposal.model_validate(raw_proposal)
+    except ValidationError as exc:
+        raise ValueError("Recorded explanation failed ExplanationProposal validation") from exc
+
+    return proposal, meta | {"usable": True, "replay_reason": "replayed_ok"}
+
+
+def _load_replay_packet(env_file_var: str, env_dir_var: str, candidate_names: tuple[str, ...]) -> dict[str, Any] | None:
+    """Load an explicitly configured read-only replay packet from disk (never network)."""
+    file_path = os.environ.get(env_file_var, "").strip()
+    if file_path:
+        path = Path(file_path)
+        if not path.is_file():
+            return None
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        return loaded if isinstance(loaded, dict) else None
+    dir_path = os.environ.get(env_dir_var, "").strip()
+    if dir_path:
+        root = Path(dir_path)
+        for name in candidate_names:
+            path = root / name
+            if path.is_file():
+                loaded = json.loads(path.read_text(encoding="utf-8"))
+                return loaded if isinstance(loaded, dict) else None
+    return None
+
+
+def fetch_proposals(
+    context: InvestigationContext,
+    *,
+    arm: str,
+    project: Any,
+    ledger: Any = None,
+    row: Mapping[str, Any] | None = None,
+) -> tuple[ProposalBundle | None, dict[str, Any]]:
+    """Read-only service bridge loading a verified recorded extraction packet.
+
+    Never sends network calls from inside a service worker. Live Gemini calls
+    are dispatched strictly by the controlled provider dispatcher and sealed
+    into verified replay packets keyed by ``(visible_digest, rules_digest)``.
+    """
+    del ledger, row
+    if getattr(project, "environment", None) != "m32r" or not getattr(project, "lab_mode", None):
+        return None, {"mode": "disabled", "live_calls": 0, "replay_reason": "not_m32r_lab"}
+
+    from .workflow import rules_payload_for_arm
+
+    rules_payload = rules_payload_for_arm(arm, getattr(project, "domain_digest", None))
+    expected_visible = context.visible_digest()
+    expected_rules = canonical_digest(rules_payload)
+
+    packet = _load_replay_packet(
+        "M32R_REPLAY_PACKET",
+        "M32R_REPLAY_DIR",
+        (
+            f"{expected_visible}_{expected_rules}_{arm}.json",
+            f"{expected_visible}_{expected_rules}.json",
+            f"{expected_visible}_{arm}.json",
+            "extract.json",
+        ),
+    )
+    if packet is None:
+        return None, {
+            "mode": "none",
+            "live_calls": 0,
+            "visible_digest": expected_visible,
+            "rules_digest": expected_rules,
+            "replay_reason": "no_recorded_packet",
+        }
+    return replay_recorded_proposal(packet, expected_visible, expected_rules)
+
+
+def fetch_explanation(
+    context: InvestigationContext,
+    *,
+    rd_result: Any,
+    project: Any,
+    ledger: Any = None,
+    row: Mapping[str, Any] | None = None,
+) -> tuple[ExplanationProposal | None, dict[str, Any]]:
+    """Read-only service bridge loading a verified recorded R-E explanation packet."""
+    del ledger, row
+    if getattr(project, "environment", None) != "m32r" or not getattr(project, "lab_mode", None):
+        return None, {"mode": "disabled", "live_calls": 0, "replay_reason": "not_m32r_lab"}
+
+    from .workflow import build_frozen_facts_payload
+
+    frozen_payload = build_frozen_facts_payload(context, rd_result)
+    expected_visible = canonical_digest(frozen_payload)
+    expected_facts = getattr(rd_result, "facts_digest", "")
+
+    packet = _load_replay_packet(
+        "M32R_REPLAY_EXPLANATION_PACKET",
+        "M32R_REPLAY_DIR",
+        (
+            f"{expected_facts}_R-E.json",
+            f"{expected_visible}_R-E.json",
+            "explain.json",
+        ),
+    )
+    if packet is None:
+        return None, {
+            "mode": "none",
+            "live_calls": 0,
+            "facts_digest": expected_facts,
+            "visible_digest": expected_visible,
+            "replay_reason": "no_recorded_explanation",
+        }
+    return replay_recorded_explanation(
+        packet,
+        expected_facts,
+        expected_visible_digest=expected_visible,
+    )
