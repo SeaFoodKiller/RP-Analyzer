@@ -261,7 +261,7 @@ def test_render_saved_reflects_m32r_business_outcome_without_changing_m30():
         reader_id="m32rreader",
         credential_ref="M32R_READER_TOKEN",
         environment="m32r",
-        log_profile="B",
+        log_profile="A",
         lab_mode="replay_service",
         m32r_arm="R-D",
     )

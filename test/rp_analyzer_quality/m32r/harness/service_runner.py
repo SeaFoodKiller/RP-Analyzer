@@ -144,6 +144,8 @@ def build_service_config(
     binding_id: str = "binding_m32r_replay",
     lab_mode: str | None = "replay_service",
     log_profile: str = "A",
+    environment: str | None = None,
+    m32r_arm: str | None = None,
     domain_digest: str | None = None,
     fixture_mode: bool = False,
     project_enabled: bool = True,
@@ -156,13 +158,14 @@ def build_service_config(
     dashboard_token: str | None = None,
 ) -> tuple[dict, dict[str, str]]:
     """Build ANALYZER_CONFIG registry dict and isolated environment secrets."""
+    resolved_env = environment or ("m32r" if m32r_arm else ("m32" if lab_mode else "lab"))
     project = dict(
         project=project_alias,
         binding_id=binding_id,
         reader_id=reader_id,
         credential_ref="M32R_RP_READER",
         instance="m32r-replay-rp",
-        environment="m32" if lab_mode else "lab",
+        environment=resolved_env,
         rp_project=rp_project,
         origin=origin,
         enabled=project_enabled,
@@ -170,6 +173,8 @@ def build_service_config(
     )
     if lab_mode is not None:
         project["lab_mode"] = lab_mode
+    if m32r_arm is not None:
+        project["m32r_arm"] = m32r_arm
     if domain_digest is not None:
         project["domain_digest"] = domain_digest
     if fixture_mode:
@@ -378,6 +383,7 @@ def verify_service_publication(
         report_version=saved["report_id"],
         checksum=saved["checksum"],
         published=rendered,
+        business=saved["result"].get("business"),
         readback_first=first.json(),
         readback_second=second.json(),
         audit_report_ok=report_ok,
@@ -615,10 +621,12 @@ def run_service_trial(
         report_version=pub["report_version"],
         checksum=pub["checksum"],
         published=pub["published"],
+        business=pub["business"],
         readback=pub["readback_second"],
         audit_report_ok=pub["audit_report_ok"],
         view_checks=pub["view_checks"],
         visible=spool["visible"] if spool else None,
+        spool=spool,
         multipage=multipage,
         observations=observations,
         events=events_seen,

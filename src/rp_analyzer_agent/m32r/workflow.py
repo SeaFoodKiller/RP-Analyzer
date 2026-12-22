@@ -12,6 +12,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from importlib import import_module
+import json
+import os
+from pathlib import Path
 import re
 from typing import Any
 
@@ -633,7 +636,77 @@ def attach_m32r(
         )
 
     result["business"] = business
+    _write_m32r_audit(
+        row=row,
+        context=context,
+        inv_result=inv_result,
+        proposals=proposals,
+        explanation=explanation,
+        business=business,
+    )
     return inv_result
+
+
+def _write_m32r_audit(
+    *,
+    row: dict[str, Any],
+    context: InvestigationContext,
+    inv_result: InvestigationResult,
+    proposals: ProposalBundle | None,
+    explanation: ExplanationProposal | None,
+    business: dict[str, Any],
+) -> None:
+    """Opt-in local synthetic lab audit spool (0700 dir only; never in default mode)."""
+    directory = os.getenv("M32_AUDIT_DIR")
+    execution = str(row.get("execution", ""))
+    if not directory or not re.fullmatch(r"[a-f0-9]{32}", execution):
+        return
+    root = Path(directory)
+    try:
+        if not root.is_absolute() or (root.stat().st_mode & 0o077):
+            return
+    except OSError:
+        return
+    ref_map = context.ref_map()
+    visible_payload = {
+        "scenario": context.scenario,
+        "coverage": context.coverage,
+        "fragments": [
+            {"ref": ref_map.get(f.ref, f.ref), "kind": f.kind, "text": f.text}
+            for f in context.fragments
+        ],
+    }
+    payload = {
+        "visible": visible_payload,
+        "visible_digest": context.visible_digest(),
+        "arm": inv_result.arm,
+        "facts_digest": inv_result.facts_digest,
+        "outcome": inv_result.outcome,
+        "fallback": inv_result.fallback,
+        "model_meta": dict(inv_result.model_meta),
+        "raw_proposals": proposals.model_dump(mode="json") if proposals is not None else None,
+        "raw_explanation": explanation.model_dump(mode="json") if explanation is not None else None,
+        "verified": {
+            "target_summary": inv_result.target_summary,
+            "object_chain": list(inv_result.object_chain),
+            "first_visible_discrepancy": inv_result.first_visible_discrepancy,
+            "facts": [f.model_dump(mode="json") for f in inv_result.facts],
+            "links": [lk.model_dump(mode="json") for lk in inv_result.links],
+            "discrepancies": [d.model_dump(mode="json") for d in inv_result.discrepancies],
+            "conflicts": [c.model_dump(mode="json") for c in inv_result.conflicts],
+            "gaps": [g.model_dump(mode="json") for g in inv_result.gaps],
+            "hypotheses": [h.model_dump(mode="json") for h in inv_result.hypotheses],
+            "next_check": inv_result.next_check,
+            "limitations": list(inv_result.limitations),
+        },
+        "pre_projection": business.get("facts", []),
+        "pre_projection_hypotheses": business.get("hypotheses", []),
+        "decisions": inv_result.decisions,
+    }
+    target = root / f"{execution}.json"
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(target)
 
 
 def _try_configured_proposal_provider(
