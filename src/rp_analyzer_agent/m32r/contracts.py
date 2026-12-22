@@ -164,10 +164,10 @@ class FieldObservation(FrozenContract):
     """Typed atomic field value with unit separated from value and explicit role."""
 
     name: str = Field(min_length=1, max_length=64)
-    value: str | None = Field(default=None, max_length=128)
+    value: str | None = Field(default=None, max_length=256)
     unit: str | None = Field(default=None, max_length=32)
     role: FieldRole = "observed"
-    source_role: str | None = Field(default=None, max_length=64)
+    source_role: str | None = Field(default=None, max_length=96)
     evidence: list[SpanRef] = Field(default_factory=list, max_length=8)
 
 
@@ -202,9 +202,9 @@ class ProposedLink(FrozenContract):
 class ProposalBundle(FrozenContract):
     """Structured proposals emitted by R-B/R-C model or fixed test controls."""
 
-    events: list[ProposedEvent] = Field(default_factory=list, max_length=64)
-    links: list[ProposedLink] = Field(default_factory=list, max_length=64)
-    notes: list[str] = Field(default_factory=list, max_length=16)
+    events: list[ProposedEvent] = Field(default_factory=list, max_length=128)
+    links: list[ProposedLink] = Field(default_factory=list, max_length=128)
+    notes: list[str] = Field(default_factory=list, max_length=32)
 
 
 class VerifiedFact(FrozenContract):

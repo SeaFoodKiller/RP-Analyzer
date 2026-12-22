@@ -493,16 +493,25 @@ def parse_extraction_envelope(
                 if field_quotes and not field_spans:
                     # Drop ungrounded field whose own citations failed or were ambiguous.
                     continue
-                parsed_fields.append(
-                    FieldObservation(
-                        name=raw_field["name"],
-                        value=raw_field["value"],
-                        unit=raw_field["unit"],
-                        role=raw_field["role"],
-                        source_role=raw_field["source_role"],
-                        evidence=field_spans,
+                try:
+                    parsed_fields.append(
+                        FieldObservation(
+                            name=raw_field["name"],
+                            value=raw_field["value"],
+                            unit=raw_field["unit"],
+                            role=raw_field["role"],
+                            source_role=raw_field["source_role"],
+                            evidence=field_spans[:8],
+                        )
                     )
-                )
+                except ValidationError:
+                    unresolved.append(
+                        {
+                            "scope": f"event:{event_id}:field:{raw_field.get('name', f_index)}",
+                            "reason": "field_dropped_validation",
+                        }
+                    )
+                    continue
 
             event_quotes = raw_event["evidence"]
             if not isinstance(event_quotes, list) or not event_quotes:
@@ -523,21 +532,31 @@ def parse_extraction_envelope(
                 )
                 continue
 
-            events.append(
-                ProposedEvent(
-                    event_id=event_id,
-                    kind=raw_event["kind"],
-                    object_ids=object_ids,
-                    fields=parsed_fields,
-                    event_time=raw_event["event_time"],
-                    observed_at=raw_event["observed_at"],
-                    business_date=raw_event["business_date"],
-                    expiry_date=raw_event["expiry_date"],
-                    revision=raw_event["revision"],
-                    check_number=raw_event["check_number"],
-                    evidence=event_spans,
+            try:
+                events.append(
+                    ProposedEvent(
+                        event_id=event_id,
+                        kind=raw_event["kind"],
+                        object_ids=object_ids,
+                        fields=parsed_fields[:32],
+                        event_time=raw_event["event_time"],
+                        observed_at=raw_event["observed_at"],
+                        business_date=raw_event["business_date"],
+                        expiry_date=raw_event["expiry_date"],
+                        revision=raw_event["revision"],
+                        check_number=raw_event["check_number"],
+                        evidence=event_spans[:8],
+                    )
                 )
-            )
+            except ValidationError:
+                unresolved.append(
+                    {
+                        "scope": f"event:{event_id}",
+                        "index": index,
+                        "reason": "event_dropped_validation",
+                    }
+                )
+                continue
 
         for index, raw_link in enumerate(raw_links):
             if not isinstance(raw_link, dict) or set(raw_link.keys()) != _EXTRACTION_LINK_KEYS:
@@ -564,20 +583,30 @@ def parse_extraction_envelope(
                 )
                 continue
 
-            links.append(
-                ProposedLink(
-                    link_id=link_id,
-                    from_event=raw_link["from_event"],
-                    to_event=raw_link["to_event"],
-                    relation=raw_link["relation"],
-                    evidence=link_spans,
-                    alternatives=raw_link["alternatives"],
-                    missing_keys=raw_link["missing_keys"],
+            try:
+                links.append(
+                    ProposedLink(
+                        link_id=link_id,
+                        from_event=raw_link["from_event"],
+                        to_event=raw_link["to_event"],
+                        relation=raw_link["relation"],
+                        evidence=link_spans[:8],
+                        alternatives=raw_link["alternatives"][:16],
+                        missing_keys=raw_link["missing_keys"][:16],
+                    )
                 )
-            )
+            except ValidationError:
+                unresolved.append(
+                    {
+                        "scope": f"link:{link_id}",
+                        "index": index,
+                        "reason": "link_dropped_validation",
+                    }
+                )
+                continue
 
         bundle: ProposalBundle | None = (
-            ProposalBundle(events=events, links=links, notes=raw_notes)
+            ProposalBundle(events=events[:128], links=links[:128], notes=raw_notes[:32])
             if (events or links)
             else None
         )

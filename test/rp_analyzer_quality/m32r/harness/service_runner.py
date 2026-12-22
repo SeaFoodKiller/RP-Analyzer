@@ -853,6 +853,9 @@ def run_live_rp_trial(
     lab_dir: Path = DEFAULT_LAB_DIR,
     domain_digest: str | None = DEFAULT_PACK_DIGEST,
     mcs_port: int = DEFAULT_MCS_PORT,
+    environment: str | None = None,
+    m32r_arm: str | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> dict:
     """Submit a live local RP captured attempt after proving MCS is stopped, using isolated PG 18.6."""
     mcs_proof = assert_mcs_stopped(port=mcs_port)
@@ -881,6 +884,7 @@ def run_live_rp_trial(
 
     sent_groups = json.loads((run_dir / "sent-1.json").read_bytes())
     sent_lines = [line for group in sent_groups for line in group]
+    resolved_env = environment or ("m32r" if m32r_arm else binding["environment"])
     target = ReplayAttempt(
         example=run_dir.name,
         lines=sent_lines,
@@ -888,7 +892,7 @@ def run_live_rp_trial(
         failed_item_id=readback_receipt["failed_item_id"],
         launch_uuid=readback_receipt["launch_uuid"],
         item_uuid=readback_receipt["item_uuid"],
-        environment=binding["environment"],
+        environment=resolved_env,
     )
     reader_token = reader_key_path.read_text(encoding="utf-8").strip()
     registry, env_secrets = build_service_config(
@@ -899,6 +903,8 @@ def run_live_rp_trial(
         binding_id=binding["binding_id"],
         lab_mode="live_service",
         log_profile="A",
+        environment=resolved_env,
+        m32r_arm=m32r_arm,
         domain_digest=domain_digest,
         rp_token=reader_token,
     )
@@ -916,7 +922,7 @@ def run_live_rp_trial(
             db,
             target,
             registry_path=reg_path,
-            env_vars=pg_env | env_secrets,
+            env_vars=pg_env | env_secrets | (extra_env or {}),
             trial_dir=out_dir / "trial",
             project_alias=binding["project"],
             verify_complete=False,

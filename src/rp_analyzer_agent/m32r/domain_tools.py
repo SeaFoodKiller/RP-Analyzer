@@ -425,7 +425,25 @@ def _run_give_up_checks(
         empty_rbs = [
             r for r in rb_recs if any(f.name == "row_count" and f.value == "0" for f in r.event.fields)
         ]
-        non_empty_rbs = [r for r in rb_recs if r not in empty_rbs]
+        raw_non_empty_rbs = [r for r in rb_recs if r not in empty_rbs]
+        # Collapse deterministic + model duplicate readbacks pointing to the exact same overlapping log row
+        non_empty_rbs: list[VerifiedEventRecord] = []
+        for rec in raw_non_empty_rbs:
+            rec_fmap = _event_field_map(rec)
+            merged = False
+            for existing in non_empty_rbs:
+                ex_fmap = _event_field_map(existing)
+                spans_overlap = any(
+                    a.ref == b.ref and not (a.end <= b.start or b.end <= a.start)
+                    for a in rec.event.evidence
+                    for b in existing.event.evidence
+                )
+                shared = set(rec_fmap) & set(ex_fmap)
+                if spans_overlap and shared and all(rec_fmap[k][0] == ex_fmap[k][0] for k in shared):
+                    merged = True
+                    break
+            if not merged:
+                non_empty_rbs.append(rec)
 
         # Case 3a: Explicit 0 rows returned
         if empty_rbs and not non_empty_rbs:

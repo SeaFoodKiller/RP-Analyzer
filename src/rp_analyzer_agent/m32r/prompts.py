@@ -24,11 +24,11 @@ from .contracts import (
 )
 
 DEFAULT_MODEL = "gemini-3.8-flash"
-DEFAULT_TIMEOUT_SECONDS = 60
+DEFAULT_TIMEOUT_SECONDS = 120
 
 DEFAULT_GENERATION_CONFIG: dict[str, Any] = {
     "temperature": 0.0,
-    "maxOutputTokens": 4096,
+    "maxOutputTokens": 16384,
     "responseMimeType": "application/json",
     "thinkingConfig": {"thinking_level": "LOW"},
 }
@@ -110,6 +110,11 @@ missing facts, calculate differences or return internal reasoning.
 Cite exact contiguous, uniquely locatable quotes from the supplied fragment
 text using each fragment's ref (or "scenario" for the scenario title). Do not
 cite an ambiguous repeated substring when a longer unique quote is available.
+Keep each quote concise and single-line whenever unique; for multi-row tables,
+cite the header line and the specific row line as two separate evidence objects
+instead of omitting intermediate lines inside one quote. Classify Take-Up
+instructions/plans as kind "plan" (reserve kind "request" for Give-Up requests
+and kind "novation" for initial clearing trades returned at Novation).
 Keep units separate from numeric values and represent object_ids as exact
 key/value pairs. Return only the requested JSON object."""
 

@@ -1472,9 +1472,9 @@ def _evaluate_link_constraints(
         return "local_only", "AMBIGUOUS_TARGET", list(link.alternatives), list(link.missing_keys or ["unique_key"])
 
     if rel == "selected_leg":
-        # Allow (selection -> novation) or (novation -> selection)
+        # Allow (selection -> novation/source-readback) or (novation -> selection)
         kinds = {src.kind, dst.kind}
-        if not (kinds <= {"selection", "novation"} and "novation" in kinds):
+        if not (kinds <= {"selection", "novation", "readback"} and "selection" in kinds):
             return "rejected", "INCOMPATIBLE_EVENT_KIND", [], []
         return _check_leg_compatibility(src, dst)
 
@@ -1516,23 +1516,25 @@ def _evaluate_link_constraints(
             t_req = _parse_hhmmss(dst.event_time)
             if t_rcp is not None and t_req is not None and t_rcp < t_req:
                 return "conflict", "CHRONOLOGICAL_INVERSION", [], []
-        # Uniqueness: multiple distinct registrations with same request_id and different attributes
+        # Uniqueness: only flag AMBIGUOUS_REQUEST when two requests for the same request_id
+        # specify explicitly contradicting non-empty trade/leg/sender/receiver attributes.
         if d_req:
             same_id_reqs = [
                 rec
                 for rec in outcome.events.values()
                 if rec.event.kind == "request" and rec.event.object_ids.get("request_id") == d_req
             ]
-            distinct_attrs = {
-                (
-                    r.event.object_ids.get("trade", ""),
-                    r.event.object_ids.get("leg", ""),
-                    r.event.object_ids.get("sender", ""),
-                    r.event.object_ids.get("receiver", ""),
-                )
-                for r in same_id_reqs
-            }
-            if len(distinct_attrs) > 1:
+            has_contradiction = False
+            for attr_key in ("trade", "leg", "sender", "receiver"):
+                non_empty_vals = {
+                    r.event.object_ids[attr_key]
+                    for r in same_id_reqs
+                    if r.event.object_ids.get(attr_key)
+                }
+                if len(non_empty_vals) > 1:
+                    has_contradiction = True
+                    break
+            if has_contradiction:
                 return "local_only", "AMBIGUOUS_REQUEST", [r.event_id for r in same_id_reqs], ["unique_request"]
         return "accepted", "VERIFIED", [], []
 
@@ -1570,31 +1572,75 @@ def _evaluate_link_constraints(
             if receipt_revs and src.revision not in receipt_revs:
                 return "rejected", "REVISION_MISMATCH", [], ["matching_revision"]
 
-        # Ambiguity check: multiple distinct non-empty readback rows bound to the same request without unique key
+        # Ambiguity check: multiple genuinely distinct non-empty post-request readback rows
+        # bound to the same request without unique key (deduplicate det+model agreement on same row!)
         if d_req:
-            matching_rbs = [
-                rec
-                for rec in outcome.events.values()
-                if rec.event.kind == "readback"
-                and not any(f.name == "row_count" and f.value == "0" for f in rec.event.fields)
-                and (
+            req_t = _parse_hhmmss(dst.event_time)
+            matching_rbs = []
+            for rec in outcome.events.values():
+                if rec.event.kind != "readback":
+                    continue
+                if any(f.name == "row_count" and f.value == "0" for f in rec.event.fields):
+                    continue
+                # Exclude pre-request rev 1 source legs (e.g. Novation table tagged as readback)
+                rb_t = _parse_hhmmss(rec.event.event_time)
+                if (
+                    rec.event.object_ids.get("request_id") != d_req
+                    and rec.event.revision == "1"
+                    and dst.revision == "1"
+                    and req_t is not None
+                    and rb_t is not None
+                    and rb_t < req_t
+                ):
+                    continue
+                if (
                     rec.event.object_ids.get("request_id") == d_req
                     or _readback_anchors_request_leg(rec.event, dst)
-                )
-            ]
-            # Check if there are multiple readback rows for the same request
-            if len(matching_rbs) > 1:
-                # If all rows have identical primary key (duplicate key) or lack unique disambiguation -> ambiguous!
+                ):
+                    matching_rbs.append(rec)
+
+            # Group matching readbacks by (fragment ref set, distinguishing field values)
+            # so deterministic + model extraction of the EXACT SAME log row never creates false ambiguity.
+            distinct_rows: list[VerifiedEventRecord] = []
+            for rec in matching_rbs:
+                rec_refs = frozenset(sp.ref for sp in rec.event.evidence)
+                rec_vals = {
+                    _canonical_field_name(f.name): _normalize_field_value(_canonical_field_name(f.name), f.value)
+                    for f in rec.event.fields
+                    if f.value is not None and _canonical_field_name(f.name) in ("account", "series", "side", "lots", "price")
+                }
+                merged = False
+                for existing in distinct_rows:
+                    ex_refs = frozenset(sp.ref for sp in existing.event.evidence)
+                    ex_vals = {
+                        _canonical_field_name(f.name): _normalize_field_value(_canonical_field_name(f.name), f.value)
+                        for f in existing.event.fields
+                        if f.value is not None and _canonical_field_name(f.name) in ("account", "series", "side", "lots", "price")
+                    }
+                    shared_keys = set(rec_vals) & set(ex_vals)
+                    # Same fragment AND overlapping values agree AND spans overlap (same line/row)
+                    spans_overlap = any(
+                        a.ref == b.ref and not (a.end <= b.start or b.end <= a.start)
+                        for a in rec.event.evidence
+                        for b in existing.event.evidence
+                    )
+                    if (rec_refs & ex_refs) and spans_overlap and shared_keys and all(rec_vals[k] == ex_vals[k] for k in shared_keys):
+                        merged = True
+                        break
+                if not merged:
+                    distinct_rows.append(rec)
+
+            if len(distinct_rows) > 1:
                 return (
                     "local_only",
                     "AMBIGUOUS_TARGET",
-                    [r.event_id for r in matching_rbs],
+                    [r.event_id for r in distinct_rows],
                     ["unique_result_row"],
                 )
         return "accepted", "VERIFIED", [], []
 
     if rel == "result_revision_of":
-        if src.kind != "readback" or dst.kind not in ("novation", "selection"):
+        if src.kind != "readback" or dst.kind not in ("novation", "selection", "readback"):
             return "rejected", "INCOMPATIBLE_EVENT_KIND", [], []
         # Check explicit source mapping (`来源 T17/L rev 1`, `linked to CT1`, or explicit prose link in spans)
         src_tr = src.object_ids.get("source_trade")
@@ -1685,7 +1731,7 @@ def _evaluate_link_constraints(
         return "accepted", "VERIFIED", [], []
 
     if rel == "expectation_from_leg":
-        if src.kind not in ("selection", "assertion") or dst.kind not in ("novation", "selection"):
+        if src.kind not in ("selection", "assertion") or dst.kind not in ("novation", "selection", "readback"):
             return "rejected", "INCOMPATIBLE_EVENT_KIND", [], []
         return _check_leg_compatibility(src, dst)
 

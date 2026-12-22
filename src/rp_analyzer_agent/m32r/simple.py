@@ -54,7 +54,10 @@ _REV_RE = re.compile(
     r"(?:\brev(?:ision)?\s*[:：=]?\s*(\d+)\b|第\s*(\d+)\s*版)",
     re.I,
 )
-_ACCOUNT_RE = re.compile(r"(?:\baccount|\bacct|账户)\s*[:：=]?\s*([A-Za-z0-9_-]+)", re.I)
+_ACCOUNT_RE = re.compile(
+    r"(?:\baccount|\bacct|账户)\s*[:：=]?\s*(?!expected\b|actual\b|observed\b|status\b|field\b|from\b|to\b)([A-Za-z0-9_-]+)",
+    re.I,
+)
 _SERIES_RE = re.compile(
     r"(?:\bseries|\bcontract|(?:[A-Z]{2,6}\s*)?合约)\s*[:：=]?\s*([A-Z][A-Z0-9_-]+)",
     re.I,
@@ -94,32 +97,39 @@ _CCD_HEADER_RE = re.compile(
     r"\bCCD\s+([A-Z]\d+)\s+(?:rev(?:ision)?\s*[:：=]?\s*(\d+))",
     re.I,
 )
-_CCD_TARGET_RE = re.compile(r"(?:目标|target)\s*[:：=]?\s*([A-Z]{2,6})\b", re.I)
+_CCD_TARGET_RE = re.compile(r"(?:目标|target|监测范围|scope)\s*[:：=]?\s*([A-Z]{2,6}(?:-[A-Z0-9]{2,8})?)\b", re.I)
 _CHECK_NUM_RE = re.compile(r"(?:\bcheck\s*#?\s*(\d+)|第\s*(\d+)\s*轮|#(\d+))", re.I)
 _BLOCKERS_RE = re.compile(
-    r"(?:([A-Z]\d+)\s*/\s*)?([A-Z]{2,6})\s+check\s*#?(\d+)\s*[—–-]\s*blockers?\s*[:：]\s*(.+)$",
+    r"(?:([A-Z]\d+)\s*/\s*)?([A-Z]{2,6}(?:-[A-Z0-9]{2,8})?)\s+check\s*#?(\d+)\s*[—–-]\s*blockers?\s*[:：]\s*(.+)$",
     re.I,
 )
+_INLINE_BLOCKERS_RE = re.compile(r"\(\s*blockers?\s*[:：]\s*([^)]+)\)", re.I)
 _SOURCE_RESULT_MAPPING_RE = re.compile(
     r"来源\s*([A-Z][A-Z0-9_-]*\d+)/([A-Za-z0-9]+)(?:\s*(?:rev(?:ision)?\s*[:：=]?\s*|第\s*)(\d+)\s*版?)?"
     r".*?结果\s*([A-Z][A-Z0-9_-]*\d+)/([A-Za-z0-9]+)(?:\s*(?:rev(?:ision)?\s*[:：=]?\s*|第\s*)(\d+)\s*版?)?",
     re.I,
 )
-_ROW_COUNT_RE = re.compile(r"(?:返回|returned)\s*(\d+)\s*(?:行|rows?)", re.I)
+_EN_COLON_SOURCE_RESULT_RE = re.compile(
+    r"\bsource\s+([A-Z]\d+:[A-Z0-9]+(?::\d+)?)(?:\s+rev(?:ision)?\s*(\d+))?"
+    r"\s*(?:->|→)\s*result\s+([A-Z]\d+:[A-Z0-9]+(?::\d+)?)(?:\s+rev(?:ision)?\s*(\d+))?",
+    re.I,
+)
+_ROW_COUNT_RE = re.compile(r"(?:返回|returned)\s*(\d+)\s*(?:行|rows?|\(s\))", re.I)
 _EXP_ACT_EN_RE = re.compile(
-    r"expected\s+([A-Za-z0-9_.+-]+)(?:\s*(lots?|手|张|points?|pts?|点|USD|HKD|CNY|RMB))?"
-    r"\s*,?\s*actual\s+([A-Za-z0-9_.+-]+)(?:\s*(lots?|手|张|points?|pts?|点|USD|HKD|CNY|RMB))?",
+    r"expected\s+([A-Za-z0-9_+-]+(?:\.[0-9]+)?)(?:\s*(lots?|手|张|contracts?|points?|pts?|点|USD|HKD|CNY|RMB))?"
+    r"(?:\s*\([^)]*(?:\([^)]*\)[^)]*)*\))?"
+    r"\s*,?\s*(?:actual|observed)\s+([A-Za-z0-9_+-]+(?:\.[0-9]+)?)(?:\s*(lots?|手|张|contracts?|points?|pts?|点|USD|HKD|CNY|RMB))?",
     re.I,
 )
 _EXP_ACT_ZH_RE = re.compile(
-    r"(数量|价格|账户|合约|方向|状态)?\s*(?:应为|预期(?:为)?)\s*([A-Za-z0-9_.+-]+)\s*(lots?|手|张|points?|pts?|点|USD|HKD|CNY|RMB)?"
-    r"\s*[，,;；]?\s*(?:实测|实际(?:为)?)\s*([A-Za-z0-9_.+-]+)\s*(lots?|手|张|points?|pts?|点|USD|HKD|CNY|RMB)?",
+    r"(数量|价格|账户|合约|方向|状态)?\s*(?:应为|预期(?:为)?)\s*([A-Za-z0-9_+-]+(?:\.[0-9]+)?)\s*(lots?|手|张|points?|pts?|点|USD|HKD|CNY|RMB)?"
+    r"\s*[，,;；]?\s*(?:实测|实际(?:为)?)\s*([A-Za-z0-9_+-]+(?:\.[0-9]+)?)\s*(lots?|手|张|points?|pts?|点|USD|HKD|CNY|RMB)?",
     re.I,
 )
 _PLAN_PREFIX_RE = re.compile(r"^\s*(?:plan\s*:|计划\s*[:：]|todo\s*:|下一步计划\s*[:：])", re.I)
 _EXP_ORIGIN_RE = re.compile(
-    r"(?:预期(?:数量|价格|值)?(?:取|源自|来自)(?:该行|原腿)?|expected\s+(?:quantity|lots|price)?\s*from)"
-    r"[^\n。.;；]*?([+-]?\d+(?:\.\d+)?)\s*(lots?|手|张|points?|pts?|点|USD|HKD|CNY|RMB)?",
+    r"(?:预期(数量|价格|值)?(?:取|源自|来自)(?:该行|原腿)?|expected\s+(quantity|lots|price)?\s*from)"
+    r"[^\n。.;；]*?(?<![A-Za-z0-9_:])([+-]?\d+(?:\.\d+)?)\s*(lots?|手|张|contracts?|points?|pts?|点|USD|HKD|CNY|RMB)(?![A-Za-z0-9_])",
     re.I,
 )
 
@@ -592,16 +602,18 @@ def _try_parse_ccd_segment(
             evidence=ev_spans,
         )
 
-    # Match CCD subject (IF/FO or declared ccd_target, or product code preceding `check #N` / batch status)
+    # Match CCD subject (hyphenated or simple product code preceding `check #N` or declared target)
     if re.search(r"give[- ]?up|novation|成交转出|clearing\s+trade|合约", segment, re.I):
         return None
-    allowed_targets = {"IF", "FO"}
-    if state.ccd_target:
-        allowed_targets.add(state.ccd_target)
-    subj_match = re.search(r"\b(" + "|".join(sorted(allowed_targets, key=len, reverse=True)) + r")\b", segment)
+    subj_match = re.search(r"\b([A-Z]{2,6}(?:-[A-Z0-9]{2,8})?)\s+check\s*#?\d+", segment)
     if not subj_match:
-        # Also allow arbitrary uppercase product code explicitly followed by `check #N`
-        subj_match = re.search(r"\b([A-Z]{2,6})\s+check\s*#?\d+", segment)
+        allowed_targets = {"IF", "FO"}
+        if state.ccd_target:
+            allowed_targets.add(state.ccd_target)
+        subj_match = re.search(
+            r"(?<![A-Za-z0-9-])(" + "|".join(sorted(allowed_targets, key=len, reverse=True)) + r")(?![A-Za-z0-9-])",
+            segment,
+        )
     if not subj_match:
         return None
     target = subj_match.group(1).upper()
@@ -613,6 +625,27 @@ def _try_parse_ccd_segment(
     obj_ids = {"target": target}
     if state.ccd_cycle:
         obj_ids["cycle"] = state.ccd_cycle
+
+    # Also capture inline parenthetical blockers `(blockers: TIME, FO-SEP:SCHEDULED)` as a companion event
+    if ibm := _INLINE_BLOCKERS_RE.search(segment):
+        raw_items = ibm.group(1).strip().rstrip(".。")
+        items = [x.strip() for x in raw_items.split(",") if x.strip()]
+        if items and check_num is not None:
+            state.events.append(
+                ProposedEvent(
+                    event_id=state.next_id("ccd_blk"),
+                    kind="batch_blockers",
+                    object_ids=dict(obj_ids),
+                    fields=[FieldObservation(name="blocker", value=it, role="observed", evidence=[span]) for it in items],
+                    event_time=ev_time,
+                    observed_at=ingested_at,
+                    business_date=state.business_date,
+                    expiry_date=state.expiry_date,
+                    revision=state.ccd_revision,
+                    check_number=check_num,
+                    evidence=list(ev_spans),
+                )
+            )
 
     # CCD assertion: `expected X actual Y`
     if am := _EXP_ACT_EN_RE.search(segment):
@@ -775,9 +808,27 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
             if inline_fields:
                 obj_ids = dict(q.source_ids)
                 obj_ids.update(q.result_ids)
-                obj_ids.update(inline_ids)
-                if q.request_id:
+                row_rev: str | None = q.result_rev
+                if m_en := _EN_COLON_SOURCE_RESULT_RE.search(text):
+                    src_leg, src_rv, res_leg, res_rv = m_en.group(1), m_en.group(2), m_en.group(3), m_en.group(4)
+                    obj_ids["source_trade"] = src_leg.split(":")[0]
+                    obj_ids["source_leg"] = src_leg
+                    if src_rv:
+                        obj_ids["source_rev"] = src_rv
+                    obj_ids["trade"] = res_leg.split(":")[0]
+                    obj_ids["leg"] = res_leg
+                    if res_rv:
+                        row_rev = res_rv
+                else:
+                    row_ids, extracted_rev = _extract_trade_leg_rev(text)
+                    obj_ids.update({k: v for k, v in row_ids.items() if k not in obj_ids})
+                    if extracted_rev is not None:
+                        row_rev = extracted_rev
+                if rm := _REQUEST_ID_RE.search(text):
+                    obj_ids["request_id"] = rm.group(1)
+                elif q.request_id:
                     obj_ids["request_id"] = q.request_id
+                obj_ids.update(inline_ids)
                 state.events.append(
                     ProposedEvent(
                         event_id=state.next_id("readback"),
@@ -788,7 +839,7 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
                         observed_at=line.ingested_at,
                         business_date=state.business_date,
                         expiry_date=state.expiry_date,
-                        revision=q.result_rev,
+                        revision=row_rev,
                         evidence=spans,
                     )
                 )
@@ -860,7 +911,7 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
     if (
         re.search(r"\bGIVE_EXPIRED\b", text)
         or (
-            re.search(r"收市|期末查询|closing\s+query", text, re.I)
+            re.search(r"收市|期末查询|closing\s+query|end-of-day\s+close", text, re.I)
             and re.search(r"\bEXPIRED\b", text)
         )
     ):
@@ -949,8 +1000,8 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
             )
             return
 
-    # 9. Explicit Take-Up request (instruction/plan, NOT decision confirmation!)
-    if re.search(r"\bTake-Up\s+request\b", text, re.I):
+    # 9. Explicit Take-Up request / instruction (instruction/plan, NOT decision confirmation!)
+    if re.search(r"\bTake-Up\s+(?:request|instruction)\b", text, re.I):
         obj_ids = {}
         if rm := _REQUEST_ID_RE.search(text):
             obj_ids["request_id"] = rm.group(1)
@@ -984,8 +1035,12 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
         )
         return
 
-    # 10. Explicit Result Query intro (`10:10 查询 G1 结果，返回 1 行，来源 T17/L rev 1，结果 T17/L rev 2。`)
-    if re.search(r"查询\s*[GK]\d+\s*结果|查询结果.*返回\s*\d+\s*行|Result\s+query", text, re.I):
+    # 10. Explicit Result Query intro (`10:10 查询 G1 结果...` or `10:10 Query G1 result...` / `Clearing query returned...`)
+    if re.search(
+        r"查询\s*[GK]\d+\s*结果|查询结果.*返回\s*\d+\s*行|Result\s+query|Query\s+[GK]\d+\s+result|Query\s+clearing\s+(?:result|positions)|Clearing\s+query\s+returned",
+        text,
+        re.I,
+    ):
         req_id = rm.group(1) if (rm := _REQUEST_ID_RE.search(text)) else None
         row_count = int(rcm.group(1)) if (rcm := _ROW_COUNT_RE.search(text)) else None
         src_ids: dict[str, str] = {}
@@ -999,6 +1054,15 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
             res_ids["trade"] = sm.group(4)
             res_ids["leg"] = sm.group(5)
             res_rev = sm.group(6)
+        elif sm_en := _EN_COLON_SOURCE_RESULT_RE.search(text):
+            src_leg, src_rv, res_leg, res_rv = sm_en.group(1), sm_en.group(2), sm_en.group(3), sm_en.group(4)
+            src_ids["source_trade"] = src_leg.split(":")[0]
+            src_ids["source_leg"] = src_leg
+            if src_rv:
+                src_ids["source_rev"] = src_rv
+            res_ids["trade"] = res_leg.split(":")[0]
+            res_ids["leg"] = res_leg
+            res_rev = res_rv
         else:
             # Handle result-only without source mapping (e.g. "删除映射" contrast!)
             if rm2 := re.search(
@@ -1009,6 +1073,31 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
                 res_ids["trade"] = rm2.group(1)
                 res_ids["leg"] = rm2.group(2)
                 res_rev = rm2.group(3)
+        if "|" in text and row_count != 0:
+            inline_ids, inline_fields = _extract_inline_row_fields(text, [span], role="readback")
+            if inline_fields:
+                row_ids, extracted_rev = _extract_trade_leg_rev(text)
+                obj_ids = dict(src_ids)
+                obj_ids.update(res_ids)
+                obj_ids.update(row_ids)
+                obj_ids.update(inline_ids)
+                if req_id and "no rev" not in text.lower() and "unlinked" not in text.lower():
+                    obj_ids["request_id"] = req_id
+                state.events.append(
+                    ProposedEvent(
+                        event_id=state.next_id("readback"),
+                        kind="readback",
+                        object_ids=obj_ids,
+                        fields=inline_fields,
+                        event_time=ev_time,
+                        observed_at=line.ingested_at,
+                        business_date=state.business_date,
+                        expiry_date=state.expiry_date,
+                        revision=res_rev or extracted_rev,
+                        evidence=[span],
+                    )
+                )
+                return
         if row_count == 0:
             obj_ids = dict(src_ids)
             obj_ids.update(res_ids)
@@ -1108,7 +1197,7 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
     ):
         has_ack = bool(re.search(r"accepted\s+for\s+processing|registered|\bPENDING\b|已受理|已登记", text, re.I))
         has_req_details = bool(
-            re.search(r"\bGive-Up\b|\bleg\b", text, re.I)
+            re.search(r"\bGive-Up\b(?!\s+response)|\bleg\b", text, re.I)
             or _FROM_TO_RE.search(text)
             or any("from" in obj or "to" in obj or "trade" in obj for obj, _, _ in json_objs)
         )
@@ -1206,11 +1295,19 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
         obj_ids.update({k: v for k, v in inline_ids.items() if k not in obj_ids})
         fields = list(inline_fields)
         if eom := _EXP_ORIGIN_RE.search(text):
+            eo_hint = (eom.group(1) or eom.group(2) or "").lower()
+            eo_val = eom.group(3)
+            eo_unit = eom.group(4) or "lots"
+            eo_field = (
+                "price"
+                if eo_hint in ("price", "价格") or re.fullmatch(r"points?|pts?|点|USD|HKD|CNY|RMB", eo_unit, re.I)
+                else "lots"
+            )
             fields.append(
                 FieldObservation(
-                    name="lots",
-                    value=eom.group(1),
-                    unit=eom.group(2) or "lots",
+                    name=eo_field,
+                    value=eo_val,
+                    unit=eo_unit,
                     role="expected_origin",
                     source_role="selected_leg",
                     evidence=[span],
@@ -1315,8 +1412,9 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
         )
         and not re.search(r"give[- ]?up|novation|成交转出|clearing\s+trade|合约|业务日.*CCD", text, re.I)
     ):
-        if "|" in text and not _BLOCKERS_RE.search(text):
-            # Split pipe-separated mixed segments preserving exact offsets
+        if ("|" in text or ";" in text) and not _BLOCKERS_RE.search(text):
+            sep = ";" if ";" in text and "|" not in text else "|"
+            # Split pipe- or semicolon-separated mixed segments preserving exact offsets
             leading_time_span: SpanRef | None = None
             if tm := _TIME_RE.match(text):
                 leading_time_span = SpanRef(
@@ -1326,7 +1424,7 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
                     role_hint="context",
                 )
             cursor = 0
-            for part in text.split("|"):
+            for part in text.split(sep):
                 part_len = len(part)
                 stripped = part.strip()
                 if stripped:
