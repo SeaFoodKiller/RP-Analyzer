@@ -1,6 +1,6 @@
 # RP Analyzer M3.2-R 联合交接（Give-Up 业务日志调查）· 2026-12-22
 
-> **总状态：本机 P0–P5 全部完成，实验有效（`VALID`），但工程底线未通过（Gate `E06 = FAIL`、`D04 = FAIL`、`6/8` 本地性能/Token 目标超标）。** 所有新路径维持默认关闭（`log_profile="off"`），规则包 `mcs_lab.give_up 0.2.0` 保持 `LAB_REVIEWED / owner_production_approval=PENDING`。仅本地提交文档子提交 `H`，**未推送、未创建 PR、未合并、未部署、未启动 M3.3**，等待第二线 Architecture Review 与 Owner 决定。
+> **总状态：本机 P0–P5 全部完成，实验有效（`VALID`），但工程底线未通过（Gate `E06 = FAIL`、`D04 = FAIL`、`6/8` 本地性能/Token 目标超标）。** 所有新路径维持默认关闭（`log_profile="off"`），规则包 `mcs_lab.give_up 0.2.0` 保持 `LAB_REVIEWED / owner_production_approval=PENDING`。文档子提交 `H` 经用户明确授权推送至 `origin` 工作分支 `m3/3.2-r-business-investigation` 供第二线 Architecture Review，**未创建 PR、未合并至 `dev`/`main`、未部署、未启动 M3.3**，等待第二线评审与 Owner 决定。
 
 - **独立评价报告**：[M3_2_R_INDEPENDENT.md](../evaluation/M3_2_R_INDEPENDENT.md)
 - **运行、复开与回退指南**：[M3_2_R_RUNBOOK.md](M3_2_R_RUNBOOK.md)
