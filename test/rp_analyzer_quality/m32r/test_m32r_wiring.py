@@ -52,7 +52,7 @@ def _sample_give_up_context():
         "10:10 查询 G1 结果，返回 1 行，来源 T17/L rev 1，结果 T17/L rev 2。\naccount B | series SIM-IF | BUY | 7 lots | 125 points",
         "10:11 核对 T17/L rev 2，账户、合约、方向、价格相符，数量应为 6 手，实测 7 手。",
     ]
-    return build_context_from_fragments(lines, scenario="Give-Up T17/L G1 lots mismatch")
+    return build_context_from_fragments("Give-Up T17/L G1 lots mismatch", lines)
 
 
 def test_resolve_pack_rules_loads_reviewed_give_up_pack_and_rejects_mismatch():
@@ -255,9 +255,11 @@ def test_render_saved_reflects_m32r_business_outcome_without_changing_m30():
     m32r_proj = Project(
         project="lab-m32r",
         rp_project="rp_m32r",
+        binding_id="bind-m32r-1",
+        instance="rp_local",
         origin="http://127.0.0.1:18081",
         reader_id="m32rreader",
-        secret_env="M32R_READER_TOKEN",
+        credential_ref="M32R_READER_TOKEN",
         environment="m32r",
         log_profile="B",
         lab_mode="replay_service",
@@ -266,9 +268,11 @@ def test_render_saved_reflects_m32r_business_outcome_without_changing_m30():
     m30_proj = Project(
         project="prod-m30",
         rp_project="rp_m30",
+        binding_id="bind-m30-1",
+        instance="rp_local",
         origin="http://127.0.0.1:18081",
         reader_id="m30reader",
-        secret_env="M30_READER_TOKEN",
+        credential_ref="M30_READER_TOKEN",
         environment="staging",
     )
 

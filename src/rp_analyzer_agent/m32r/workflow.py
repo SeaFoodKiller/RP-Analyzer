@@ -67,10 +67,13 @@ def resolve_pack_rules(
         if callable(selector) and scope_cls is not None and mcs_rev:
             selected = selector(
                 scope_cls(
-                    environment="MCS_LAB",
-                    revision=mcs_rev,
+                    project="mcs_lab",
+                    attempt="original",
+                    run="single",
                     product="IF",
                     operation="trade_give_up",
+                    environment="MCS_LAB",
+                    revision=mcs_rev,
                     authorized=True,
                     allow_synthetic_contract=True,
                 ),

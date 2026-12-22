@@ -90,7 +90,7 @@ def render_saved(row: dict, project: Project, saved: dict) -> Report:
                 limitations.append("additional_checks_required")
     outcome = report["stopReason"].upper()
     if (
-        project.environment == "m32r"
+        getattr(project, "environment", None) == "m32r"
         and business
         and outcome == "COMPLETE"
         and isinstance(business.get("outcome"), str)
