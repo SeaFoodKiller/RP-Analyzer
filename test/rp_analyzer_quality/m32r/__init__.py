@@ -1,1 +1,1 @@
-"""M3.2-R quality and domain-pack verification suite."""
+"""M3.2-R quality, contract, domain, producer, evaluation, and integration suites."""
