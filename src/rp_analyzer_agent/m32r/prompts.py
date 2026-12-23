@@ -9,6 +9,7 @@ coverage summary.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import copy
 import re
 from typing import Any, get_args
@@ -16,9 +17,15 @@ from typing import Any, get_args
 from .context import approve_public_synthetic_context, approve_public_synthetic_payload
 from .contracts import (
     EventKind,
+    ExplanationProposal,
+    FieldObservation,
     FieldRole,
+    HypothesisItem,
     InvestigationContext,
     LinkRelation,
+    ProposalBundle,
+    ProposedEvent,
+    ProposedLink,
     canonical_bytes,
     canonical_digest,
 )
@@ -304,6 +311,143 @@ EXPLANATION_WIRE_SCHEMA: dict[str, Any] = {
     },
     "required": ["summary", "first_discrepancy_note", "hypotheses", "next_check"],
 }
+
+
+def _field_metadata_bound(model_cls: type[Any], field_name: str, attr: str) -> int:
+    field_info = model_cls.model_fields[field_name]
+    for meta in field_info.metadata:
+        value = getattr(meta, attr, None)
+        if isinstance(value, int):
+            return value
+    raise ValueError(f"Missing {attr!r} metadata bound on {model_cls.__name__}.{field_name}")
+
+
+# Single source of truth for local cardinality bounds enforced by provider.py.
+# Wire JSON Schemas omit JSON Schema maxItems/minItems keywords for Gemini SDK
+# compatibility, so local unpackers MUST enforce these exact contract limits
+# explicitly without silent slicing.
+EXTRACTION_LOCAL_BOUNDS: dict[str, int] = {
+    "events": _field_metadata_bound(ProposalBundle, "events", "max_length"),
+    "links": _field_metadata_bound(ProposalBundle, "links", "max_length"),
+    "notes": _field_metadata_bound(ProposalBundle, "notes", "max_length"),
+    "event_fields": _field_metadata_bound(ProposedEvent, "fields", "max_length"),
+    "evidence_spans": _field_metadata_bound(ProposedEvent, "evidence", "max_length"),
+    "field_evidence_spans": _field_metadata_bound(FieldObservation, "evidence", "max_length"),
+    "link_evidence_spans": _field_metadata_bound(ProposedLink, "evidence", "max_length"),
+    "link_alternatives": _field_metadata_bound(ProposedLink, "alternatives", "max_length"),
+    "link_missing_keys": _field_metadata_bound(ProposedLink, "missing_keys", "max_length"),
+}
+
+EXPLANATION_LOCAL_BOUNDS: dict[str, int] = {
+    "hypotheses": _field_metadata_bound(ExplanationProposal, "hypotheses", "max_length"),
+    "supporting_fact_ids_min": _field_metadata_bound(HypothesisItem, "supporting_fact_ids", "min_length"),
+    "supporting_fact_ids_max": _field_metadata_bound(HypothesisItem, "supporting_fact_ids", "max_length"),
+    "contrary_fact_ids_max": _field_metadata_bound(HypothesisItem, "contrary_fact_ids", "max_length"),
+}
+
+
+def verify_wire_schema_alignment() -> dict[str, Any]:
+    """Verify wire JSON Schemas align with ``contracts.py`` field sets, enums, and bounds."""
+    mismatches: list[str] = []
+
+    top_props = set(EXTRACTION_WIRE_SCHEMA["properties"].keys())
+    if top_props != set(ProposalBundle.model_fields.keys()):
+        mismatches.append("extraction_top_properties")
+    if set(EXTRACTION_WIRE_SCHEMA["required"]) != top_props:
+        mismatches.append("extraction_top_required")
+
+    event_schema = EXTRACTION_WIRE_SCHEMA["properties"]["events"]["items"]
+    event_props = set(event_schema["properties"].keys())
+    if event_props != set(ProposedEvent.model_fields.keys()):
+        mismatches.append("extraction_event_properties")
+    if set(event_schema["required"]) != event_props:
+        mismatches.append("extraction_event_required")
+    if event_schema["properties"]["kind"]["enum"] != list(get_args(EventKind)):
+        mismatches.append("extraction_event_kind_enum")
+
+    field_schema = event_schema["properties"]["fields"]["items"]
+    field_props = set(field_schema["properties"].keys())
+    if field_props != set(FieldObservation.model_fields.keys()):
+        mismatches.append("extraction_field_properties")
+    if set(field_schema["required"]) != field_props:
+        mismatches.append("extraction_field_required")
+    if field_schema["properties"]["role"]["enum"] != list(get_args(FieldRole)):
+        mismatches.append("extraction_field_role_enum")
+
+    link_schema = EXTRACTION_WIRE_SCHEMA["properties"]["links"]["items"]
+    link_props = set(link_schema["properties"].keys())
+    if link_props != set(ProposedLink.model_fields.keys()):
+        mismatches.append("extraction_link_properties")
+    if set(link_schema["required"]) != link_props:
+        mismatches.append("extraction_link_required")
+    if link_schema["properties"]["relation"]["enum"] != list(get_args(LinkRelation)):
+        mismatches.append("extraction_link_relation_enum")
+
+    exp_props = set(EXPLANATION_WIRE_SCHEMA["properties"].keys())
+    if exp_props != set(ExplanationProposal.model_fields.keys()):
+        mismatches.append("explanation_top_properties")
+    if set(EXPLANATION_WIRE_SCHEMA["required"]) != exp_props:
+        mismatches.append("explanation_top_required")
+
+    hyp_schema = EXPLANATION_WIRE_SCHEMA["properties"]["hypotheses"]["items"]
+    hyp_props = set(hyp_schema["properties"].keys())
+    expected_hyp_wire = {
+        "hypothesis_id",
+        "summary",
+        "supporting_fact_ids",
+        "contrary_fact_ids",
+        "unresolved_assumption",
+        "discriminating_check",
+    }
+    if hyp_props != expected_hyp_wire or not hyp_props.issubset(set(HypothesisItem.model_fields.keys())):
+        mismatches.append("explanation_hypothesis_properties")
+    if set(hyp_schema["required"]) != expected_hyp_wire:
+        mismatches.append("explanation_hypothesis_required")
+
+    if not (
+        EXTRACTION_LOCAL_BOUNDS["evidence_spans"]
+        == EXTRACTION_LOCAL_BOUNDS["field_evidence_spans"]
+        == EXTRACTION_LOCAL_BOUNDS["link_evidence_spans"]
+    ):
+        mismatches.append("evidence_span_bounds_divergence")
+
+    if mismatches:
+        raise ValueError(f"Wire schema misaligned with local contracts: {mismatches}")
+
+    return {
+        "aligned": True,
+        "mismatches": [],
+        "extraction_schema_digest": canonical_digest(EXTRACTION_WIRE_SCHEMA),
+        "explanation_schema_digest": canonical_digest(EXPLANATION_WIRE_SCHEMA),
+        "extraction_bounds": dict(EXTRACTION_LOCAL_BOUNDS),
+        "explanation_bounds": dict(EXPLANATION_LOCAL_BOUNDS),
+    }
+
+
+def diff_extraction_prompt_digests(
+    recorded: Mapping[str, Any],
+    current: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Compare recorded vs current extraction request digests (e.g. omitted-rules replay audit)."""
+    empty_rules_digest = canonical_digest({})
+    digest_keys = (
+        "visible_digest",
+        "rules_digest",
+        "template_digest",
+        "schema_digest",
+        "request_digest",
+    )
+    changed_fields = sorted(
+        key for key in digest_keys if recorded.get(key) != current.get(key)
+    )
+    return {
+        "prompt_changed": bool(changed_fields),
+        "changed_fields": changed_fields,
+        "rules_omitted_in_recorded": recorded.get("rules_digest") == empty_rules_digest,
+        "rules_omitted_in_current": current.get("rules_digest") == empty_rules_digest,
+        "recorded_digests": {key: recorded.get(key) for key in digest_keys},
+        "current_digests": {key: current.get(key) for key in digest_keys},
+    }
 
 
 def _validate_model_name(model: str) -> str:
