@@ -31,6 +31,12 @@ from .contracts import (
 # Controlled token patterns for explicit structured formats
 # ---------------------------------------------------------------------------
 
+_PRICE_UNITS_PAT = r"points?|pts?|点|USD|HKD|CNY|CNH|RMB|EUR|GBP|JPY"
+_LOTS_UNITS_PAT = r"lots?|手|张|contracts?|份"
+_ALL_UNITS_PAT = rf"{_LOTS_UNITS_PAT}|{_PRICE_UNITS_PAT}"
+_LEG_TOKEN_PAT = r"[A-Z][A-Z0-9_-]*\d+(?::[A-Z0-9]+(?::\d+)?|/[A-Za-z0-9]+)"
+_REQ_TOKEN_PAT = r"(?:GU|REQ|[GK])\d+[A-Za-z0-9]*"
+
 _TIME_RE = re.compile(r"\b(\d{2}:\d{2}(?::\d{2})?)\b")
 _BUSINESS_DATE_RE = re.compile(
     r"(?:业务日|business\s+date|trade\s+date|as\s+of)\s*[:：=]?\s*(\d{4}-\d{2}-\d{2})",
@@ -41,14 +47,24 @@ _EXPIRY_DATE_RE = re.compile(
     r"(?:(?:合约)?到期日|expiry(?:\s+date)?|maturity(?:\s+date)?)\s*[:：=]?\s*(\d{4}-\d{2}-\d{2})",
     re.I,
 )
-_REQUEST_ID_RE = re.compile(r"\b([GK]\d+)\b")
+_REQUEST_ID_RE = re.compile(rf"\b({_REQ_TOKEN_PAT})\b(?!:)")
+_LABELED_REQUEST_ID_RE = re.compile(
+    r'(?:\brequest(?:_id)?|申请(?:编号|号)?)\s*(?:[:：=]\s*|\s+)"?([A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)"?(?!:)',
+    re.I,
+)
+_QUERY_SCOPE_REQ_RE = re.compile(
+    r"(?:\bQuery\s+([A-Za-z][A-Za-z0-9]*\d[A-Za-z0-9]*)\s+result\b|"
+    r"查询\s*([A-Za-z][A-Za-z0-9]*\d[A-Za-z0-9]*)\s*结果|"
+    r"\bRESULT_QUERY::\s*scope=([A-Za-z][A-Za-z0-9]*\d[A-Za-z0-9]*)\b)",
+    re.I,
+)
 _TRADE_SLASH_LEG_RE = re.compile(
     r"\b([A-Z][A-Z0-9_-]*\d+)/([A-Za-z0-9]+)(?:\s*(?:rev(?:ision)?\s*[:：=]?\s*|第\s*)(\d+)\s*版?)?",
     re.I,
 )
 _CLEARING_TRADE_RE = re.compile(r"\bclearing\s+trade\s+([A-Z][A-Z0-9_-]*\d+)\b", re.I)
 _LINKED_TO_RE = re.compile(r"\blinked\s+to\s+([A-Z][A-Z0-9_-]*\d+)\b", re.I)
-_COLON_LEG_RE = re.compile(r"\b([A-Z]\d+:[A-Z0-9]+(?::\d+)?)\b")
+_COLON_LEG_RE = re.compile(r"\b([A-Z][A-Z0-9_-]*\d+:[A-Z0-9]+(?::\d+)?)\b")
 _LEG_KW_RE = re.compile(r"\bleg\s+([A-Z][A-Z0-9:/_-]+)", re.I)
 _REV_RE = re.compile(
     r"(?:\brev(?:ision)?\s*[:：=]?\s*(\d+)\b|第\s*(\d+)\s*版)",
@@ -64,16 +80,18 @@ _SERIES_RE = re.compile(
 )
 _SIDE_RE = re.compile(r"\b(BUY|SELL)\b|(买入|卖出)")
 _QTY_UNIT_RE = re.compile(
-    r"([+-]?\d+(?:\.\d+)?)\s*(lots?|手|张|contracts?|份)(?![A-Za-z0-9_])",
+    rf"([+-]?\d+(?:\.\d+)?)\s*({_LOTS_UNITS_PAT})(?![A-Za-z0-9_])",
     re.I,
 )
 _PRICE_UNIT_RE = re.compile(
-    r"(?:(?:price|成交价|价格|at)\s*[:：=]?\s*([+-]?\d+(?:\.\d+)?)\s*(points?|pts?|点|USD|HKD|CNY|RMB)?|"
-    r"([+-]?\d+(?:\.\d+)?)\s*(points?|pts?|点|USD|HKD|CNY|RMB)(?![A-Za-z0-9_]))",
+    rf"(?:(?:price|成交价|价格|at)\s*[:：=]?\s*([+-]?\d+(?:\.\d+)?)\s*({_PRICE_UNITS_PAT})?|"
+    rf"([+-]?\d+(?:\.\d+)?)\s*({_PRICE_UNITS_PAT})(?![A-Za-z0-9_]))",
     re.I,
 )
 _FROM_TO_RE = re.compile(
-    r"(?:\b([A-Za-z0-9_-]+)\s+to\s+([A-Za-z0-9_-]+)\b|"
+    r"(?:\bfrom\s*=\s*([A-Za-z0-9_-]+)\s*(?:->|→)\s*to\s*=\s*([A-Za-z0-9_-]+)\b|"
+    r"\b([A-Za-z0-9_-]+)\s+to\s+([A-Za-z0-9_-]+)\b|"
+    r"\(\s*([A-Za-z0-9_-]+)\s*(?:->|→)\s*([A-Za-z0-9_-]+)\b|"
     r"由\s*([A-Za-z0-9_-]+)\s*(?:整腿)?转(?:给|至|到)\s*([A-Za-z0-9_-]+))",
     re.I,
 )
@@ -105,33 +123,54 @@ _BLOCKERS_RE = re.compile(
 )
 _INLINE_BLOCKERS_RE = re.compile(r"\(\s*blockers?\s*[:：]\s*([^)]+)\)", re.I)
 _SOURCE_RESULT_MAPPING_RE = re.compile(
-    r"来源\s*([A-Z][A-Z0-9_-]*\d+)/([A-Za-z0-9]+)(?:\s*(?:rev(?:ision)?\s*[:：=]?\s*|第\s*)(\d+)\s*版?)?"
-    r".*?结果\s*([A-Z][A-Z0-9_-]*\d+)/([A-Za-z0-9]+)(?:\s*(?:rev(?:ision)?\s*[:：=]?\s*|第\s*)(\d+)\s*版?)?",
+    rf"来源\s*({_LEG_TOKEN_PAT})(?:\s*(?:rev(?:ision)?\s*[:：=]?\s*|第\s*)(\d+)\s*版?)?"
+    rf".*?结果\s*({_LEG_TOKEN_PAT})(?:\s*(?:rev(?:ision)?\s*[:：=]?\s*|第\s*)(\d+)\s*版?)?",
     re.I,
 )
-_EN_COLON_SOURCE_RESULT_RE = re.compile(
-    r"\bsource\s+([A-Z]\d+:[A-Z0-9]+(?::\d+)?)(?:\s+rev(?:ision)?\s*(\d+))?"
-    r"\s*(?:->|→)\s*result\s+([A-Z]\d+:[A-Z0-9]+(?::\d+)?)(?:\s+rev(?:ision)?\s*(\d+))?",
+_EN_SOURCE_RESULT_RE = re.compile(
+    rf"\bsource\s+({_LEG_TOKEN_PAT})(?:\s+rev(?:ision)?\s*[:：=]?\s*(\d+))?"
+    rf"\s*(?:->|→)\s*result\s+({_LEG_TOKEN_PAT})(?:\s+rev(?:ision)?\s*[:：=]?\s*(\d+))?",
     re.I,
 )
-_ROW_COUNT_RE = re.compile(r"(?:返回|returned)\s*(\d+)\s*(?:行|rows?|\(s\))", re.I)
+_ROW_COUNT_RE = re.compile(r"(?:(?:返回|returned)\s*(\d+)\s*(?:行|rows?|\(s\))|\brows\s*=\s*(\d+))", re.I)
 _EXP_ACT_EN_RE = re.compile(
-    r"expected\s+([A-Za-z0-9_+-]+(?:\.[0-9]+)?)(?:\s*(lots?|手|张|contracts?|points?|pts?|点|USD|HKD|CNY|RMB))?"
-    r"(?:\s*\([^)]*(?:\([^)]*\)[^)]*)*\))?"
-    r"\s*,?\s*(?:actual|observed)\s+([A-Za-z0-9_+-]+(?:\.[0-9]+)?)(?:\s*(lots?|手|张|contracts?|points?|pts?|点|USD|HKD|CNY|RMB))?",
+    rf"expected\s*(?:[:：=]\s*|\s+)([A-Za-z0-9_+-]+(?:\.[0-9]+)?)(?:\s*({_ALL_UNITS_PAT}))?"
+    r"(?:\s*(?:\([^)]*(?:\([^)]*\)[^)]*)*\)|（[^）]*）))?"
+    rf"\s*[,;，；、|]?\s*(?:actual|observed)\s*(?:[:：=]\s*|\s+)([A-Za-z0-9_+-]+(?:\.[0-9]+)?)(?:\s*({_ALL_UNITS_PAT}))?",
     re.I,
 )
 _EXP_ACT_ZH_RE = re.compile(
-    r"(数量|价格|账户|合约|方向|状态)?\s*(?:应为|预期(?:为)?)\s*([A-Za-z0-9_+-]+(?:\.[0-9]+)?)\s*(lots?|手|张|points?|pts?|点|USD|HKD|CNY|RMB)?"
-    r"\s*[，,;；]?\s*(?:实测|实际(?:为)?)\s*([A-Za-z0-9_+-]+(?:\.[0-9]+)?)\s*(lots?|手|张|points?|pts?|点|USD|HKD|CNY|RMB)?",
+    rf"(数量|价格|账户|合约|方向|状态)?\s*(?:应为|预期(?:为)?)\s*[:：=]?\s*([A-Za-z0-9_+-]+(?:\.[0-9]+)?)\s*({_ALL_UNITS_PAT})?"
+    r"(?:\s*(?:\([^)]*(?:\([^)]*\)[^)]*)*\)|（[^）]*）))?"
+    rf"\s*[,;，；、|]?\s*(?:实测|实际(?:为)?)\s*[:：=]?\s*([A-Za-z0-9_+-]+(?:\.[0-9]+)?)\s*({_ALL_UNITS_PAT})?",
+    re.I,
+)
+_EXP_ONLY_EN_RE = re.compile(
+    rf"expected\s*(?:[:：=]\s*|\s+)([A-Za-z0-9_+-]+(?:\.[0-9]+)?)(?:\s*({_ALL_UNITS_PAT}))?",
+    re.I,
+)
+_EXP_ONLY_ZH_RE = re.compile(
+    rf"(数量|价格|账户|合约|方向|状态)?\s*(?:应为|预期(?:为)?)\s*[:：=]?\s*([A-Za-z0-9_+-]+(?:\.[0-9]+)?)\s*({_ALL_UNITS_PAT})?",
     re.I,
 )
 _PLAN_PREFIX_RE = re.compile(r"^\s*(?:plan\s*:|计划\s*[:：]|todo\s*:|下一步计划\s*[:：])", re.I)
-_EXP_ORIGIN_RE = re.compile(
-    r"(?:预期(数量|价格|值)?(?:取|源自|来自)(?:该行|原腿)?|expected\s+(quantity|lots|price)?\s*from)"
-    r"[^\n。.;；]*?(?<![A-Za-z0-9_:])([+-]?\d+(?:\.\d+)?)\s*(lots?|手|张|contracts?|points?|pts?|点|USD|HKD|CNY|RMB)(?![A-Za-z0-9_])",
+_OPENING_ROLLOVER_RE = re.compile(
+    r"(?:"
+    r"\b(?:clearing\s+)?rollover\b"
+    r"|\bstart[- ]of[- ]day\b"
+    r"|\bopening\s+(?:book(?:keeping)?|balance|position|rollover|snapshot|state|record|business\s+date)\b"
+    r"|\bbookkeeping\b"
+    r"|\bbook\s+revision\s+\d+\b"
+    r"|换日|开盘簿记|开盘结转|日初簿记|日初开盘|日初结转|开盘账簿|账簿结转"
+    r")",
     re.I,
 )
+_EXP_ORIGIN_RE = re.compile(
+    r"(?:预期(数量|价格|值)?\s*(?:来源|取自|取|源自|来自)(?:该行|原腿)?|expected\s+(quantity|lots|price)?\s*from)"
+    rf"[^\n。.;；]*?(?<![A-Za-z0-9_:])([+-]?\d+(?:\.\d+)?)\s*({_ALL_UNITS_PAT})(?![A-Za-z0-9_])",
+    re.I,
+)
+_MISSING_CELL_TOKENS = frozenset({"", "-", "—", "n/a", "null", "none"})
 
 # Canonical column header aliases for pipe/tab tables
 _HEADER_ALIASES: dict[str, str] = {
@@ -396,15 +435,86 @@ def _update_scope_dates_and_header(line: _LineSlice, state: _ExtractionState) ->
             state.ccd_target = tm.group(1).upper()
 
 
+def _is_opening_rollover_line(text: str) -> bool:
+    """Detect start-of-day / day-rollover bookkeeping lines that must never become readbacks."""
+    return bool(_OPENING_ROLLOVER_RE.search(text))
+
+
+def _extract_request_id(text: str) -> str | None:
+    """Extract an explicit Give-Up request ID (single- or multi-letter prefixes)."""
+    if m := _LABELED_REQUEST_ID_RE.search(text):
+        return m.group(1)
+    if m := _QUERY_SCOPE_REQ_RE.search(text):
+        return m.group(1) or m.group(2) or m.group(3)
+    if m := _REQUEST_ID_RE.search(text):
+        return m.group(1)
+    return None
+
+
+def _extract_from_to(text: str) -> tuple[str | None, str | None]:
+    if ftm := _FROM_TO_RE.search(text):
+        groups = ftm.groups()
+        for idx in range(0, len(groups), 2):
+            if groups[idx] and groups[idx + 1]:
+                return groups[idx], groups[idx + 1]
+    return None, None
+
+
+def _split_leg_token(raw_leg: str) -> tuple[str, str]:
+    """Split ``T17:B`` -> (``T17``, ``T17:B``), ``T17/L`` -> (``T17``, ``L``)."""
+    if ":" in raw_leg:
+        return raw_leg.split(":", 1)[0], raw_leg
+    if "/" in raw_leg:
+        tr, lg = raw_leg.split("/", 1)
+        return tr, lg
+    return raw_leg, raw_leg
+
+
+def _extract_source_result_mapping(text: str) -> tuple[dict[str, str], dict[str, str], str | None]:
+    """Parse explicit source->result leg mapping in either English arrow or Chinese form."""
+    src_ids: dict[str, str] = {}
+    res_ids: dict[str, str] = {}
+    res_rev: str | None = None
+    if sm_en := _EN_SOURCE_RESULT_RE.search(text):
+        src_leg_tok, src_rv, res_leg_tok, res_rv = sm_en.group(1), sm_en.group(2), sm_en.group(3), sm_en.group(4)
+        src_tr, src_lg = _split_leg_token(src_leg_tok)
+        res_tr, res_lg = _split_leg_token(res_leg_tok)
+        src_ids["source_trade"] = src_tr
+        src_ids["source_leg"] = src_lg
+        if src_rv:
+            src_ids["source_rev"] = src_rv
+        res_ids["trade"] = res_tr
+        res_ids["leg"] = res_lg
+        res_rev = res_rv
+    elif sm_zh := _SOURCE_RESULT_MAPPING_RE.search(text):
+        src_leg_tok, src_rv, res_leg_tok, res_rv = sm_zh.group(1), sm_zh.group(2), sm_zh.group(3), sm_zh.group(4)
+        src_tr, src_lg = _split_leg_token(src_leg_tok)
+        res_tr, res_lg = _split_leg_token(res_leg_tok)
+        src_ids["source_trade"] = src_tr
+        src_ids["source_leg"] = src_lg
+        if src_rv:
+            src_ids["source_rev"] = src_rv
+        res_ids["trade"] = res_tr
+        res_ids["leg"] = res_lg
+        res_rev = res_rv
+    return src_ids, res_ids, res_rev
+
+
 def _parse_value_and_unit(raw: str) -> tuple[str, str | None]:
     raw = raw.strip()
     if m := re.fullmatch(
-        r"([+-]?\d+(?:\.\d+)?)\s*(lots?|手|张|contracts?|份|points?|pts?|点|USD|HKD|CNY|RMB)",
+        rf"([+-]?\d+(?:\.\d+)?)\s*({_ALL_UNITS_PAT})",
         raw,
         re.I,
     ):
         return m.group(1), m.group(2)
     return raw, None
+
+
+def _is_missing_cell(raw: str | None) -> bool:
+    if raw is None:
+        return True
+    return raw.strip().casefold() in _MISSING_CELL_TOKENS
 
 
 def _build_table_row_event(
@@ -463,32 +573,46 @@ def _build_table_row_event(
             return None
 
     # Clearing trade / readback table row
-    obj_ids = dict(table.source_ids)
-    obj_ids.update(table.result_ids)
-    if table.request_id:
-        obj_ids["request_id"] = table.request_id
+    # Only inherit table-level query mapping if the row's own identity does not contradict it!
+    row_req = row_map.get("request_id")
+    row_tr = row_map.get("trade")
+    row_lg = row_map.get("leg")
+    same_target_as_table = True
+    if not _is_missing_cell(row_req) and table.request_id and row_req != table.request_id:
+        same_target_as_table = False
+    if not _is_missing_cell(row_tr) and table.result_ids.get("trade") and row_tr != table.result_ids["trade"]:
+        same_target_as_table = False
+    if not _is_missing_cell(row_lg) and table.result_ids.get("leg") and row_lg != table.result_ids["leg"]:
+        same_target_as_table = False
+
+    obj_ids = {}
+    if same_target_as_table:
+        obj_ids.update(table.source_ids)
+        obj_ids.update(table.result_ids)
+        if table.request_id:
+            obj_ids["request_id"] = table.request_id
     for key in ("trade", "clearing_trade", "leg", "account", "series", "request_id", "sender", "receiver"):
-        if val := row_map.get(key):
-            if val != "-":
-                obj_ids[key] = val
-    rev = row_map.get("revision") or table.result_rev
-    if rev == "-":
-        rev = None
+        val = row_map.get(key)
+        if not _is_missing_cell(val):
+            obj_ids[key] = val.strip()
+    raw_rev = row_map.get("revision")
+    rev = raw_rev.strip() if not _is_missing_cell(raw_rev) else (table.result_rev if same_target_as_table else None)
     role = "readback" if table.event_kind == "readback" else "observed"
     fields = []
-    if val := row_map.get("account"):
-        fields.append(FieldObservation(name="account", value=val, role=role, evidence=spans))
-    if val := row_map.get("series"):
-        fields.append(FieldObservation(name="series", value=val, role=role, evidence=spans))
-    if val := row_map.get("side"):
+    if not _is_missing_cell(val := row_map.get("account")):
+        fields.append(FieldObservation(name="account", value=val.strip(), role=role, evidence=spans))
+    if not _is_missing_cell(val := row_map.get("series")):
+        fields.append(FieldObservation(name="series", value=val.strip(), role=role, evidence=spans))
+    if not _is_missing_cell(val := row_map.get("side")):
         fields.append(FieldObservation(name="side", value=_canonical_side(val), role=role, evidence=spans))
-    if val := row_map.get("lots"):
+    if not _is_missing_cell(val := row_map.get("lots")):
         num, unit = _parse_value_and_unit(val)
         fields.append(FieldObservation(name="lots", value=num, unit=unit or "lots", role=role, evidence=spans))
-    if val := row_map.get("price"):
+    if not _is_missing_cell(val := row_map.get("price")):
         num, unit = _parse_value_and_unit(val)
-        fields.append(FieldObservation(name="price", value=num, unit=unit or "points", role=role, evidence=spans))
-    if val := row_map.get("status"):
+        # Do NOT fabricate "points" when table header/cell specifies NO unit!
+        fields.append(FieldObservation(name="price", value=num, unit=unit, role=role, evidence=spans))
+    if not _is_missing_cell(val := row_map.get("status")):
         fields.append(FieldObservation(name="status", value=val.strip().upper(), role=role, evidence=spans))
     if not fields and not obj_ids:
         return None
@@ -525,7 +649,8 @@ def _extract_inline_row_fields(text: str, spans: list[SpanRef], role: str) -> tu
         fields.append(FieldObservation(name="lots", value=m.group(1), unit=m.group(2), role=role, evidence=spans))
     if m := _PRICE_UNIT_RE.search(text):
         val = m.group(1) or m.group(3)
-        unit = m.group(2) or m.group(4) or "points"
+        # Preserve literal unit when stated; keep unit=None when unstated (never guess points!).
+        unit = m.group(2) or m.group(4)
         if val is not None:
             fields.append(FieldObservation(name="price", value=val, unit=unit, role=role, evidence=spans))
     return obj_ids, fields
@@ -755,7 +880,7 @@ def _build_standalone_json_event(
         unit = str(payload["unit"]) if payload.get("unit") is not None else "lots"
         fields.append(FieldObservation(name="lots", value=val, unit=unit, role=role, evidence=[span]))
     if payload.get("price") is not None:
-        unit = str(payload["price_unit"]) if payload.get("price_unit") is not None else "points"
+        unit = str(payload["price_unit"]) if payload.get("price_unit") is not None else None
         fields.append(FieldObservation(name="price", value=str(payload["price"]), unit=unit, role=role, evidence=[span]))
     if not fields and not obj_ids:
         return None
@@ -782,13 +907,14 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
 
     # 1. Explicit Plan lines -> kind="plan" (never a completed business action)
     if _PLAN_PREFIX_RE.match(text):
+        state.active_query = None
+        state.active_table = None
+        req_id = _extract_request_id(text)
         state.events.append(
             ProposedEvent(
                 event_id=state.next_id("plan"),
                 kind="plan",
-                object_ids={
-                    **({"request_id": rm.group(1)} if (rm := _REQUEST_ID_RE.search(text)) else {}),
-                },
+                object_ids={"request_id": req_id} if req_id else {},
                 fields=[FieldObservation(name="note", value=text[:120], role="observed", evidence=[span])],
                 event_time=ev_time,
                 observed_at=line.ingested_at,
@@ -799,34 +925,56 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
         )
         return
 
-    # 2. Active query intro followed by inline pipe row(s) (`account B | series SIM-IF | BUY | 7 lots | 125 points`)
-    if state.active_query is not None and not state.active_query.closed and "|" in text:
+    # 1b. Opening rollover / start-of-day bookkeeping -> NEVER a Give-Up result readback!
+    if _is_opening_rollover_line(text):
+        state.active_query = None
+        state.active_table = None
+        return
+
+    # 2. Active query intro followed by inline pipe row(s) (`account B | series SIM-IF | BUY | 7 lots | 125 points`
+    #    or `request G1 | source T17:B rev 1 -> result T17:B rev 2 | ...`)
+    is_non_query_row = bool(
+        re.match(
+            r"^\s*(?:\d{2}:\d{2}(?::\d{2})?\s+)?(?:ASSERTION_|GIVE_SUBMIT::|TAKE_DECISION::|GIVE_RECEIPT::|NOVATION_INPUT::|SPLIT_OUTPUT::|APT_COMBINED::|RESULT_QUERY::)",
+            text,
+            re.I,
+        )
+        or _EXP_ACT_EN_RE.search(text)
+        or _EXP_ACT_ZH_RE.search(text)
+    )
+    if state.active_query is not None and not state.active_query.closed and "|" in text and not is_non_query_row:
         if not _parse_header_columns(text):
             q = state.active_query
             spans = [q.span, line.span("row")]
             inline_ids, inline_fields = _extract_inline_row_fields(text, spans, role="readback")
             if inline_fields:
-                obj_ids = dict(q.source_ids)
-                obj_ids.update(q.result_ids)
-                row_rev: str | None = q.result_rev
-                if m_en := _EN_COLON_SOURCE_RESULT_RE.search(text):
-                    src_leg, src_rv, res_leg, res_rv = m_en.group(1), m_en.group(2), m_en.group(3), m_en.group(4)
-                    obj_ids["source_trade"] = src_leg.split(":")[0]
-                    obj_ids["source_leg"] = src_leg
-                    if src_rv:
-                        obj_ids["source_rev"] = src_rv
-                    obj_ids["trade"] = res_leg.split(":")[0]
-                    obj_ids["leg"] = res_leg
-                    if res_rv:
-                        row_rev = res_rv
+                is_adjacent_row = bool(re.match(r"^\s*adjacent\s+leg\b", text, re.I))
+                row_req = None if is_adjacent_row else _extract_request_id(text)
+                inherits_query_scope = (
+                    not is_adjacent_row
+                    and (row_req is None or q.request_id is None or row_req == q.request_id)
+                )
+                obj_ids: dict[str, str] = {}
+                row_rev: str | None = None
+                if inherits_query_scope:
+                    obj_ids.update(q.source_ids)
+                    obj_ids.update(q.result_ids)
+                    row_rev = q.result_rev
+
+                src_ids, res_ids, mapped_rev = _extract_source_result_mapping(text)
+                if src_ids or res_ids:
+                    obj_ids.update(src_ids)
+                    obj_ids.update(res_ids)
+                    if mapped_rev is not None:
+                        row_rev = mapped_rev
                 else:
                     row_ids, extracted_rev = _extract_trade_leg_rev(text)
                     obj_ids.update({k: v for k, v in row_ids.items() if k not in obj_ids})
                     if extracted_rev is not None:
                         row_rev = extracted_rev
-                if rm := _REQUEST_ID_RE.search(text):
-                    obj_ids["request_id"] = rm.group(1)
-                elif q.request_id:
+                if row_req:
+                    obj_ids["request_id"] = row_req
+                elif inherits_query_scope and q.request_id:
                     obj_ids["request_id"] = q.request_id
                 obj_ids.update(inline_ids)
                 state.events.append(
@@ -915,13 +1063,13 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
             and re.search(r"\bEXPIRED\b", text)
         )
     ):
-        req_match = _REQUEST_ID_RE.search(text)
-        if req_match:
+        req_id = _extract_request_id(text)
+        if req_id:
             state.events.append(
                 ProposedEvent(
                     event_id=state.next_id("expiry"),
                     kind="expiry",
-                    object_ids={"request_id": req_match.group(1)},
+                    object_ids={"request_id": req_id},
                     fields=[FieldObservation(name="status", value="EXPIRED", role="observed", evidence=[span])],
                     event_time=ev_time,
                     observed_at=line.ingested_at,
@@ -951,8 +1099,8 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
             if tr := payload.get("trade"):
                 obj_ids["trade"] = str(tr)
         if "request_id" not in obj_ids:
-            if rm := _REQUEST_ID_RE.search(text):
-                obj_ids["request_id"] = rm.group(1)
+            if req_id := _extract_request_id(text):
+                obj_ids["request_id"] = req_id
         if "receiver" not in obj_ids:
             if rcvm := _RECEIVER_RE.search(text):
                 obj_ids["receiver"] = rcvm.group(1)
@@ -981,7 +1129,7 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
             return
 
     # 8. Explicit Snapshot (`G1 10:00 snapshot ACCEPTED`, `G1 20:00 snapshot EXPIRED`)
-    if re.search(r"\bsnapshot\b", text, re.I) and (rm := _REQUEST_ID_RE.search(text)):
+    if re.search(r"\bsnapshot\b", text, re.I) and (req_id := _extract_request_id(text)):
         if sm := _DECISION_STATUS_RE.search(text):
             status = sm.group(1).upper()
             kind = "expiry" if status == "EXPIRED" else ("acknowledgement" if status == "PENDING" else "decision")
@@ -989,7 +1137,7 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
                 ProposedEvent(
                     event_id=state.next_id("snap"),
                     kind=kind,
-                    object_ids={"request_id": rm.group(1)},
+                    object_ids={"request_id": req_id},
                     fields=[FieldObservation(name="status", value=status, role="observed", evidence=[span])],
                     event_time=ev_time,
                     observed_at=line.ingested_at,
@@ -1001,10 +1149,10 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
             return
 
     # 9. Explicit Take-Up request / instruction (instruction/plan, NOT decision confirmation!)
-    if re.search(r"\bTake-Up\s+(?:request|instruction)\b", text, re.I):
+    if re.search(r"\bTake-Up\s+(?:request|instruction)\b|\bTAKE_DECISION::", text, re.I):
         obj_ids = {}
-        if rm := _REQUEST_ID_RE.search(text):
-            obj_ids["request_id"] = rm.group(1)
+        if req_id := _extract_request_id(text):
+            obj_ids["request_id"] = req_id
         if rcvm := _RECEIVER_RE.search(text):
             obj_ids["receiver"] = rcvm.group(1)
         elif bm := re.search(r"[，,]\s*([A-Za-z0-9_-]+)\s*选择", text):
@@ -1035,51 +1183,45 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
         )
         return
 
-    # 10. Explicit Result Query intro (`10:10 查询 G1 结果...` or `10:10 Query G1 result...` / `Clearing query returned...`)
-    if re.search(
-        r"查询\s*[GK]\d+\s*结果|查询结果.*返回\s*\d+\s*行|Result\s+query|Query\s+[GK]\d+\s+result|Query\s+clearing\s+(?:result|positions)|Clearing\s+query\s+returned",
-        text,
-        re.I,
+    # 10. Explicit Result Query intro OR standalone explicit mapping line:
+    #     - `10:10 查询 G1 结果...` / `10:10 Query GU101 result...` / `RESULT_QUERY:: ...`
+    #     - `request G1 | source T17:B rev 1 -> result T17:B rev 2` (inline row OR header before table)
+    if (
+        re.search(
+            r"查询\s*[A-Za-z][A-Za-z0-9]*\d+[A-Za-z0-9]*\s*结果|查询结果.*返回\s*\d+\s*行|"
+            r"\bResult\s+query\b|\bRESULT_QUERY::|\bQuery\s+[A-Za-z][A-Za-z0-9]*\d+[A-Za-z0-9]*\s+result\b|"
+            r"\bQuery\s+clearing\s+(?:result|positions)\b|\bClearing\s+query\s+returned\b",
+            text,
+            re.I,
+        )
+        or _EN_SOURCE_RESULT_RE.search(text)
     ):
-        req_id = rm.group(1) if (rm := _REQUEST_ID_RE.search(text)) else None
-        row_count = int(rcm.group(1)) if (rcm := _ROW_COUNT_RE.search(text)) else None
-        src_ids: dict[str, str] = {}
-        res_ids: dict[str, str] = {}
-        res_rev: str | None = None
-        if sm := _SOURCE_RESULT_MAPPING_RE.search(text):
-            src_ids["source_trade"] = sm.group(1)
-            src_ids["source_leg"] = sm.group(2)
-            if sm.group(3):
-                src_ids["source_rev"] = sm.group(3)
-            res_ids["trade"] = sm.group(4)
-            res_ids["leg"] = sm.group(5)
-            res_rev = sm.group(6)
-        elif sm_en := _EN_COLON_SOURCE_RESULT_RE.search(text):
-            src_leg, src_rv, res_leg, res_rv = sm_en.group(1), sm_en.group(2), sm_en.group(3), sm_en.group(4)
-            src_ids["source_trade"] = src_leg.split(":")[0]
-            src_ids["source_leg"] = src_leg
-            if src_rv:
-                src_ids["source_rev"] = src_rv
-            res_ids["trade"] = res_leg.split(":")[0]
-            res_ids["leg"] = res_leg
-            res_rev = res_rv
-        else:
+        req_id = _extract_request_id(text)
+        row_count: int | None = None
+        if rcm := _ROW_COUNT_RE.search(text):
+            raw_cnt = rcm.group(1) or rcm.group(2)
+            if raw_cnt is not None:
+                row_count = int(raw_cnt)
+        src_ids, res_ids, res_rev = _extract_source_result_mapping(text)
+        if not src_ids and not res_ids:
             # Handle result-only without source mapping (e.g. "删除映射" contrast!)
             if rm2 := re.search(
-                r"结果\s*([A-Z][A-Z0-9_-]*\d+)/([A-Za-z0-9]+)(?:\s*(?:rev(?:ision)?\s*[:：=]?\s*|第\s*)(\d+)\s*版?)?",
+                rf"结果\s*({_LEG_TOKEN_PAT})(?:\s*(?:rev(?:ision)?\s*[:：=]?\s*|第\s*)(\d+)\s*版?)?",
                 text,
                 re.I,
             ):
-                res_ids["trade"] = rm2.group(1)
-                res_ids["leg"] = rm2.group(2)
-                res_rev = rm2.group(3)
+                r_tr, r_lg = _split_leg_token(rm2.group(1))
+                res_ids["trade"] = r_tr
+                res_ids["leg"] = r_lg
+                res_rev = rm2.group(2)
         if "|" in text and row_count != 0:
             inline_ids, inline_fields = _extract_inline_row_fields(text, [span], role="readback")
             if inline_fields:
                 row_ids, extracted_rev = _extract_trade_leg_rev(text)
                 obj_ids = dict(src_ids)
                 obj_ids.update(res_ids)
-                obj_ids.update(row_ids)
+                for k, v in row_ids.items():
+                    obj_ids.setdefault(k, v)
                 obj_ids.update(inline_ids)
                 if req_id and "no rev" not in text.lower() and "unlinked" not in text.lower():
                     obj_ids["request_id"] = req_id
@@ -1130,17 +1272,25 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
         )
         return
 
-    # 11. Explicit Assertion (`expected ... actual ...` or `核对 ... 应为 ... 实测 ...`)
-    if _EXP_ACT_EN_RE.search(text) or _EXP_ACT_ZH_RE.search(text):
+    # 11. Explicit Assertion (`expected ... actual ...`, `核对 ... 应为 ... 实测 ...`, or expected-only assertion)
+    has_exp_act = bool(_EXP_ACT_EN_RE.search(text) or _EXP_ACT_ZH_RE.search(text))
+    has_exp_only = (
+        not has_exp_act
+        and not _EXP_ORIGIN_RE.search(text)
+        and not re.search(r"(?:^|\s)(?:Selected|选中)\b", text, re.I)
+        and (line.kind == "assertion" or bool(re.search(r"核对|\b(?:assertion|verification|check\s+(?:failed|passed))\b", text, re.I)))
+        and bool(_EXP_ONLY_EN_RE.search(text) or _EXP_ONLY_ZH_RE.search(text))
+    )
+    if has_exp_act or has_exp_only:
         # Check CCD assertion first (may be merged with another line, already split by \n)
-        if re.search(r"check\s*#?\d+|" + "|".join(_BATCH_STATUS_WORDS), text):
+        if has_exp_act and re.search(r"check\s*#?\d+|" + "|".join(_BATCH_STATUS_WORDS), text):
             if ccd_ev := _try_parse_ccd_segment(text, line.ref, line.start, line.end, line.ingested_at, state):
                 state.events.append(ccd_ev)
                 return
 
         obj_ids, rev = _extract_trade_leg_rev(text)
-        if rm := _REQUEST_ID_RE.search(text):
-            obj_ids["request_id"] = rm.group(1)
+        if req_id := _extract_request_id(text):
+            obj_ids["request_id"] = req_id
         if am := _ACCOUNT_RE.search(text):
             obj_ids["account"] = am.group(1)
         if sm := _SERIES_RE.search(text):
@@ -1148,6 +1298,7 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
                 obj_ids["series"] = sm.group(1)
 
         fields: list[FieldObservation] = []
+        zh_map = {"数量": "lots", "价格": "price", "账户": "account", "合约": "series", "方向": "side", "状态": "status"}
         if em := _EXP_ACT_EN_RE.search(text):
             exp_val, exp_unit, act_val, act_unit = em.group(1), em.group(2), em.group(3), em.group(4)
             field_name = _infer_assertion_field_name(text, exp_val, act_val, exp_unit or act_unit)
@@ -1161,10 +1312,17 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
                 zm.group(4),
                 zm.group(5),
             )
-            zh_map = {"数量": "lots", "价格": "price", "账户": "account", "合约": "series", "方向": "side", "状态": "status"}
             field_name = zh_map.get(zh_field or "", _infer_assertion_field_name(text, exp_val, act_val, exp_unit or act_unit))
             fields.append(FieldObservation(name=field_name, value=exp_val, unit=exp_unit, role="expected", evidence=[span]))
             fields.append(FieldObservation(name=field_name, value=act_val, unit=act_unit, role="actual", evidence=[span]))
+        elif eo_en := _EXP_ONLY_EN_RE.search(text):
+            exp_val, exp_unit = eo_en.group(1), eo_en.group(2)
+            field_name = _infer_assertion_field_name(text, exp_val, "", exp_unit)
+            fields.append(FieldObservation(name=field_name, value=exp_val, unit=exp_unit, role="expected", evidence=[span]))
+        elif eo_zh := _EXP_ONLY_ZH_RE.search(text):
+            zh_field, exp_val, exp_unit = eo_zh.group(1), eo_zh.group(2), eo_zh.group(3)
+            field_name = zh_map.get(zh_field or "", _infer_assertion_field_name(text, exp_val, "", exp_unit))
+            fields.append(FieldObservation(name=field_name, value=exp_val, unit=exp_unit, role="expected", evidence=[span]))
         if fields:
             state.events.append(
                 ProposedEvent(
@@ -1183,21 +1341,22 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
             return
 
     # 12. Explicit Give-Up request &/or Acknowledgement (product-agnostic!)
+    extracted_req_id = _extract_request_id(text)
     if (
-        re.search(r"\bGive-Up\s+request\b", text, re.I)
+        re.search(r"\bGive-Up\s+request\b|\bGIVE_SUBMIT::", text, re.I)
         or (
             re.search(r"\b[A-Z]{2,6}\s+give-up\b", text, re.I)
             and not re.search(r"\bTrade\s+Give-Up\b", text, re.I)
-            and bool(_REQUEST_ID_RE.search(text) or _FROM_TO_RE.search(text) or json_objs)
+            and bool(extracted_req_id or _FROM_TO_RE.search(text) or json_objs)
         )
         or (
-            _REQUEST_ID_RE.search(text)
+            extracted_req_id
             and re.search(r"accepted\s+for\s+processing|registered|\bPENDING\b|已受理|已登记", text, re.I)
         )
     ):
         has_ack = bool(re.search(r"accepted\s+for\s+processing|registered|\bPENDING\b|已受理|已登记", text, re.I))
         has_req_details = bool(
-            re.search(r"\bGive-Up\b(?!\s+response)|\bleg\b", text, re.I)
+            re.search(r"\bGive-Up\b(?!\s+response)|\bGIVE_SUBMIT::|\bleg\b", text, re.I)
             or _FROM_TO_RE.search(text)
             or any("from" in obj or "to" in obj or "trade" in obj for obj, _, _ in json_objs)
         )
@@ -1215,13 +1374,14 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
                 obj_ids["receiver"] = str(to)
             if req := payload.get("request") or payload.get("request_id"):
                 obj_ids["request_id"] = str(req)
-        if "request_id" not in obj_ids:
-            if rm := _REQUEST_ID_RE.search(text):
-                obj_ids["request_id"] = rm.group(1)
+        if "request_id" not in obj_ids and extracted_req_id:
+            obj_ids["request_id"] = extracted_req_id
         if "sender" not in obj_ids or "receiver" not in obj_ids:
-            if ftm := _FROM_TO_RE.search(text):
-                obj_ids.setdefault("sender", ftm.group(1) or ftm.group(3))
-                obj_ids.setdefault("receiver", ftm.group(2) or ftm.group(4))
+            frm, to = _extract_from_to(text)
+            if frm:
+                obj_ids.setdefault("sender", frm)
+            if to:
+                obj_ids.setdefault("receiver", to)
 
         # Case A: Response assigns G1 to an immediately preceding Give-Up request without request_id
         if has_ack and not has_req_details and obj_ids.get("request_id") and state.pending_request_without_id is not None:
@@ -1288,9 +1448,10 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
     # 13. Explicit Selection (`选中 T17/L 第 1 版，由 A 整腿转给 B。预期数量取该行 6 手。` / `Selected CT1 leg M6:B:1 ...`)
     if re.search(r"(?:^|\s)(?:Selected|选中)\b", text, re.I):
         obj_ids, rev = _extract_trade_leg_rev(text)
-        if ftm := _FROM_TO_RE.search(text):
-            obj_ids["sender"] = ftm.group(1) or ftm.group(3)
-            obj_ids["receiver"] = ftm.group(2) or ftm.group(4)
+        frm, to = _extract_from_to(text)
+        if frm and to:
+            obj_ids["sender"] = frm
+            obj_ids["receiver"] = to
         inline_ids, inline_fields = _extract_inline_row_fields(text, [span], role="observed")
         obj_ids.update({k: v for k, v in inline_ids.items() if k not in obj_ids})
         fields = list(inline_fields)
@@ -1300,7 +1461,7 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
             eo_unit = eom.group(4) or "lots"
             eo_field = (
                 "price"
-                if eo_hint in ("price", "价格") or re.fullmatch(r"points?|pts?|点|USD|HKD|CNY|RMB", eo_unit, re.I)
+                if eo_hint in ("price", "价格") or re.fullmatch(_PRICE_UNITS_PAT, eo_unit, re.I)
                 else "lots"
             )
             fields.append(
@@ -1335,14 +1496,14 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
     if (
         re.search(r"\bResult\b", text, re.I)
         or (
-            _REQUEST_ID_RE.search(text)
+            extracted_req_id
             and (_COLON_LEG_RE.search(text) or _TRADE_SLASH_LEG_RE.search(text) or _CLEARING_TRADE_RE.search(text))
             and _ACCOUNT_RE.search(text)
         )
     ):
         obj_ids, rev = _extract_trade_leg_rev(text)
-        if rm := _REQUEST_ID_RE.search(text):
-            obj_ids["request_id"] = rm.group(1)
+        if extracted_req_id:
+            obj_ids["request_id"] = extracted_req_id
         if lm := _LINKED_TO_RE.search(text):
             obj_ids["source_clearing_trade"] = lm.group(1)
         inline_ids, inline_fields = _extract_inline_row_fields(text, [span], role="readback")
@@ -1370,7 +1531,7 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
             state.pending_table_intro = (line.span("context"), ev_time, "novation")
             return
         obj_ids, rev = _extract_trade_leg_rev(text)
-        if nm := re.search(r"\bNovation\s+(?:请求|request|response)?\s*([A-Z]\d+)\b", text, re.I):
+        if nm := re.search(r"\bNovation\s+(?:trade\s+|请求|request|response)?\s*([A-Z][A-Z0-9_-]*\d+)\b", text, re.I):
             obj_ids.setdefault("trade", nm.group(1))
         inline_ids, inline_fields = _extract_inline_row_fields(text, [span], role="observed")
         obj_ids.update({k: v for k, v in inline_ids.items() if k not in obj_ids})
@@ -1451,9 +1612,9 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
 
 
 def _infer_assertion_field_name(text: str, exp_val: str, act_val: str, unit: str | None) -> str:
-    if unit and re.fullmatch(r"lots?|手|张|contracts?|份", unit, re.I):
+    if unit and re.fullmatch(_LOTS_UNITS_PAT, unit, re.I):
         return "lots"
-    if unit and re.fullmatch(r"points?|pts?|点|USD|HKD|CNY|RMB", unit, re.I):
+    if unit and re.fullmatch(_PRICE_UNITS_PAT, unit, re.I):
         return "price"
     if re.search(r"\b(quantity|lots)\b|数量|手数", text, re.I):
         return "lots"
