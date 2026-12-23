@@ -177,8 +177,13 @@ def _render_discrepancy_summary(disc: Discrepancy) -> str:
         if disc.readback_value is not None:
             parts.append(f"独立查询读回 {disc.readback_value}{unit_suffix}")
         if disc.expected_value is not None:
-            origin = f"（来源：{disc.expected_origin}）" if disc.expected_origin else ""
-            parts.append(f"测试预期 {disc.expected_value}{unit_suffix}{origin}")
+            if disc.expected_origin and disc.expected_origin.startswith("适用合同推导"):
+                parts.append(f"适用合同预期 {disc.expected_value}{unit_suffix}（{disc.expected_origin}）")
+            elif disc.expected_origin:
+                parts.append(f"测试预期 {disc.expected_value}{unit_suffix}（来源：{disc.expected_origin}）")
+            else:
+                origin_note = "（预期来源未明）" if disc.field != "status" else ""
+                parts.append(f"测试预期 {disc.expected_value}{unit_suffix}{origin_note}")
         if disc.difference is not None:
             parts.append(f"相差 {disc.difference}{unit_suffix}")
         if disc.assertion_actual is not None:
@@ -200,12 +205,18 @@ def _render_discrepancy_summary(disc: Discrepancy) -> str:
         return _clamp_summary(header + "，".join(parts) + "。")
 
     if disc.status == "assertion_only":
-        header = f"目标 {disc.target_object} {field_zh}仅见于测试断言（缺少独立查询读回）："
-        parts = [
-            f"预期 {disc.expected_value or '未知'}{unit_suffix}",
-            f"断言实测 {disc.assertion_actual or '未知'}{unit_suffix}",
-            "不可将断言充当独立读回",
-        ]
+        header = f"目标 {disc.target_object} {field_zh}仅见于测试断言（独立读回未获核实）："
+        parts = []
+        if disc.expected_value is not None:
+            origin = f"（来源：{disc.expected_origin}）" if disc.expected_origin else ""
+            parts.append(f"预期 {disc.expected_value}{unit_suffix}{origin}")
+        else:
+            parts.append("预期未明")
+        if disc.assertion_actual is not None:
+            parts.append(f"断言实测 {disc.assertion_actual}{unit_suffix}")
+        else:
+            parts.append("断言未记录实测值")
+        parts.append("不可将断言充当独立读回")
         return _clamp_summary(header + "，".join(parts) + "。")
 
     if disc.status == "ambiguous_target":
@@ -220,22 +231,28 @@ def _render_discrepancy_summary(disc: Discrepancy) -> str:
         )
 
     if disc.status == "incompatible_unit":
+        exp_txt = disc.expected_value if disc.expected_value is not None else "?"
+        rb_txt = disc.readback_value if disc.readback_value is not None else "?"
         return _clamp_summary(
             f"目标 {disc.target_object} {field_zh}单位或口径不兼容（{disc.unit or '未知'}），"
-            f"预期 {disc.expected_value or '?'} 与读回 {disc.readback_value or '?'} 停止差值计算。"
+            f"预期 {exp_txt} 与读回 {rb_txt} 停止差值计算。"
         )
 
     if disc.status == "conflict":
+        rb_txt = disc.readback_value if disc.readback_value is not None else "?"
+        act_txt = disc.assertion_actual if disc.assertion_actual is not None else "?"
         return _clamp_summary(
             f"目标 {disc.target_object} {field_zh}存在冲突："
-            f"独立读回 {disc.readback_value or '?'} 与断言/另一读回 {disc.assertion_actual or '?'} 不一致，"
+            f"独立读回 {rb_txt} 与断言/另一读回 {act_txt} 不一致，"
             "已撤回单一差值结论。"
         )
 
     # match
+    rb_txt = f"{disc.readback_value}{unit_suffix}" if disc.readback_value is not None else "未知"
+    exp_txt = f"{disc.expected_value}{unit_suffix}" if disc.expected_value is not None else "未知"
     return _clamp_summary(
-        f"目标 {disc.target_object} {field_zh}一致：独立读回 {disc.readback_value}{unit_suffix}，"
-        f"与预期 {disc.expected_value}{unit_suffix} 相符。"
+        f"目标 {disc.target_object} {field_zh}一致：独立读回 {rb_txt}，"
+        f"与预期 {exp_txt} 相符。"
     )
 
 
