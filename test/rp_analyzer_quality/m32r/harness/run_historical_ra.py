@@ -16,6 +16,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from unittest.mock import patch
 
@@ -29,13 +30,50 @@ def canonical_digest(value: object) -> str:
     return sha256(payload.encode("utf-8")).hexdigest()
 
 
+def resolve_pg32r_paths(
+    *,
+    lab_dir: Path | None = None,
+    pg32r_bin: Path | None = None,
+) -> tuple[Path, Path]:
+    """Resolve isolated ``(lab_dir, pg32r_bin)`` from explicit args or env vars."""
+    env_lab = os.environ.get("M32R_LAB_DIR", "").strip()
+    env_pg32r = os.environ.get("M32R_PG32R", "").strip()
+
+    if pg32r_bin is not None:
+        helper = Path(pg32r_bin).expanduser()
+        if lab_dir is not None:
+            resolved_lab = Path(lab_dir).expanduser()
+        elif env_lab:
+            resolved_lab = Path(env_lab).expanduser()
+        else:
+            resolved_lab = helper.resolve().parents[1]
+        return resolved_lab, helper
+
+    if lab_dir is not None:
+        resolved_lab = Path(lab_dir).expanduser()
+        return resolved_lab, resolved_lab / "bin" / "pg32r"
+
+    if env_pg32r:
+        helper = Path(env_pg32r).expanduser()
+        resolved_lab = Path(env_lab).expanduser() if env_lab else helper.resolve().parents[1]
+        return resolved_lab, helper
+
+    if env_lab:
+        resolved_lab = Path(env_lab).expanduser()
+        return resolved_lab, resolved_lab / "bin" / "pg32r"
+
+    fallback_lab = Path(tempfile.gettempdir()) / "rp-analyzer-m32r-lab"
+    return fallback_lab, fallback_lab / "bin" / "pg32r"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hist-root", type=Path, required=True)
     parser.add_argument("--work-root", type=Path, required=True)
     parser.add_argument("--inputs-json", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
-    parser.add_argument("--lab-dir", type=Path, default=Path("/Users/nick/rpa-m32r.Cy2dWPRX/lab"))
+    parser.add_argument("--lab-dir", type=Path, default=None)
+    parser.add_argument("--pg32r", type=Path, default=None)
     args = parser.parse_args()
 
     # Verify read-only pinned historical checkout 08c0b4c
@@ -69,9 +107,12 @@ def main() -> int:
     trials_dir = out_dir / "trials"
     trials_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
-    pg32r = args.lab_dir / "bin" / "pg32r"
+    resolved_lab, pg32r = resolve_pg32r_paths(lab_dir=args.lab_dir, pg32r_bin=args.pg32r)
+    if not pg32r.is_file():
+        raise RuntimeError(f"missing pg32r helper at {pg32r}")
     store_name = f"m32r-ra-{secrets.token_hex(4)}"
-    store_dir = args.lab_dir / store_name
+    helper_lab = pg32r.resolve().parents[1]
+    store_dir = (resolved_lab / store_name) if (resolved_lab.resolve() == helper_lab) else (helper_lab / store_name)
     subprocess.run([str(pg32r), store_name], check=True, capture_output=True, text=True, timeout=60)
     try:
         tokens = (store_dir / "pg.env").read_text(encoding="utf-8").strip().split()
