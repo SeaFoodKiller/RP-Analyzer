@@ -62,6 +62,38 @@ EvidenceGrade = Literal[
     "rejected",
 ]
 
+SourceRole = Literal[
+    "opening_rollover",
+    "novation",
+    "selection",
+    "request_submission",
+    "request_ack",
+    "decision_receipt",
+    "expiry_receipt",
+    "independent_readback",
+    "assertion_expected",
+    "assertion_actual",
+    "expectation_origin",
+    "take_up_request",
+    "plan",
+]
+
+NON_READBACK_SOURCE_ROLES: frozenset[str] = frozenset(
+    {
+        "opening_rollover",
+        "novation",
+        "selection",
+        "request_submission",
+        "request_ack",
+        "decision_receipt",
+        "expiry_receipt",
+        "assertion_expected",
+        "assertion_actual",
+        "take_up_request",
+        "plan",
+    }
+)
+
 
 def normalize_newlines(text: str) -> str:
     """Normalize CRLF and CR to LF so Unicode half-open offsets stay consistent."""
