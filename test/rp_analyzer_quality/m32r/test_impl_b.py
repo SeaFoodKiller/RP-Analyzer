@@ -533,14 +533,26 @@ def test_p2_3_same_slot_duplicate_ungrounded_and_grounded_conflict_handled_separ
     )
 
     res = run_investigation(ctx, arm="R-D", proposals=proposals)
+    # Legacy contract note (H0 -> T2-01/T2-07):
+    # Pre-T2 field decisions keyed candidate_id on ev.event_id (colliding across fields of one event).
+    # Under T2-01/T2-07, stage="field" decisions key candidate_id on f"{ev.event_id}:{field}" while
+    # preserving event_id == ev.event_id for exact field-level rejection/conflict lineage.
     by_cand = {
         (d["candidate_id"], d.get("stage")): d["grade"]
         for d in res.decisions
         if d.get("origin") == "model"
     }
-    assert by_cand[("m_dup", "field")] == "duplicate"
-    assert by_cand[("m_ungrounded", "field")] == "rejected"
-    assert by_cand[("m_conflict", "field")] == "conflict"
+    by_event = {
+        (d.get("event_id"), d.get("stage")): d["grade"]
+        for d in res.decisions
+        if d.get("origin") == "model"
+    }
+    assert by_cand[("m_dup:lots", "field")] == "duplicate"
+    assert by_cand[("m_ungrounded:lots", "field")] == "rejected"
+    assert by_cand[("m_conflict:lots", "field")] == "conflict"
+    assert by_event[("m_dup", "field")] == "duplicate"
+    assert by_event[("m_ungrounded", "field")] == "rejected"
+    assert by_event[("m_conflict", "field")] == "conflict"
 
     # Explicit conflict emitted citing BOTH observations, unique +1 withdrawn!
     assert any(c.reason == "VALUE_CONFLICT" and "7" in c.value and "8" in c.value for c in res.conflicts)
