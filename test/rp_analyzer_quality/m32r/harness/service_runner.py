@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 import psycopg
 from psycopg.rows import dict_row
 
+from rp_analyzer_agent.domains.clearing import give_up_pack
 from rp_analyzer_agent.service import api, projection, trace
 from rp_analyzer_agent.service.config import Settings, load_settings
 from rp_analyzer_agent.service.runtime import presence
@@ -39,9 +40,51 @@ from .replay_server import (
     replay_server,
 )
 
-DEFAULT_LAB_DIR = Path("/Users/nick/rpa-m32r.Cy2dWPRX/lab")
+def resolve_pg32r_paths(
+    *,
+    lab_dir: Path | None = None,
+    pg32r_bin: Path | None = None,
+) -> tuple[Path, Path]:
+    """Resolve isolated ``(lab_dir, pg32r_bin)`` from explicit args or env vars.
+
+    Precedence:
+    1. Explicit ``pg32r_bin`` / ``lab_dir`` arguments.
+    2. ``M32R_PG32R`` / ``M32R_LAB_DIR`` environment variables.
+    3. Non-user-specific temporary fallback ``<tempdir>/rp-analyzer-m32r-lab``.
+    """
+    env_lab = os.environ.get("M32R_LAB_DIR", "").strip()
+    env_pg32r = os.environ.get("M32R_PG32R", "").strip()
+
+    if pg32r_bin is not None:
+        helper = Path(pg32r_bin).expanduser()
+        if lab_dir is not None:
+            resolved_lab = Path(lab_dir).expanduser()
+        elif env_lab:
+            resolved_lab = Path(env_lab).expanduser()
+        else:
+            resolved_lab = helper.resolve().parents[1]
+        return resolved_lab, helper
+
+    if lab_dir is not None:
+        resolved_lab = Path(lab_dir).expanduser()
+        return resolved_lab, resolved_lab / "bin" / "pg32r"
+
+    if env_pg32r:
+        helper = Path(env_pg32r).expanduser()
+        resolved_lab = Path(env_lab).expanduser() if env_lab else helper.resolve().parents[1]
+        return resolved_lab, helper
+
+    if env_lab:
+        resolved_lab = Path(env_lab).expanduser()
+        return resolved_lab, resolved_lab / "bin" / "pg32r"
+
+    fallback_lab = Path(tempfile.gettempdir()) / "rp-analyzer-m32r-lab"
+    return fallback_lab, fallback_lab / "bin" / "pg32r"
+
+
+DEFAULT_LAB_DIR, _DEFAULT_PG32R_BIN = resolve_pg32r_paths()
 DEFAULT_MCS_PORT = 18932
-DEFAULT_PACK_DIGEST = "bc20ab469f90252ce3b9a481e13dd8cf9161f60d4a16f279573d6d340a46ec2b"
+DEFAULT_PACK_DIGEST = give_up_pack.PACK_DIGEST
 ALL_EIGHT_OPERATIONS = ("live", "ready", "submit", "lookup", "status", "history", "revise", "report")
 
 
@@ -87,15 +130,16 @@ def parse_pg_env(pg_env_path: Path) -> dict[str, str]:
 def ephemeral_pg_store(
     store_name: str | None = None,
     *,
-    lab_dir: Path = DEFAULT_LAB_DIR,
+    lab_dir: Path | None = None,
     pg32r_bin: Path | None = None,
 ):
     """Provision one isolated PG 18.6 cluster via pg32r and tear it down unconditionally."""
-    helper = pg32r_bin or (lab_dir / "bin" / "pg32r")
+    resolved_lab, helper = resolve_pg32r_paths(lab_dir=lab_dir, pg32r_bin=pg32r_bin)
     require(helper.is_file(), f"missing pg32r helper at {helper}")
     name = store_name or f"m32r-pg-{secrets.token_hex(4)}"
     require(bool(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}", name)), "invalid pg32r store name")
-    store_dir = lab_dir / name
+    helper_lab = helper.resolve().parents[1]
+    store_dir = (resolved_lab / name) if (resolved_lab.resolve() == helper_lab) else (helper_lab / name)
     created = False
     try:
         subprocess.run([str(helper), name], check=True, capture_output=True, text=True, timeout=60)
@@ -755,7 +799,7 @@ def run_cross_process_recovery(
     repo_root = Path(__file__).resolve().parents[4]
     child_env = {
         k: os.environ[k]
-        for k in ("PATH", "LANG", "LC_ALL", "HOME")
+        for k in ("PATH", "LANG", "LC_ALL", "HOME", "M32R_OFFLINE_ONLY", "M32R_LAB_DIR", "M32R_PG32R")
         if k in os.environ
     } | env_vars | {
         "ANALYZER_CONFIG": str(registry_path),
@@ -850,7 +894,8 @@ def run_live_rp_trial(
     rp_dir: Path,
     run_dir: Path,
     out_dir: Path,
-    lab_dir: Path = DEFAULT_LAB_DIR,
+    lab_dir: Path | None = None,
+    pg32r_bin: Path | None = None,
     domain_digest: str | None = DEFAULT_PACK_DIGEST,
     mcs_port: int = DEFAULT_MCS_PORT,
     environment: str | None = None,
@@ -917,7 +962,7 @@ def run_live_rp_trial(
     write_registry(reg_path, registry)
     (out_dir / "mcs_stopped_proof.json").write_text(json.dumps(mcs_proof, indent=2, sort_keys=True) + "\n")
 
-    with ephemeral_pg_store(lab_dir=lab_dir) as (_, pg_env, db):
+    with ephemeral_pg_store(lab_dir=lab_dir, pg32r_bin=pg32r_bin) as (_, pg_env, db):
         trial = run_service_trial(
             db,
             target,
@@ -942,7 +987,8 @@ def run_replay_batch(
     *,
     inputs_dir: Path,
     out_dir: Path,
-    lab_dir: Path = DEFAULT_LAB_DIR,
+    lab_dir: Path | None = None,
+    pg32r_bin: Path | None = None,
     domain_digest: str | None = DEFAULT_PACK_DIGEST,
     mcs_port: int = DEFAULT_MCS_PORT,
 ) -> list[dict]:
@@ -957,7 +1003,7 @@ def run_replay_batch(
 
     token = secrets.token_hex(24)
     trials = []
-    with ephemeral_pg_store(lab_dir=lab_dir) as (_, pg_env, db), replay_server(token) as (origin, controller):
+    with ephemeral_pg_store(lab_dir=lab_dir, pg32r_bin=pg32r_bin) as (_, pg_env, db), replay_server(token) as (origin, controller):
         registry, env_secrets = build_service_config(
             origin=origin,
             rp_token=token,
@@ -998,7 +1044,8 @@ def main() -> None:
     parser.add_argument("--rp-dir", type=Path)
     parser.add_argument("--run-dir", type=Path)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--lab-dir", type=Path, default=DEFAULT_LAB_DIR)
+    parser.add_argument("--lab-dir", type=Path, default=None)
+    parser.add_argument("--pg32r", type=Path, default=None)
     parser.add_argument("--domain-digest", default=DEFAULT_PACK_DIGEST)
     parser.add_argument("--no-domain", action="store_true")
     parser.add_argument("--mcs-port", type=int, default=DEFAULT_MCS_PORT)
@@ -1020,6 +1067,7 @@ def main() -> None:
             run_dir=args.run_dir,
             out_dir=args.out,
             lab_dir=args.lab_dir,
+            pg32r_bin=args.pg32r,
             domain_digest=domain,
             mcs_port=args.mcs_port,
         )
@@ -1032,6 +1080,7 @@ def main() -> None:
         inputs_dir=args.inputs,
         out_dir=args.out,
         lab_dir=args.lab_dir,
+        pg32r_bin=args.pg32r,
         domain_digest=domain,
         mcs_port=args.mcs_port,
     )
