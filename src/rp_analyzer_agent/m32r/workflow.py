@@ -31,7 +31,11 @@ from .contracts import (
     compute_facts_digest,
     normalize_newlines,
 )
-from .domain_tools import infer_context_clearing_scope, run_domain_checks
+from .domain_tools import (
+    UNREADABLE_COVERAGES,
+    infer_context_clearing_scope,
+    run_domain_checks,
+)
 from .render import project_to_business, withdraw_denied_owners
 from .simple import extract_structured
 from .verify import verify_explanation, verify_proposals
@@ -105,6 +109,8 @@ def resolve_pack_rules(
     ``_select_for_target`` callback so ``domain_tools`` evaluates each target leg's
     actual product through real ``give_up_pack.select_pack_rules``.
     """
+    if authorized is not True:
+        return None, pack_digest, pack_version
     if pack_rules is not None:
         return pack_rules, pack_digest, pack_version
     if not pack_digest:
@@ -121,6 +127,8 @@ def resolve_pack_rules(
         mod_version = getattr(mod, "PACK_VERSION", None)
         if not (mod_digest and mod_digest == pack_digest):
             continue
+        if pack_version is not None and mod_version and pack_version != mod_version:
+            return None, pack_digest, pack_version
         selector = getattr(mod, "select_pack_rules", None)
         scope_cls = getattr(mod, "PackScope", None)
         mcs_rev = getattr(mod, "MCS_REVISION", None)
@@ -225,11 +233,11 @@ def rules_payload_for_arm(
         except ImportError:
             return {}
     scope_kwargs = dict(pack_scope or {})
+    if context is not None and context.coverage in UNREADABLE_COVERAGES:
+        return {}
     if target_product is not None:
         scope_kwargs["product"] = target_product
     elif context is not None:
-        if context.coverage == "denied":
-            return {}
         inferred_product, inferred_operation = infer_context_clearing_scope(context)
         if inferred_operation != "trade_give_up" or inferred_product is None:
             return {}
@@ -417,8 +425,12 @@ def run_investigation(
 
     effective_scope = dict(pack_scope or {})
     effective_scope.setdefault("attempt", context.attempt_id or "original")
-    if context.coverage == "denied":
+    if context.coverage in UNREADABLE_COVERAGES:
         effective_scope["authorized"] = False
+    scope_authorized = (
+        effective_scope.get("authorized", True) is True
+        and context.coverage not in UNREADABLE_COVERAGES
+    )
 
     resolved_rules, resolved_digest, resolved_version = resolve_pack_rules(
         pack_rules=pack_rules,
@@ -443,6 +455,7 @@ def run_investigation(
                 denied_owners=denied_owners,
                 model_meta=model_meta,
                 fallback=fallback,
+                pack_scope=effective_scope,
             )
         elif denied_owners:
             base_rd = withdraw_denied_owners(base_rd, context, denied_owners)
@@ -541,6 +554,7 @@ def run_investigation(
                 pack_rules=resolved_rules,
                 pack_digest=resolved_digest,
                 pack_version=resolved_version,
+                scope_authorized=scope_authorized,
             )
             annotate(count=len(domain.discrepancies))
         all_conflicts = [*verified.conflicts, *domain.extra_conflicts]

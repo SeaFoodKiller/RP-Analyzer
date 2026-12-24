@@ -43,6 +43,12 @@ from .verify import (
 CHECKED_TRADE_FIELDS = ("account", "series", "side", "lots", "price", "status")
 NUMERIC_FIELDS = frozenset({"lots", "price", "amount"})
 
+# Coverages where authorized log content is denied, invalidated, or unreadable:
+# both prompt rule injection and contract derivation MUST fail closed.
+UNREADABLE_COVERAGES: frozenset[str] = frozenset(
+    {"denied", "changed", "invalid", "timeout", "unavailable"}
+)
+
 _FIELD_LABELS_ZH: dict[str, str] = {
     "account": "账户",
     "series": "合约",
@@ -102,15 +108,50 @@ _GENERIC_PRODUCT_WORDS = frozenset(
         "REQUEST",
         "SOURCE",
         "RESULT",
+        "IS",
+        "ARE",
+        "WAS",
+        "THE",
+        "AND",
+        "FOR",
+        "NOT",
+        "WITH",
+        "INFO",
+        "NAME",
+        "TYPE",
+        "CODE",
+        "VALUE",
+        "DATA",
+        "FILE",
+        "LINE",
+        "TEXT",
+        "TRUE",
+        "FALSE",
+        "ONLY",
+        "BOTH",
+        "EACH",
+        "SAME",
+        "OTHER",
+        "PRIOR",
+        "AFTER",
+        "BEFORE",
+        "UNDER",
+        "OVER",
+        "INTO",
+        "ONTO",
+        "THIS",
+        "THAT",
     }
 )
 
+# Case-insensitive keyword prefix with strictly uppercase series/product capture so
+# ordinary lowercase English prose (e.g. "contract is SIM-IF", "contract info") never
+# gets misparsed as a clearing product code.
 _EXPLICIT_SERIES_TOKEN_RE = re.compile(
-    r"(?:\bseries|\bcontract|(?:[A-Z]{2,6}\s*)?合约)\s*[:：=]?\s*([A-Z][A-Z0-9_-]+)",
-    re.I,
+    r"(?:(?i:\bseries|\bcontract)(?:\s+(?i:is))?|(?:[A-Z]{2,6}\s*)?合约)\s*[:：=]?\s*([A-Z][A-Z0-9_-]+)",
 )
 _EXPLICIT_PRODUCT_CUE_RE = re.compile(
-    r"\b([A-Z]{2,6})\s*(?:give[- ]?up|成交转出|合约|series\b)",
+    r"\b([A-Z]{2,6})\s*(?:[Gg]ive[- ]?[Uu]p|GIVE[- ]?UP|成交转出|合约|[Ss]eries\b|SERIES\b)",
 )
 _CCD_HEADER_CUE_RE = re.compile(r"\bCCD\s+[A-Z]\d+\b", re.I)
 _CCD_BATCH_CUE_RE = re.compile(
@@ -273,10 +314,14 @@ def _extract_products_from_text(text: str) -> tuple[set[str], set[str]]:
 def infer_context_clearing_scope(context: InvestigationContext) -> tuple[str | None, str]:
     """Determine whether the attempt's clearing product and operation are uniquely known pre-prompt.
 
-    Returns ``(unique_product, operation)``. When the context mixes multiple products
-    (e.g. FX + IF), has no identifiable product, or belongs to CCD rather than
-    ``trade_give_up``, returns ``(None, operation)`` so unconfirmed rule prompts are omitted.
+    Returns ``(unique_product, operation)``. When the context is unreadable, mixes
+    multiple products (e.g. FX + IF), has no identifiable product in fragments, or
+    belongs to CCD rather than ``trade_give_up``, returns ``(None, operation)`` so
+    unconfirmed rule prompts are omitted.
     """
+    if context.coverage in UNREADABLE_COVERAGES:
+        return None, "trade_give_up"
+
     full_text = "\n".join(frag.text for frag in context.fragments)
     has_give_up = bool(_GIVE_UP_CUE_RE.search(full_text) or _GIVE_UP_CUE_RE.search(context.scenario))
     has_ccd = bool(
@@ -287,12 +332,19 @@ def infer_context_clearing_scope(context: InvestigationContext) -> tuple[str | N
     if has_ccd and not has_give_up:
         return None, "ccd"
 
-    codes: set[str] = set()
+    frag_codes: set[str] = set()
     for frag in context.fragments:
         c, _ = _extract_products_from_text(frag.text)
-        codes.update(c)
-    if len(codes) == 1:
-        return next(iter(codes)), "trade_give_up"
+        frag_codes.update(c)
+    if not frag_codes:
+        # Never authorize a product from scenario title alone when fragments carry none
+        return None, "trade_give_up"
+
+    # Also check scenario title for conflicting product cues (e.g. "FX Give-Up" vs IF neighbor)
+    scenario_codes, _ = _extract_products_from_text(context.scenario)
+    all_codes = frag_codes | scenario_codes
+    if len(all_codes) == 1:
+        return next(iter(all_codes)), "trade_give_up"
     return None, "trade_give_up"
 
 
@@ -300,11 +352,14 @@ def _resolve_target_product_scope(
     req_rec: VerifiedEventRecord,
     bound_recs: list[VerifiedEventRecord],
     context: InvestigationContext,
+    *,
+    foreign_anchors: set[str] | None = None,
 ) -> TargetProductScope:
     """Resolve the product(s) belonging STRICTLY to one target request/leg.
 
-    Never pools unrelated neighbor trades (e.g. a neighbor T99 SIM-IF row cannot
-    authorize IF rules on a target T88 SIM-FX request).
+    Never pools unrelated neighbor trades (e.g. a neighbor T99 SIM-IF row in a
+    pipe table, tab table, or multi-line plain log cannot authorize IF rules on
+    a target T88 SIM-FX or unknown-product T55/L request).
     """
     codes: set[str] = set()
     raw_series: set[str] = set()
@@ -327,31 +382,51 @@ def _resolve_target_product_scope(
     if codes or raw_series:
         return TargetProductScope(frozenset(codes), frozenset(raw_series))
 
-    # Step 2: Fallback ONLY when no bound event carries series — inspect this target's own spans
-    # and header fragments that explicitly anchor this target's trade/leg/request.
+    target_anchors = {
+        v
+        for rec in bound_recs
+        for k in ("trade", "leg", "clearing_trade", "request_id")
+        if (v := rec.event.object_ids.get(k))
+    }
+    foreign_ids = (foreign_anchors or set()) - target_anchors
+
+    def _mentions_foreign_anchor(text: str) -> bool:
+        return any(_token_in_text(anchor, text) for anchor in foreign_ids)
+
+    def _mentions_target_anchor(text: str) -> bool:
+        return any(_token_in_text(anchor, text) for anchor in target_anchors)
+
+    # Step 2a: Fallback ONLY when no bound event carries series — inspect this target's own spans.
+    # For multi-line spans, restrict strictly to lines anchored to this target and never mentioning
+    # another trade/leg/request.
     frag_texts = context.texts()
     for rec in bound_recs:
         for sp in rec.event.evidence:
             snippet = frag_texts.get(sp.ref, "")[sp.start : sp.end]
-            c, r = _extract_products_from_text(snippet)
-            codes.update(c)
-            raw_series.update(r)
+            is_multiline = "\n" in snippet
+            for line in snippet.splitlines():
+                if not line.strip() or _mentions_foreign_anchor(line):
+                    continue
+                if is_multiline and target_anchors and not _mentions_target_anchor(line):
+                    continue
+                c, r = _extract_products_from_text(line)
+                codes.update(c)
+                raw_series.update(r)
     if codes or raw_series:
         return TargetProductScope(frozenset(codes), frozenset(raw_series))
 
-    target_anchors = {
-        v
-        for k in ("trade", "leg", "clearing_trade", "request_id")
-        if (v := req_rec.event.object_ids.get(k))
-    }
+    # Step 2b: Single-line fragment fallback ONLY (never scan multi-line fragments such as
+    # pipe tables, tab tables, or multi-line plain logs that may hold neighbor trades).
     for frag in context.fragments:
-        if any(_token_in_text(anchor, frag.text) for anchor in target_anchors):
-            # Ignore multi-row clearing trade tables that may hold unrelated neighbors
-            if "\n" in frag.text and "|" in frag.text:
-                continue
-            c, r = _extract_products_from_text(frag.text)
-            codes.update(c)
-            raw_series.update(r)
+        if "\n" in frag.text:
+            continue
+        if not _mentions_target_anchor(frag.text):
+            continue
+        if _mentions_foreign_anchor(frag.text):
+            continue
+        c, r = _extract_products_from_text(frag.text)
+        codes.update(c)
+        raw_series.update(r)
 
     return TargetProductScope(frozenset(codes), frozenset(raw_series))
 
@@ -363,9 +438,10 @@ def _select_target_pack(
     business_date: str = "",
     operation: str = "trade_give_up",
 ) -> tuple[Any, bool]:
-    """Select applicable rules for ONE target leg, enforcing strict scope gating.
+    """Select applicable rules for ONE target leg, enforcing strict product and operation gating.
 
-    Never defaults to pass when ``target_scope`` is unknown or contradictory.
+    Never defaults to pass when ``target_scope`` is unknown or contradictory, and
+    never lets Give-Up ``default`` rules leak onto ``operation='ccd'``.
     When ``pack_rules`` carries a dynamic ``_select_for_target`` callback from
     ``workflow.resolve_pack_rules``, invokes real ``give_up_pack.select_pack_rules``
     with the target's actual product and operation.
@@ -382,6 +458,32 @@ def _select_target_pack(
                 target_business_date=business_date,
             )
             return selected, bool(selected.get("_in_scope"))
+
+        # Explicit operation gate on caller-supplied dict packs
+        allowed_ops = pack_rules.get("applicable_operations")
+        if allowed_ops is not None:
+            allowed_ops_lower = {str(op).strip().casefold() for op in allowed_ops}
+            if operation.strip().casefold() not in allowed_ops_lower:
+                return {}, False
+        elif operation == "ccd":
+            # Without explicit CCD authorization, only allow dicts that declare CCD rule buckets
+            if not (pack_rules.get("ccd_status") or pack_rules.get("ccd_blockers")):
+                return {}, False
+        elif operation == "trade_give_up":
+            has_ccd_only = bool(pack_rules.get("ccd_status") or pack_rules.get("ccd_blockers")) and not any(
+                pack_rules.get(k)
+                for k in (
+                    "give_up_request",
+                    "give_up_receipt",
+                    "give_up_expiry",
+                    "give_up_result",
+                    "give_up_expectation",
+                    "give_up_holding",
+                    "default",
+                )
+            )
+            if has_ccd_only:
+                return {}, False
 
         allowed_products = pack_rules.get("applicable_products")
         if allowed_products is not None:
@@ -401,6 +503,17 @@ def _select_target_pack(
     if isinstance(pack_rules, (list, tuple)):
         filtered = []
         for rule in pack_rules:
+            rule_ops = (
+                rule.get("operations") or rule.get("applicable_operations") or rule.get("operation")
+                if isinstance(rule, dict)
+                else getattr(rule, "operations", None)
+                or getattr(rule, "applicable_operations", None)
+                or getattr(rule, "operation", None)
+            )
+            if rule_ops:
+                ops_iter = [rule_ops] if isinstance(rule_ops, str) else list(rule_ops)
+                if operation.strip().casefold() not in {str(o).strip().casefold() for o in ops_iter}:
+                    continue
             rule_prods = (
                 rule.get("products") or rule.get("applicable_products")
                 if isinstance(rule, dict)
@@ -430,7 +543,8 @@ def _select_rule_ids(
     if not scoped_rules:
         return []
     if target_scope is not None:
-        scoped_rules, in_scope = _select_target_pack(scoped_rules, target_scope)
+        operation = "ccd" if category.startswith("ccd_") else "trade_give_up"
+        scoped_rules, in_scope = _select_target_pack(scoped_rules, target_scope, operation=operation)
         if not in_scope:
             return []
     if isinstance(scoped_rules, dict):
@@ -438,6 +552,11 @@ def _select_rule_ids(
             return []
         raw = scoped_rules.get(category)
         if raw is None:
+            # Never borrow Give-Up "default" rules for CCD unless explicitly authorized for CCD
+            if category.startswith("ccd_"):
+                allowed_ops = scoped_rules.get("applicable_operations") or []
+                if "ccd" not in {str(op).strip().casefold() for op in allowed_ops}:
+                    return []
             raw = scoped_rules.get("default") or []
         return sorted({str(r) for r in raw if r})
     ids: list[str] = []
@@ -967,6 +1086,8 @@ def _run_give_up_checks(
     pack_rules: Any,
     pack_digest: str | None,
     result: DomainCheckResult,
+    *,
+    scope_authorized: bool = True,
 ) -> None:
     """Execute per-target Give-Up lifecycle, confirmation, readback binding, and field checks."""
     disc_seq = 0
@@ -994,6 +1115,9 @@ def _run_give_up_checks(
         derived_fact_seq += 1
         return f"derived_rule:{derived_fact_seq}"
 
+    effective_authorized = bool(scope_authorized) and context.coverage not in UNREADABLE_COVERAGES
+    active_pack_rules = pack_rules if effective_authorized else None
+
     requests = [rec for rec in verified.events.values() if rec.event.kind == "request"]
     accepted_links = [lk for lk in verified.links if lk.status == "accepted"]
 
@@ -1007,8 +1131,8 @@ def _run_give_up_checks(
         frozenset(),
     )
     standalone_scoped, standalone_in_scope = (
-        _select_target_pack(pack_rules, ctx_scope, operation=ctx_op)
-        if ctx_product and ctx_op == "trade_give_up"
+        _select_target_pack(active_pack_rules, ctx_scope, operation=ctx_op)
+        if effective_authorized and ctx_product and ctx_op == "trade_give_up"
         else (None, False)
     )
     standalone_expiry_rules = (
@@ -1125,13 +1249,32 @@ def _run_give_up_checks(
                 if src and src not in ast_recs:
                     ast_recs.append(src)
 
-        # Also follow `result_revision_of` pointing to this request's source leg ONLY when
-        # the readback did NOT specify a different request_id.
+        # Also follow `result_revision_of` pointing to this request's source leg ONLY when:
+        # 1) the readback did NOT specify a different request_id,
+        # 2) `result_for_request` for this readback was NOT rejected (e.g. REVISION_MISMATCH — B6 defense-in-depth), AND
+        # 3) the readback revision does NOT contradict a pinned revision on this request's decision receipt.
         source_ids = {r.event_id for r in nov_recs + sel_recs}
+        rejected_result_rb_ids = {
+            lk.from_id
+            for lk in verified.links
+            if lk.relation == "result_for_request"
+            and lk.to_id in req_event_ids
+            and lk.status == "rejected"
+        }
+        pinned_receipt_revs = {
+            r.event.revision for r in dec_recs if r.event.revision
+        }
+        domain_rev_mismatch_rbs: list[VerifiedEventRecord] = []
         for lk in accepted_links:
             if lk.relation == "result_revision_of" and lk.to_id in source_ids:
+                if lk.from_id in rejected_result_rb_ids:
+                    continue
                 src = verified.events.get(lk.from_id)
                 if src and src not in rb_recs:
+                    if pinned_receipt_revs and src.event.revision and src.event.revision not in pinned_receipt_revs:
+                        if src not in domain_rev_mismatch_rbs:
+                            domain_rev_mismatch_rbs.append(src)
+                        continue
                     rb_req = src.event.object_ids.get("request_id")
                     if not rb_req or rb_req == req_id:
                         rb_recs.append(src)
@@ -1175,10 +1318,23 @@ def _run_give_up_checks(
 
         # Per-target rule selection (T2-04): strictly scoped to THIS request's own bound events!
         bound_target_recs = [req_rec, *nov_recs, *sel_recs, *ack_recs, *dec_recs, *exp_recs, *rb_recs, *ast_recs]
-        target_scope = _resolve_target_product_scope(req_rec, bound_target_recs, context)
+        bound_ids = {r.event_id for r in bound_target_recs}
+        foreign_anchors = {
+            val
+            for ev_id, ev_rec in verified.events.items()
+            if ev_id not in bound_ids
+            for k in ("trade", "leg", "clearing_trade", "request_id")
+            if (val := ev_rec.event.object_ids.get(k))
+        }
+        target_scope = _resolve_target_product_scope(
+            req_rec,
+            bound_target_recs,
+            context,
+            foreign_anchors=foreign_anchors,
+        )
         target_bdate = next((r.event.business_date for r in bound_target_recs if r.event.business_date), "")
         scoped_rules, pack_in_scope = _select_target_pack(
-            pack_rules,
+            active_pack_rules,
             target_scope,
             business_date=target_bdate,
             operation="trade_give_up",
@@ -1369,8 +1525,14 @@ def _run_give_up_checks(
             result.limitations.append("ambiguous_result_target")
             continue
 
-        if rev_mismatch_links and not merged_rbs:
-            spans = list(dict.fromkeys([*req_rec.event.evidence, *rev_mismatch_links[0].evidence]))[:16]
+        if (rev_mismatch_links or domain_rev_mismatch_rbs) and not merged_rbs:
+            extra_rev_spans = (
+                rev_mismatch_links[0].evidence
+                if rev_mismatch_links
+                else domain_rev_mismatch_rbs[0].evidence
+            )
+            spans = list(dict.fromkeys([*req_rec.event.evidence, *extra_rev_spans]))[:16]
+            result.rule_ids_applied.extend(result_rules)
             result.gaps.append(
                 GapItem(
                     gap_id=next_gap_id(),
@@ -1380,6 +1542,7 @@ def _run_give_up_checks(
                     reason="REVISION_MISMATCH",
                     next_check=f"核对 {req_id} 回执修订与后续修订链，确认读回记录是否对应本次转出。",
                     evidence=spans,
+                    rule_ids=result_rules,
                 )
             )
             result.next_checks.append(f"核对 {req_id} 回执修订与读回修订的演变链。")
@@ -1397,6 +1560,7 @@ def _run_give_up_checks(
             ]
             if relevant_unbound:
                 spans = list(dict.fromkeys([*req_rec.event.evidence, *relevant_unbound[0].event.evidence]))[:16]
+                result.rule_ids_applied.extend(result_rules)
                 result.gaps.append(
                     GapItem(
                         gap_id=next_gap_id(),
@@ -1406,6 +1570,7 @@ def _run_give_up_checks(
                         reason="UNBOUND_RESULT_ROW",
                         next_check=f"补充 {req_id} 到目标结果行的显式映射（申请号或来源修订），再核对字段差异。",
                         evidence=spans,
+                        rule_ids=result_rules,
                     )
                 )
                 result.next_checks.append(f"补充 {req_id} 到结果行的显式映射后再核对字段。")
@@ -1504,10 +1669,13 @@ def _run_give_up_checks(
 
         # Terminal status & contract-derivation authorization (T2-04 + T2-05 E06 fix!)
         # Whole-leg contract derivation (including account -> receiver) applies ONLY when:
-        # 1) Verified terminal status is ACCEPTED (never REJECTED, EXPIRED, PENDING, or CONFLICT!), AND
-        # 2) Target leg is in scope of the active pack (or default built-in IF scope when no pack requested).
+        # 1) Scope is authorized AND context coverage is readable (never denied/changed/invalid/timeout/unavailable),
+        # 2) Verified terminal status is ACCEPTED (never REJECTED, EXPIRED, PENDING, or CONFLICT!), AND
+        # 3) Target leg is in scope of the active pack (or default built-in IF scope when no pack requested).
         terminal_status = _resolve_request_terminal_status(dec_recs, exp_recs, req_conflicts)
-        if pack_rules is not None:
+        if not effective_authorized:
+            contract_in_scope = False
+        elif active_pack_rules is not None:
             contract_in_scope = pack_in_scope
         elif pack_digest is not None:
             # Explicit pack_digest was supplied and failed resolution -> stop contract derivation
@@ -1704,6 +1872,8 @@ def _run_give_up_checks(
                     rb_t = rb.event.event_time or ""
                     a_t = a_time or ""
                     first_vis = f"{a_t} 断言实际值（{a_val}）与 {rb_t} 独立查询读回（{rb_val}）冲突".strip()
+                    conflict_rules = sorted(set(result_rules + expect_rules))
+                    result.rule_ids_applied.extend(conflict_rules)
                     result.discrepancies.append(
                         Discrepancy(
                             discrepancy_id=next_disc_id(),
@@ -1718,7 +1888,7 @@ def _run_give_up_checks(
                             first_visible_at=first_vis,
                             status="conflict",
                             evidence=merged_spans,
-                            rule_ids=result_rules,
+                            rule_ids=conflict_rules,
                         )
                     )
                     result.extra_conflicts.append(
@@ -1927,6 +2097,8 @@ def _run_ccd_checks(
     verified: VerificationOutcome,
     pack_rules: Any,
     result: DomainCheckResult,
+    *,
+    scope_authorized: bool = True,
 ) -> None:
     """Execute CCD batch readiness checks (D05: SUSPENDED/CANCELLED, merged rows, same-second rounds).
 
@@ -1950,7 +2122,11 @@ def _run_ccd_checks(
     }
     ccd_codes = frozenset(c for t in ccd_targets if (c := extract_product_code(t)))
     ccd_scope = TargetProductScope(ccd_codes, frozenset(ccd_targets))
-    ccd_scoped, ccd_in_scope = _select_target_pack(pack_rules, ccd_scope, operation="ccd")
+    ccd_scoped, ccd_in_scope = (
+        _select_target_pack(pack_rules, ccd_scope, operation="ccd")
+        if scope_authorized
+        else (None, False)
+    )
     ccd_status_rules = _select_rule_ids(ccd_scoped, "ccd_status") if ccd_in_scope else []
     ccd_blk_rules = _select_rule_ids(ccd_scoped, "ccd_blockers") if ccd_in_scope else []
 
@@ -2104,14 +2280,28 @@ def run_domain_checks(
     pack_rules: Any = None,
     pack_digest: str | None = None,
     pack_version: str | None = None,
+    scope_authorized: bool = True,
 ) -> DomainCheckResult:
     """Run all applicable Give-Up and CCD executable domain checks on verified observations."""
     del pack_version
     target_summary = f"调查目标：{context.scenario[:240]}"
     result = DomainCheckResult(target_summary=target_summary)
 
-    _run_give_up_checks(context, verified, pack_rules, pack_digest, result)
-    _run_ccd_checks(verified, pack_rules, result)
+    effective_authorized = bool(scope_authorized) and context.coverage not in UNREADABLE_COVERAGES
+    _run_give_up_checks(
+        context,
+        verified,
+        pack_rules,
+        pack_digest,
+        result,
+        scope_authorized=effective_authorized,
+    )
+    _run_ccd_checks(
+        verified,
+        pack_rules,
+        result,
+        scope_authorized=effective_authorized,
+    )
 
     # Deduplicate next_checks, limitations, and rule_ids_applied
     result.next_checks = list(dict.fromkeys(result.next_checks))
