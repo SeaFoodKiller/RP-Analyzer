@@ -2157,14 +2157,14 @@ def _evaluate_link_constraints(
         src_rev = src.object_ids.get("source_rev")
         src_ct = src.object_ids.get("source_clearing_trade")
 
+        explicit_source_bound = False
         if src_ct:
             if not _token_in_text(src_ct, rev_side_text):
                 return "local_only", "MISSING_MAPPING", [], ["source_mapping"]
             if dst.object_ids.get("clearing_trade") and dst.object_ids["clearing_trade"] != src_ct:
                 return "rejected", "LEG_MISMATCH", [], []
-            return "accepted", "VERIFIED", [], []
-
-        if src_tr or src_lg:
+            explicit_source_bound = True
+        elif src_tr or src_lg:
             if (src_tr and not _token_in_text(src_tr, rev_side_text)) or (
                 src_lg and not _token_in_text(src_lg, rev_side_text)
             ):
@@ -2175,39 +2175,35 @@ def _evaluate_link_constraints(
                 return "rejected", "LEG_MISMATCH", [], []
             if src_rev and dst.revision and src_rev != dst.revision:
                 return "rejected", "REVISION_MISMATCH", [], []
-            return "accepted", "VERIFIED", [], []
-
-        # Otherwise require same (trade, leg) AND explicit request_id or explicit link phrase in result-side text
-        same_leg = (
-            bool(src.object_ids.get("leg") and dst.object_ids.get("leg") and src.object_ids["leg"] == dst.object_ids["leg"])
-            and (
-                not src.object_ids.get("trade")
-                or not dst.object_ids.get("trade")
-                or src.object_ids["trade"] == dst.object_ids["trade"]
+            explicit_source_bound = True
+        else:
+            # Otherwise require same (trade, leg) AND explicit request_id or explicit link phrase in result-side text
+            same_leg = (
+                bool(src.object_ids.get("leg") and dst.object_ids.get("leg") and src.object_ids["leg"] == dst.object_ids["leg"])
+                and (
+                    not src.object_ids.get("trade")
+                    or not dst.object_ids.get("trade")
+                    or src.object_ids["trade"] == dst.object_ids["trade"]
+                )
             )
-        )
-        has_explicit_link_cue = bool(
-            (src.object_ids.get("request_id") and _token_in_text(src.object_ids["request_id"], rev_side_text))
-            or re.search(r"来源|衍生|继任|对应|linked\s+to|derived\s+from|from\s+original|successor", rev_side_text, re.I)
-        )
-        if not same_leg or not has_explicit_link_cue:
-            return "local_only", "MISSING_MAPPING", [], ["source_mapping"]
+            has_explicit_link_cue = bool(
+                (src.object_ids.get("request_id") and _token_in_text(src.object_ids["request_id"], rev_side_text))
+                or re.search(r"来源|衍生|继任|对应|linked\s+to|derived\s+from|from\s+original|successor", rev_side_text, re.I)
+            )
+            if not same_leg or not has_explicit_link_cue:
+                return "local_only", "MISSING_MAPPING", [], ["source_mapping"]
 
-        # Check revision mismatch against any decision receipt for same request
-        if check_business_rules and src.object_ids.get("request_id") and src.revision:
-            req_id = src.object_ids["request_id"]
-            receipt_revs = {
-                rec.event.revision
-                for rec in outcome.events.values()
-                if rec.event.kind == "decision"
-                and rec.event.object_ids.get("request_id") == req_id
-                and rec.event.revision
-            }
+        # Always verify against decision receipts that explicitly pin a result revision
+        # so unlinked downstream revisions (e.g. rev 3 when receipt pins rev 2) cannot
+        # bypass GU2R-04 via an explicit source-leg mapping.
+        if check_business_rules and src.revision:
+            receipt_revs = _pinned_receipt_revisions_for_result(src, dst, outcome)
             if receipt_revs and src.revision not in receipt_revs:
                 return "rejected", "REVISION_MISMATCH", [], ["matching_revision"]
 
-        # Check revision progression when both numeric
-        if src.revision and dst.revision and src.revision.isdigit() and dst.revision.isdigit():
+        # Check revision progression when both numeric on implicit same-leg links
+        # (explicit REJECTED/EXPIRED source->result rows legitimately keep rev 1 -> rev 1).
+        if not explicit_source_bound and src.revision and dst.revision and src.revision.isdigit() and dst.revision.isdigit():
             if int(src.revision) <= int(dst.revision):
                 return "rejected", "REVISION_MISMATCH", [], []
         return "accepted", "VERIFIED", [], []
@@ -2310,6 +2306,69 @@ def _readback_anchors_request_leg(
                 ):
                     return True
     return False
+
+
+def _pinned_receipt_revisions_for_result(
+    src: ProposedEvent,
+    dst: ProposedEvent,
+    outcome: VerificationOutcome,
+) -> set[str]:
+    """Collect result revisions pinned by valid decision receipts for this request or source leg.
+
+    Keeps unrelated trades/legs isolated while ensuring ``result_revision_of`` enforces the same
+    GU2R-04 receipt revision pin as ``result_for_request``.
+    """
+    rejected_receipt_ids = {
+        lk.from_id
+        for lk in outcome.links
+        if lk.relation == "receipt_for_request" and lk.status in ("rejected", "conflict")
+    }
+    explicit_req_id = src.object_ids.get("request_id")
+    if explicit_req_id:
+        associated_req_ids = {explicit_req_id}
+    else:
+        associated_req_ids = set()
+        for req_rec in outcome.events.values():
+            if req_rec.event.kind != "request":
+                continue
+            rid = req_rec.event.object_ids.get("request_id")
+            if not rid:
+                continue
+            if (
+                _check_leg_compatibility(req_rec.event, dst)[0] == "accepted"
+                or _readback_anchors_request_leg(src, req_rec.event)
+            ):
+                associated_req_ids.add(rid)
+
+    if not associated_req_ids:
+        return set()
+
+    req_receivers_by_id: dict[str, set[str]] = {}
+    for req_rec in outcome.events.values():
+        if req_rec.event.kind != "request":
+            continue
+        rid = req_rec.event.object_ids.get("request_id")
+        rcv = req_rec.event.object_ids.get("receiver")
+        if rid and rcv:
+            req_receivers_by_id.setdefault(rid, set()).add(rcv)
+
+    pinned: set[str] = set()
+    for rec in outcome.events.values():
+        if rec.event.kind != "decision" or rec.status != "accepted":
+            continue
+        if rec.event_id in rejected_receipt_ids or not rec.event.revision:
+            continue
+        d_req = rec.event.object_ids.get("request_id")
+        if d_req not in associated_req_ids:
+            continue
+        d_rcv = rec.event.object_ids.get("receiver")
+        expected_rcvs = req_receivers_by_id.get(d_req)
+        if d_rcv and expected_rcvs and d_rcv not in expected_rcvs:
+            continue
+        if any(f.value == "REJECTED" for f in rec.trusted_field_facts().get("status", [])):
+            continue
+        pinned.add(rec.event.revision)
+    return pinned
 
 
 def _detect_cross_event_conflicts(outcome: VerificationOutcome, next_fact_id: Any) -> None:

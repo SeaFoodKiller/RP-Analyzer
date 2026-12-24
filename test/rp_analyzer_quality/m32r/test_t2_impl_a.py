@@ -916,3 +916,81 @@ def test_t2_03_source_role_constants_and_literal_price_units_preserved():
         "T7": None,
     }
 
+
+def test_t2_02_result_revision_of_enforces_pinned_receipt_revision_without_affecting_matching_or_unrelated_legs():
+    """B6 regression: result_revision_of must reject unlinked rev 3 as REVISION_MISMATCH when a
+    Decision receipt pins rev 2 (both with and without request_id on the readback), while
+    accepting matching rev 2 and leaving unrelated trade/leg requests unaffected."""
+    base = [
+        "业务日 2026-09-11，IF 合约 SIM-IF，合约到期日 2026-10-29。",
+        (
+            "08:02 返回 clearing trades\n"
+            + HEADER
+            + "\nT17   | L   | 1   | A       | SIM-IF | BUY  | 6    | 125"
+            + "\nT18   | L   | 1   | C       | SIM-IF | BUY  | 4    | 125"
+        ),
+        '08:05 Give-Up request {"request":"G1","trade":"T17","leg":"L","rev":1,"from":"A","to":"B"}',
+        '09:12 Decision receipt {"request":"G1","receiver":"B","status":"ACCEPTED","rev":2}',
+    ]
+
+    # 1a. Mismatched rev 3 WITH request_id G1 -> BOTH result_for_request and result_revision_of rejected
+    lines_rev3 = [
+        *base,
+        "10:10 查询 G1 结果，返回 1 行，来源 T17/L rev 1，结果 T17/L rev 3。\n"
+        "        account B | series SIM-IF | BUY | 7 lots | 125 points",
+    ]
+    ctx_rev3 = _make_context(lines_rev3)
+    res_rev3 = verify_proposals(ctx_rev3, deterministic_bundle=extract_structured(ctx_rev3))
+    res_links_3 = {lk.relation: (lk.status, lk.reason) for lk in res_rev3.links if lk.relation in ("result_for_request", "result_revision_of")}
+    assert res_links_3["result_for_request"] == ("rejected", "REVISION_MISMATCH")
+    assert res_links_3["result_revision_of"] == ("rejected", "REVISION_MISMATCH")
+    assert all(
+        f.status == "local_only" and f.reason == "REVISION_MISMATCH"
+        for f in res_rev3.facts
+        if f.kind == "readback"
+    )
+
+    # 1b. Mismatched rev 3 WITHOUT request_id on readback (only `来源 T17/L rev 1`) -> result_revision_of STILL rejected!
+    lines_rev3_no_req = [
+        *base,
+        "10:10 查询结果，返回 1 行，来源 T17/L rev 1，结果 T17/L rev 3。\n"
+        "        account B | series SIM-IF | BUY | 7 lots | 125 points",
+    ]
+    ctx_rev3_no_req = _make_context(lines_rev3_no_req)
+    res_rev3_no_req = verify_proposals(ctx_rev3_no_req, deterministic_bundle=extract_structured(ctx_rev3_no_req))
+    rev_links_no_req = [lk for lk in res_rev3_no_req.links if lk.relation == "result_revision_of"]
+    assert len(rev_links_no_req) == 1
+    assert rev_links_no_req[0].status == "rejected"
+    assert rev_links_no_req[0].reason == "REVISION_MISMATCH"
+
+    # 2. Positive contrast: matching rev 2 restores accepted on BOTH result_for_request and result_revision_of
+    lines_rev2 = [
+        *base,
+        "10:10 查询 G1 结果，返回 1 行，来源 T17/L rev 1，结果 T17/L rev 2。\n"
+        "        account B | series SIM-IF | BUY | 7 lots | 125 points",
+    ]
+    ctx_rev2 = _make_context(lines_rev2)
+    res_rev2 = verify_proposals(ctx_rev2, deterministic_bundle=extract_structured(ctx_rev2))
+    res_links_2 = {lk.relation: (lk.status, lk.reason) for lk in res_rev2.links if lk.relation in ("result_for_request", "result_revision_of")}
+    assert res_links_2["result_for_request"] == ("accepted", "VERIFIED")
+    assert res_links_2["result_revision_of"] == ("accepted", "VERIFIED")
+
+    # 3. Unrelated request G2 on T18/L (no receipt rev pinned) returning rev 3 is NOT blocked by G1's rev 2 receipt!
+    lines_unrelated = [
+        *base,
+        '08:06 Give-Up request {"request":"G2","trade":"T18","leg":"L","rev":1,"from":"C","to":"D"}',
+        '09:15 Decision receipt {"request":"G2","receiver":"D","status":"ACCEPTED"}',
+        "10:12 查询 G2 结果，返回 1 行，来源 T18/L rev 1，结果 T18/L rev 3。\n"
+        "        account D | series SIM-IF | BUY | 4 lots | 125 points",
+    ]
+    ctx_unrel = _make_context(lines_unrelated)
+    res_unrel = verify_proposals(ctx_unrel, deterministic_bundle=extract_structured(ctx_unrel))
+    g2_links = {
+        lk.relation: lk.status
+        for lk in res_unrel.links
+        if lk.relation in ("result_for_request", "result_revision_of")
+        and res_unrel.events[lk.from_id].event.object_ids.get("request_id") == "G2"
+    }
+    assert g2_links == {"result_for_request": "accepted", "result_revision_of": "accepted"}
+
+
