@@ -31,7 +31,11 @@ from .contracts import (
     compute_facts_digest,
     normalize_newlines,
 )
-from .domain_tools import run_domain_checks
+from .domain_tools import (
+    UNREADABLE_COVERAGES,
+    infer_context_clearing_scope,
+    run_domain_checks,
+)
 from .render import project_to_business, withdraw_denied_owners
 from .simple import extract_structured
 from .verify import verify_explanation, verify_proposals
@@ -42,12 +46,71 @@ ExplanationProvider = Callable[[InvestigationContext, InvestigationResult, Any],
 _REF_PARSE_RE = re.compile(r"^item:(\d+)(?::page:(\d+):log:(\d+))?$")
 
 
+def _map_selected_give_up_rules(
+    selected: Any,
+    *,
+    applicable_products: list[str],
+) -> dict[str, Any]:
+    """Translate a ``give_up_pack.PackSelection`` into executable rule categories."""
+    if getattr(selected, "reason", None) != "SELECTED" or not getattr(selected, "rules", None):
+        return {
+            "give_up_request": [],
+            "give_up_receipt": [],
+            "give_up_expiry": [],
+            "give_up_result": [],
+            "give_up_expectation": [],
+            "give_up_holding": [],
+            "ccd_status": [],
+            "ccd_blockers": [],
+            "applicable_products": list(applicable_products),
+            "_selected": selected,
+            "_reason": getattr(selected, "reason", "OUT_OF_SCOPE"),
+            "_in_scope": False,
+        }
+    active_ids = {r.id for r in selected.rules}
+    return {
+        "give_up_request": [r for r in ("GU2R-01",) if r in active_ids],
+        "give_up_receipt": [r for r in ("GU2R-02", "GU2R-03") if r in active_ids],
+        "give_up_expiry": [r for r in ("GU2R-03",) if r in active_ids],
+        "give_up_result": [r for r in ("GU2R-04", "GU2R-05", "GU2R-08") if r in active_ids],
+        "give_up_expectation": [r for r in ("GU2R-06", "GU2R-08") if r in active_ids],
+        "give_up_holding": [r for r in ("GU2R-07",) if r in active_ids],
+        "ccd_status": [],
+        "ccd_blockers": [],
+        "applicable_products": list(applicable_products),
+        "_selected": selected,
+        "_reason": "SELECTED",
+        "_in_scope": True,
+    }
+
+
 def resolve_pack_rules(
     pack_rules: Any = None,
     pack_digest: str | None = None,
     pack_version: str | None = None,
+    *,
+    product: str | None = None,
+    project: str = "mcs_lab",
+    attempt: str = "original",
+    run: str = "single",
+    operation: str = "trade_give_up",
+    environment: str = "MCS_LAB",
+    revision: str | None = None,
+    authorized: bool = True,
+    allow_synthetic_contract: bool = True,
+    business_date: str = "",
 ) -> tuple[Any, str | None, str | None]:
-    """Load independently reviewed Give-Up domain rules when ``pack_digest`` matches."""
+    """Load independently reviewed Give-Up domain rules with per-target dynamic scoping.
+
+    Never hardcodes a clearing product to authorize out-of-scope targets. When
+    ``product`` is provided, immediately evaluates ``give_up_pack.select_pack_rules``
+    against that product. When ``product`` is omitted, verifies manifest integrity,
+    independent review sign-off, and non-product scope constraints and attaches a
+    ``_select_for_target`` callback so ``domain_tools`` evaluates each target leg's
+    actual product through real ``give_up_pack.select_pack_rules``.
+    """
+    if authorized is not True:
+        return None, pack_digest, pack_version
     if pack_rules is not None:
         return pack_rules, pack_digest, pack_version
     if not pack_digest:
@@ -64,40 +127,77 @@ def resolve_pack_rules(
         mod_version = getattr(mod, "PACK_VERSION", None)
         if not (mod_digest and mod_digest == pack_digest):
             continue
+        if pack_version is not None and mod_version and pack_version != mod_version:
+            return None, pack_digest, pack_version
         selector = getattr(mod, "select_pack_rules", None)
         scope_cls = getattr(mod, "PackScope", None)
         mcs_rev = getattr(mod, "MCS_REVISION", None)
+        load_pack_fn = getattr(mod, "load_pack", None)
         if callable(selector) and scope_cls is not None and mcs_rev:
-            selected = selector(
-                scope_cls(
-                    project="mcs_lab",
-                    attempt="original",
-                    run="single",
-                    product="IF",
-                    operation="trade_give_up",
-                    environment="MCS_LAB",
-                    revision=mcs_rev,
-                    authorized=True,
-                    allow_synthetic_contract=True,
-                ),
-                "*",
-                expected_digest=pack_digest,
-            )
-            if getattr(selected, "reason", None) == "SELECTED" and getattr(selected, "rules", None):
-                active_ids = {r.id for r in selected.rules}
-                mapped: dict[str, Any] = {
-                    "give_up_request": [r for r in ("GU2R-01",) if r in active_ids],
-                    "give_up_receipt": [r for r in ("GU2R-02", "GU2R-03") if r in active_ids],
-                    "give_up_expiry": [r for r in ("GU2R-03",) if r in active_ids],
-                    "give_up_result": [r for r in ("GU2R-04", "GU2R-05", "GU2R-08") if r in active_ids],
-                    "give_up_expectation": [r for r in ("GU2R-06", "GU2R-08") if r in active_ids],
-                    "give_up_holding": [r for r in ("GU2R-07",) if r in active_ids],
-                    "ccd_status": [],
-                    "ccd_blockers": [],
-                    "_selected": selected,
-                }
+            pack_product: str | None = None
+            effective_revision = mcs_rev if revision is None else revision
+            if callable(load_pack_fn):
+                try:
+                    loaded = load_pack_fn(expected_digest=pack_digest)
+                    pack_product = getattr(getattr(loaded, "meta", None), "product", None)
+                except Exception:
+                    return None, mod_digest, pack_version or mod_version
+            applicable_products = [pack_product] if pack_product else []
+
+            def select_for_target(
+                *,
+                target_product: str | None,
+                target_operation: str = operation,
+                target_business_date: str = business_date,
+                target_authorized: bool = authorized,
+                target_attempt: str = attempt,
+                target_run: str = run,
+                target_project: str = project,
+                target_environment: str = environment,
+                target_revision: str = effective_revision,
+                target_allow_synthetic: bool = allow_synthetic_contract,
+            ) -> dict[str, Any]:
+                # Always invoke real give_up_pack.select_pack_rules with the target's actual product
+                chosen_product = (target_product or "").strip().upper()
+                selected = selector(
+                    scope_cls(
+                        project=target_project,
+                        attempt=target_attempt,
+                        run=target_run,
+                        product=chosen_product,
+                        operation=target_operation,
+                        business_date=target_business_date,
+                        environment=target_environment,
+                        revision=target_revision,
+                        authorized=target_authorized,
+                        allow_synthetic_contract=target_allow_synthetic,
+                    ),
+                    "*",
+                    expected_digest=pack_digest,
+                )
+                return _map_selected_give_up_rules(
+                    selected,
+                    applicable_products=applicable_products,
+                )
+
+            if product is not None:
+                mapped = select_for_target(target_product=product)
+                if not mapped.get("_in_scope"):
+                    return None, mod_digest, pack_version or mod_version
+                mapped["_select_for_target"] = select_for_target
                 return mapped, mod_digest, pack_version or mod_version
-            return None, mod_digest, pack_version or mod_version
+
+            # Product not yet bound at call site: verify manifest, review sign-off,
+            # authorization, revision, environment, and operation against manifest metadata,
+            # then bind per-target dynamic selector for runtime target-leg evaluation.
+            if not pack_product:
+                return None, mod_digest, pack_version or mod_version
+            baseline = select_for_target(target_product=pack_product)
+            if not baseline.get("_in_scope"):
+                return None, mod_digest, pack_version or mod_version
+            baseline["_select_for_target"] = select_for_target
+            return baseline, mod_digest, pack_version or mod_version
+
         loader = getattr(mod, "load_rules", None) or getattr(mod, "active_rules", None)
         if callable(loader):
             return loader(pack_digest), mod_digest, pack_version or mod_version
@@ -110,12 +210,19 @@ def resolve_pack_rules(
 def rules_payload_for_arm(
     arm: str,
     pack_digest: str | None = None,
+    *,
+    context: InvestigationContext | None = None,
+    target_product: str | None = None,
+    pack_scope: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return the exact model-visible ``reference_clauses`` dict for an arm.
 
     - ``R-B`` / ``R-D0`` / ``R-S``: always empty ``{}`` (strict B/C parity baseline).
     - ``R-C`` / ``R-D`` / ``R-E``: approved rule meanings and evidence requirements
       only (from ``give_up_pack.rules_for_model``), excluding examples/tests/internals.
+    - When ``context`` is supplied, omits unconfirmed rule prompts (returns ``{}``)
+      whenever the attempt's clearing product or operation cannot be uniquely confirmed
+      as in-scope prior to prompt generation (e.g. FX, unknown, mixed FX+IF, or CCD).
     """
     if arm not in ("R-C", "R-D", "R-E"):
         return {}
@@ -125,8 +232,21 @@ def rules_payload_for_arm(
             pack_digest = getattr(mod, "PACK_DIGEST", None)
         except ImportError:
             return {}
-    resolved, _, _ = resolve_pack_rules(pack_digest=pack_digest)
-    if not isinstance(resolved, dict) or "_selected" not in resolved:
+    scope_kwargs = dict(pack_scope or {})
+    if context is not None and context.coverage in UNREADABLE_COVERAGES:
+        return {}
+    if target_product is not None:
+        scope_kwargs["product"] = target_product
+    elif context is not None:
+        inferred_product, inferred_operation = infer_context_clearing_scope(context)
+        if inferred_operation != "trade_give_up" or inferred_product is None:
+            return {}
+        scope_kwargs["product"] = inferred_product
+        scope_kwargs.setdefault("operation", inferred_operation)
+        scope_kwargs.setdefault("attempt", context.attempt_id or "original")
+
+    resolved, _, _ = resolve_pack_rules(pack_digest=pack_digest, **scope_kwargs)
+    if not isinstance(resolved, dict) or "_selected" not in resolved or not resolved.get("_in_scope", True):
         return {}
     try:
         mod = import_module("rp_analyzer_agent.domains.clearing.give_up_pack")
@@ -297,15 +417,26 @@ def run_investigation(
     rd_result: InvestigationResult | None = None,
     model_meta: dict[str, Any] | None = None,
     fallback: bool = False,
+    pack_scope: dict[str, Any] | None = None,
 ) -> InvestigationResult:
     """Execute the unified fixed M3.2-R workflow for the selected study arm."""
     if arm == "R-A":
         raise ValueError("R-A is reserved for the frozen historical checkout and does not run in M3.2-R")
 
+    effective_scope = dict(pack_scope or {})
+    effective_scope.setdefault("attempt", context.attempt_id or "original")
+    if context.coverage in UNREADABLE_COVERAGES:
+        effective_scope["authorized"] = False
+    scope_authorized = (
+        effective_scope.get("authorized", True) is True
+        and context.coverage not in UNREADABLE_COVERAGES
+    )
+
     resolved_rules, resolved_digest, resolved_version = resolve_pack_rules(
         pack_rules=pack_rules,
         pack_digest=pack_digest,
         pack_version=pack_version,
+        **effective_scope,
     )
 
     # ------------------------------------------------------------------
@@ -324,6 +455,7 @@ def run_investigation(
                 denied_owners=denied_owners,
                 model_meta=model_meta,
                 fallback=fallback,
+                pack_scope=effective_scope,
             )
         elif denied_owners:
             base_rd = withdraw_denied_owners(base_rd, context, denied_owners)
@@ -422,6 +554,7 @@ def run_investigation(
                 pack_rules=resolved_rules,
                 pack_digest=resolved_digest,
                 pack_version=resolved_version,
+                scope_authorized=scope_authorized,
             )
             annotate(count=len(domain.discrepancies))
         all_conflicts = [*verified.conflicts, *domain.extra_conflicts]

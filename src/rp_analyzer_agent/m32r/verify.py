@@ -23,6 +23,7 @@ from .contracts import (
     InvestigationContext,
     InvestigationResult,
     LinkRelation,
+    NON_READBACK_SOURCE_ROLES,
     ProposalBundle,
     ProposedEvent,
     ProposedLink,
@@ -42,6 +43,7 @@ CURRENCY_FAMILIES: dict[str, str] = {
     "usd": "currency:USD",
     "hkd": "currency:HKD",
     "cny": "currency:CNY",
+    "cnh": "currency:CNH",
     "rmb": "currency:CNY",
     "eur": "currency:EUR",
     "gbp": "currency:GBP",
@@ -268,14 +270,71 @@ _EXPLICIT_BUSINESS_DATE_RE = re.compile(
     r"(?:业务日|business\s+date|trade\s+date|as\s+of)\s*[:：=]?\s*(\d{4}-\d{2}-\d{2})",
     re.I,
 )
+_UNIT_TOKENS_PAT = r"lots?|手|张|contracts?|份|points?|pts?|点|USD|HKD|CNY|CNH|RMB|EUR|GBP|JPY"
+_VALUE_TOKEN_PAT = r"[A-Za-z0-9_+-]+(?:\.[0-9]+)?"
+_LEG_TOKEN_PAT = r"[A-Z][A-Z0-9_-]*\d+(?::[A-Z0-9]+(?::\d+)?|/[A-Za-z0-9]+)"
+
 _EXP_ACT_EN_RE = re.compile(
-    r"expected\s+([A-Za-z0-9_.+-]+)(?:\s*(lots?|手|张|points?|pts?|点|USD|HKD|CNY|RMB))?"
-    r"\s*,?\s*actual\s+([A-Za-z0-9_.+-]+)(?:\s*(lots?|手|张|points?|pts?|点|USD|HKD|CNY|RMB))?",
+    rf"expected\s*(?:[:：=]\s*|\s+)({_VALUE_TOKEN_PAT})(?:\s*({_UNIT_TOKENS_PAT}))?"
+    r"(?:\s*(?:\([^)]*(?:\([^)]*\)[^)]*)*\)|（[^）]*）))?"
+    rf"\s*[,;，；、|]?\s*(?:actual|observed)\s*(?:[:：=]\s*|\s+)({_VALUE_TOKEN_PAT})(?:\s*({_UNIT_TOKENS_PAT}))?",
     re.I,
 )
 _EXP_ACT_ZH_RE = re.compile(
-    r"(?:应为|预期(?:为)?)\s*([A-Za-z0-9_.+-]+)\s*(lots?|手|张|points?|pts?|点|USD|HKD|CNY|RMB)?"
-    r"\s*[，,;；]?\s*(?:实测|实际(?:为)?)\s*([A-Za-z0-9_.+-]+)\s*(lots?|手|张|points?|pts?|点|USD|HKD|CNY|RMB)?",
+    rf"(?:应为|预期(?:为)?)\s*[:：=]?\s*({_VALUE_TOKEN_PAT})\s*({_UNIT_TOKENS_PAT})?"
+    r"(?:\s*(?:\([^)]*(?:\([^)]*\)[^)]*)*\)|（[^）]*）))?"
+    rf"\s*[,;，；、|]?\s*(?:实测|实际(?:为)?)\s*[:：=]?\s*({_VALUE_TOKEN_PAT})\s*({_UNIT_TOKENS_PAT})?",
+    re.I,
+)
+_OPENING_ROLLOVER_RE = re.compile(
+    r"(?:"
+    r"\b(?:clearing\s+)?rollover\b"
+    r"|\bstart[- ]of[- ]day\b"
+    r"|\bopening\s+(?:book(?:keeping)?|balance|position|rollover|snapshot|state|record|business\s+date)\b"
+    r"|\bbookkeeping\b"
+    r"|\bbook\s+revision\s+\d+\b"
+    r"|换日|开盘簿记|开盘结转|日初簿记|日初开盘|日初结转|开盘账簿|账簿结转"
+    r")",
+    re.I,
+)
+_RESULT_QUERY_CUE_RE = re.compile(
+    r"(?:查询.*结果|结果查询|\bResult\s+query\b|\bQuery\b.*\bresult\b|\bClearing\s+query\b|\bRESULT_QUERY\b|清算产出|继任记录)",
+    re.I,
+)
+_ASSERTION_CUE_RE = re.compile(
+    r"(?:\bASSERTION_(?:FAILED|PASSED)\b|\b(?:assertion|verification|result\s+check|check)\s+(?:failed|passed)\b|核对.*(?:失败|不符|通过))",
+    re.I,
+)
+_REQUEST_REGISTRATION_RE = re.compile(
+    r"(?:\bGive-Up\s+request\b|\bGIVE_SUBMIT\b|\bGIVE_REQUEST\b|提交转出申请)",
+    re.I,
+)
+_NON_REQUEST_ACTION_CUE_RE = re.compile(
+    r"(?:查询.*结果|\bResult\s+query\b|\bQuery\b.*\bresult\b|\bClearing\s+query\b|\bRESULT_QUERY\b|"
+    r"清算产出|继任|\bGIVE_RECEIPT\b|\bDecision\s+receipt\b|回执|同意承接|确认接收|确认接受|\bEXPIRED\b|收市|期末)",
+    re.I,
+)
+_EXPLICIT_EXPECTATION_ORIGIN_RE = re.compile(
+    r"(?:"
+    r"(?:预期(?:数量|价格|账户|合约|方向|状态|值)?\s*(?:来源|取自|取该行|源自|来自|由.{0,12}(?:推导|计算|生成)))"
+    r"|(?:来源\s*[:：]\s*(?:原腿|选中腿|测试|配置|用例|source|test|config))"
+    r"|(?:\bexpected(?:\s+(?:lots?|quantity|price|account|series|side|status|value))?\s+(?:from|derived\s+from|based\s+on|taken\s+from|source)\b)"
+    r"|(?:\b(?:from|origin\s*[:：=])\s*(?:source\s+leg|test\s+(?:case|config(?:uration)?)|selected\s+leg|novation))"
+    r"|(?:\btest\s+config(?:uration)?(?:\s+table)?\s+sets?\s+expected\b)"
+    r")",
+    re.I,
+)
+_EXPLICIT_SOURCE_ARROW_RE = re.compile(
+    rf"\bsource\s+({_LEG_TOKEN_PAT})(?:\s+rev(?:ision)?\s*[:：=]?\s*(\d+))?",
+    re.I,
+)
+_EXPLICIT_ZH_SOURCE_RE = re.compile(
+    rf"来源\s*({_LEG_TOKEN_PAT})(?:\s*(?:rev(?:ision)?\s*[:：=]?\s*|第\s*)(\d+)\s*版?)?",
+    re.I,
+)
+_REQUEST_ID_TOKEN_RE = re.compile(r"\b((?:GU|REQ|[GK])\d+[A-Za-z0-9]*)\b(?!:)")
+_LABELED_REQUEST_ID_RE = re.compile(
+    r'(?:\brequest(?:_id)?|申请(?:编号|号)?)\s*(?:[:：=]\s*|\s+)"?([A-Za-z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)"?',
     re.I,
 )
 _ROOT_CAUSE_ASSERT_RE = re.compile(
@@ -428,6 +487,117 @@ def _normalize_field_value(name: str, value: str) -> str:
     return val
 
 
+def _has_primary_identity(ev: ProposedEvent) -> bool:
+    """Return True when the event carries a stable business key (never receiver account alone)."""
+    ids = ev.object_ids
+    return any(
+        bool(ids.get(k))
+        for k in ("target", "clearing_trade", "trade", "leg", "request_id")
+    )
+
+
+def _spans_overlap(a: SpanRef, b: SpanRef) -> bool:
+    return a.ref == b.ref and not (a.end <= b.start or b.end <= a.start)
+
+
+def _primary_row_spans(spans: list[SpanRef]) -> list[SpanRef]:
+    """Return data/row spans excluding shared context/header intro spans when present."""
+    row_only = [s for s in spans if s.role_hint not in ("context", "header")]
+    return row_only if row_only else list(spans)
+
+
+def is_opening_rollover_text(text: str) -> bool:
+    """Detect start-of-day / day-rollover bookkeeping lines that are never Give-Up readbacks."""
+    return bool(_OPENING_ROLLOVER_RE.search(text))
+
+
+def _is_assertion_only_text(text: str) -> bool:
+    """Detect test assertion text lacking any independent clearing result query."""
+    if _RESULT_QUERY_CUE_RE.search(text):
+        return False
+    return bool(_EXP_ACT_EN_RE.search(text) or _EXP_ACT_ZH_RE.search(text) or _ASSERTION_CUE_RE.search(text))
+
+
+def _is_request_registration_span(text: str) -> bool:
+    """Detect a pure Give-Up request submission/registration span (not a result or receipt)."""
+    return bool(_REQUEST_REGISTRATION_RE.search(text)) and not bool(_NON_REQUEST_ACTION_CUE_RE.search(text))
+
+
+def _has_explicit_expectation_origin(text: str) -> bool:
+    """Require explicit expectation derivation/origin text before accepting role='expected_origin'."""
+    return bool(_EXPLICIT_EXPECTATION_ORIGIN_RE.search(text))
+
+
+def _extract_all_request_ids(text: str) -> set[str]:
+    """Extract all request ID tokens (single- or multi-letter prefixes) from a text scope."""
+    found = {m.group(1) for m in _REQUEST_ID_TOKEN_RE.finditer(text)}
+    for m in _LABELED_REQUEST_ID_RE.finditer(text):
+        found.add(m.group(1))
+    return found
+
+
+def _independent_side_spans(
+    candidate_spans: list[SpanRef],
+    excluded_event: ProposedEvent,
+    frag_texts: dict[str, str],
+    *,
+    exclude_request_lines: bool = True,
+) -> list[SpanRef]:
+    """Keep only spans independent of ``excluded_event`` to block request+result span concatenation."""
+    kept: list[SpanRef] = []
+    seen: set[tuple[str, int, int]] = set()
+    for sp in candidate_spans:
+        key = (sp.ref, sp.start, sp.end)
+        if key in seen:
+            continue
+        if any(_spans_overlap(sp, ex) for ex in excluded_event.evidence):
+            continue
+        slice_text = frag_texts.get(sp.ref, "")[sp.start : sp.end]
+        if exclude_request_lines and _is_request_registration_span(slice_text):
+            continue
+        seen.add(key)
+        kept.append(sp)
+    return kept
+
+
+def _extract_explicit_source_leg_from_text(
+    text: str,
+    *,
+    target_req_id: str | None = None,
+) -> tuple[str | None, str | None, str | None]:
+    """Extract explicit ``source <LEG> rev <R>`` or ``来源 <LEG> rev <R>`` from result-side text.
+
+    When multiple lines are present in a span, ignore lines explicitly tagged with a
+    different request ID so neighbor rows never falsely contradict the target request.
+    """
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    candidate_lines: list[str] = []
+    if target_req_id and len(lines) > 1:
+        for ln in lines:
+            if _token_in_text(target_req_id, ln):
+                candidate_lines.append(ln)
+        if not candidate_lines:
+            for ln in lines:
+                line_reqs = _extract_all_request_ids(ln)
+                if not line_reqs or target_req_id in line_reqs:
+                    candidate_lines.append(ln)
+    else:
+        candidate_lines = [text]
+
+    for segment in candidate_lines:
+        m = _EXPLICIT_SOURCE_ARROW_RE.search(segment) or _EXPLICIT_ZH_SOURCE_RE.search(segment)
+        if not m:
+            continue
+        raw_leg, raw_rev = m.group(1), m.group(2)
+        if ":" in raw_leg:
+            return raw_leg.split(":", 1)[0], raw_leg, raw_rev
+        if "/" in raw_leg:
+            tr, lg = raw_leg.split("/", 1)
+            return tr, lg, raw_rev
+        return None, raw_leg, raw_rev
+    return None, None, None
+
+
 def _canonical_subject(ev: ProposedEvent) -> str:
     ids = ev.object_ids
     if ids.get("target"):
@@ -497,6 +667,25 @@ class VerifiedEventRecord:
     status: EvidenceGrade
     reason: str
     fact_ids: list[str] = field(default_factory=list)
+    accepted_facts: list[VerifiedFact] = field(default_factory=list)
+    rejected_fields: dict[str, str] = field(default_factory=dict)
+
+    def trusted_field_facts(self, role_filter: set[str] | None = None) -> dict[str, list[VerifiedFact]]:
+        """Project only verified field facts for this event, keyed by canonical field name."""
+        projected: dict[str, list[VerifiedFact]] = {}
+        for fact in self.accepted_facts:
+            if fact.status not in ("accepted", "local_only"):
+                continue
+            if fact.reason in ("VALUE_CONFLICT", "INCOMPATIBLE_UNIT"):
+                continue
+            if role_filter is not None and fact.role not in role_filter:
+                continue
+            field_name = fact.details.get("field")
+            if not field_name or field_name == "event":
+                continue
+            cname = _canonical_field_name(field_name)
+            projected.setdefault(cname, []).append(fact)
+        return projected
 
 
 @dataclass
@@ -558,12 +747,15 @@ def _is_plan_or_negated_action(event: ProposedEvent, combined_text: str) -> bool
     for line in combined_text.splitlines():
         if _PLAN_MARKER_RE.search(line):
             return True
-    # Take-Up request is an instruction, NOT a confirmed decision receipt!
+    # Take-Up request/instruction is an instruction, NOT a confirmed decision receipt!
     if event.kind == "decision":
-        if re.search(r"\bTake-Up\s+request\b", combined_text, re.I) and not re.search(
-            r"\b(?:GIVE_RECEIPT|Decision\s+receipt)\b|回执|确认(?:接受|接收|拒绝)",
-            combined_text,
-            re.I,
+        if (
+            re.search(r"\bTake-Up\s+(?:request|instruction)\b|\bTAKE_DECISION::", combined_text, re.I)
+            and not re.search(
+                r"\b(?:GIVE_RECEIPT|Decision\s+receipt)\b|回执|确认(?:接受|接收|拒绝)",
+                combined_text,
+                re.I,
+            )
         ):
             return True
         if _NEGATION_DECISION_RE.search(combined_text) and not re.search(
@@ -575,6 +767,34 @@ def _is_plan_or_negated_action(event: ProposedEvent, combined_text: str) -> bool
     return False
 
 
+def _verify_event_source_role(
+    event: ProposedEvent,
+    combined_text: str,
+    cited_frag_kinds: set[str],
+) -> tuple[bool, str]:
+    """Verify the cited text actually carries the semantics of the claimed event kind."""
+    if event.kind == "readback":
+        if is_opening_rollover_text(combined_text):
+            return False, "OPENING_RECORD_NOT_READBACK"
+        if cited_frag_kinds == {"assertion"} or _is_assertion_only_text(combined_text):
+            return False, "ASSERTION_NOT_READBACK"
+        if _is_request_registration_span(combined_text):
+            return False, "ROLE_MISMATCH_NOT_READBACK"
+        if not _RESULT_QUERY_CUE_RE.search(combined_text) and not re.search(r"[|\t]", combined_text):
+            if re.search(
+                r"\b(?:Take-Up\s+(?:request|instruction)|GIVE_RECEIPT|Decision\s+receipt|End-of-day\s+close|Novation\s+trade|NOVATION_INPUT::)\b",
+                combined_text,
+                re.I,
+            ):
+                return False, "ROLE_MISMATCH_NOT_READBACK"
+    elif event.kind == "decision":
+        if is_opening_rollover_text(combined_text):
+            return False, "OPENING_RECORD_NOT_DECISION"
+        if cited_frag_kinds == {"assertion"} or _is_assertion_only_text(combined_text):
+            return False, "ASSERTION_NOT_DECISION"
+    return True, "VERIFIED"
+
+
 def _verify_event_metadata(
     event: ProposedEvent,
     combined_text: str,
@@ -582,18 +802,41 @@ def _verify_event_metadata(
     table_map: dict[str, str] | None,
     ingested_times: set[str],
     cited_fragments_text: str = "",
+    frag_texts: dict[str, str] | None = None,
 ) -> tuple[bool, str]:
     """Verify object_ids, revision, check_number, event_time, observed_at, and dates."""
+    # For readbacks/receipts, strip pure Give-Up request-submission spans so request_id
+    # cannot be smuggled by concatenating the request fragment onto an unmapped result/receipt.
+    req_grounding_text = combined_text
+    if frag_texts is not None and event.kind in ("readback", "decision", "expiry"):
+        non_req_spans = [
+            sp
+            for sp in event.evidence
+            if not _is_request_registration_span(frag_texts.get(sp.ref, "")[sp.start : sp.end])
+        ]
+        req_grounding_text = _combined_span_text(non_req_spans, frag_texts) if non_req_spans else ""
+
     # 1. Object IDs must be literally grounded in the cited spans
     for key, val in event.object_ids.items():
         if not val or not val.strip():
             continue
         if key == "request_id":
-            if not _token_in_text(val, combined_text):
+            if not _token_in_text(val, req_grounding_text):
                 # Allow clause-level quote inside a single-request fragment ONLY when the cited
-                # fragment mentions no competing request ID (never guess between G1 and G2!).
-                frag_req_ids = set(re.findall(r"\b[GK]\d+\b", cited_fragments_text)) if cited_fragments_text else set()
-                if not (cited_fragments_text and _token_in_text(val, cited_fragments_text) and frag_req_ids == {val}):
+                # non-request fragment mentions no competing request ID (never guess between G1 and G2!).
+                if frag_texts is not None and event.kind in ("readback", "decision", "expiry"):
+                    non_req_frag_text = "\n".join(
+                        dict.fromkeys(
+                            frag_texts[sp.ref]
+                            for sp in event.evidence
+                            if sp.ref in frag_texts
+                            and not _is_request_registration_span(frag_texts[sp.ref][sp.start : sp.end])
+                        )
+                    )
+                else:
+                    non_req_frag_text = cited_fragments_text
+                frag_req_ids = _extract_all_request_ids(non_req_frag_text) if non_req_frag_text else set()
+                if not (non_req_frag_text and _token_in_text(val, non_req_frag_text) and frag_req_ids == {val}):
                     return False, "SUBJECT_MISMATCH"
         elif key == "receiver":
             if not _token_in_text(val, combined_text):
@@ -744,14 +987,20 @@ def _verify_field_observation(
             elif cell.casefold() != raw_val.casefold() and not _token_in_text(raw_val, cell):
                 return False, "COLUMN_MISMATCH"
 
-    # 2. Role checks (prevent swapping expected <-> actual, or faking readback from an assertion!)
+    # 2. Role checks (prevent swapping expected <-> actual, faking readback, or inventing expected_origin!)
     if obs.role == "readback":
         if event.kind != "readback":
             return False, "UNGROUNDED_VALUE"
-        if (_EXP_ACT_EN_RE.search(text) or _EXP_ACT_ZH_RE.search(text)) and not re.search(
-            r"查询|返回|Result|\|", text, re.I
-        ):
-            return False, "UNGROUNDED_VALUE"
+        if is_opening_rollover_text(text):
+            return False, "OPENING_RECORD_NOT_READBACK"
+        if obs.source_role and obs.source_role in NON_READBACK_SOURCE_ROLES:
+            return False, "ROLE_MISMATCH_NOT_READBACK"
+        if _is_assertion_only_text(text):
+            return False, "ASSERTION_NOT_READBACK"
+
+    if obs.role == "expected_origin":
+        if not _has_explicit_expectation_origin(text):
+            return False, "UNGROUNDED_EXPECTATION_ORIGIN"
 
     if obs.role in ("expected", "actual"):
         exp_token: str | None = None
@@ -797,8 +1046,11 @@ def _verify_field_observation(
                 if not has_unit:
                     return False, "UNGROUNDED_VALUE"
             elif fam == "points":
+                has_explicit_currency = any(
+                    _token_in_text(cur, text) for cur in (k.upper() for k in CURRENCY_FAMILIES)
+                )
                 has_unit = any(_token_in_text(u, text) for u in POINTS_UNITS) or (
-                    field_table is not None and "price" in field_table
+                    field_table is not None and "price" in field_table and not has_explicit_currency
                 )
                 if not has_unit:
                     return False, "UNGROUNDED_VALUE"
@@ -846,6 +1098,36 @@ def _verify_field_observation(
     return True, "VERIFIED"
 
 
+def _find_matching_slot_fact(
+    candidates: list[VerifiedFact],
+    ev: ProposedEvent,
+    *,
+    has_primary_key: bool,
+) -> VerifiedFact | None:
+    """Find an existing slot fact for the same business identity without conflating distinct requests."""
+    if not candidates:
+        return None
+    ev_row_spans = _primary_row_spans(ev.evidence)
+    for existing in candidates:
+        if not has_primary_key:
+            # Unmapped rows lacking primary keys only match when citing the same physical row span.
+            ex_row_spans = _primary_row_spans(existing.evidence)
+            if any(_spans_overlap(a, b) for a in ev_row_spans for b in ex_row_spans):
+                return existing
+            continue
+        # Never conflate two distinct requests, trades, or legs that happen to share an account!
+        conflict_identity = False
+        for id_key in ("request_id", "trade", "leg", "clearing_trade"):
+            ex_val = existing.details.get(id_key)
+            ev_val = ev.object_ids.get(id_key)
+            if ex_val and ev_val and ex_val != ev_val:
+                conflict_identity = True
+                break
+        if not conflict_identity:
+            return existing
+    return None
+
+
 def verify_proposals(
     context: InvestigationContext,
     *,
@@ -863,6 +1145,7 @@ def verify_proposals(
     """
     denied_set = denied_owners or set()
     frag_texts: dict[str, str] = {}
+    frag_kinds: dict[str, str] = {}
     frag_ingested: dict[str, str | None] = {}
     denied_refs: set[str] = set()
     for frag in context.fragments:
@@ -870,15 +1153,17 @@ def verify_proposals(
             denied_refs.add(frag.ref)
             continue
         frag_texts[frag.ref] = normalize_newlines(frag.text)
+        frag_kinds[frag.ref] = frag.kind
         frag_ingested[frag.ref] = frag.ingested_at
 
     full_context_text = "\n".join(frag_texts.values())
     outcome = VerificationOutcome()
 
-    # Track accepted slot -> VerifiedFact for deduplication & conflict detection
-    slot_index: dict[tuple[str, ...], VerifiedFact] = {}
-    # Track canonical event signature -> event_id for cross-layer alias resolution
-    event_sig_index: dict[tuple[Any, ...], str] = {}
+    # Track accepted slot -> list[VerifiedFact] for deduplication & conflict detection
+    # (list prevents distinct requests/unmapped rows from silently overwriting one another).
+    slot_index: dict[tuple[str, ...], list[VerifiedFact]] = {}
+    # Track canonical event signature -> list[event_id] for cross-layer alias resolution
+    event_sig_index: dict[tuple[Any, ...], list[str]] = {}
     fact_seq = 0
 
     def next_fact_id(prefix: str = "fact") -> str:
@@ -896,6 +1181,7 @@ def verify_proposals(
     for origin, bundle in ordered_inputs:
         for raw_ev in bundle.events:
             ev = _normalize_event_object_ids(raw_ev)
+            ev_summary = _structural_event_value(ev)
             spans_ok, span_reason = _check_spans_valid(ev.evidence, frag_texts, denied_refs)
             if not spans_ok:
                 outcome.decisions.append(
@@ -903,9 +1189,11 @@ def verify_proposals(
                         stage="event",
                         origin=origin,
                         candidate_id=ev.event_id,
+                        event_id=ev.event_id,
                         kind=ev.kind,
                         grade="rejected",
                         reason=span_reason,
+                        value=ev_summary,
                     )
                 )
                 if origin == "model":
@@ -919,9 +1207,30 @@ def verify_proposals(
                         stage="event",
                         origin=origin,
                         candidate_id=ev.event_id,
+                        event_id=ev.event_id,
                         kind=ev.kind,
                         grade="rejected",
                         reason="PLAN_OR_NEGATION_NOT_COMPLETED",
+                        value=ev_summary,
+                    )
+                )
+                if origin == "model":
+                    outcome.model_stats["events_rejected"] += 1
+                continue
+
+            cited_kinds = {frag_kinds[s.ref] for s in ev.evidence if s.ref in frag_kinds}
+            role_ok, role_reason = _verify_event_source_role(ev, combined, cited_kinds)
+            if not role_ok:
+                outcome.decisions.append(
+                    dict(
+                        stage="event",
+                        origin=origin,
+                        candidate_id=ev.event_id,
+                        event_id=ev.event_id,
+                        kind=ev.kind,
+                        grade="rejected",
+                        reason=role_reason,
+                        value=ev_summary,
                     )
                 )
                 if origin == "model":
@@ -932,7 +1241,13 @@ def verify_proposals(
             ingested = {frag_ingested[s.ref] for s in ev.evidence if frag_ingested.get(s.ref)}
             cited_frags = "\n".join(dict.fromkeys(frag_texts[s.ref] for s in ev.evidence if s.ref in frag_texts))
             meta_ok, meta_reason = _verify_event_metadata(
-                ev, combined, full_context_text, ev_table, ingested, cited_fragments_text=cited_frags
+                ev,
+                combined,
+                full_context_text,
+                ev_table,
+                ingested,
+                cited_fragments_text=cited_frags,
+                frag_texts=frag_texts,
             )
             if not meta_ok:
                 outcome.decisions.append(
@@ -940,9 +1255,11 @@ def verify_proposals(
                         stage="event",
                         origin=origin,
                         candidate_id=ev.event_id,
+                        event_id=ev.event_id,
                         kind=ev.kind,
                         grade="rejected",
                         reason=meta_reason,
+                        value=ev_summary,
                     )
                 )
                 if origin == "model":
@@ -950,6 +1267,7 @@ def verify_proposals(
                 continue
 
             subject = _canonical_subject(ev)
+            has_primary_key = _has_primary_identity(ev)
             ev_sig = (
                 ev.kind,
                 subject,
@@ -965,23 +1283,36 @@ def verify_proposals(
 
             # Verify each field observation inside this event
             ev_fact_ids: list[str] = []
+            ev_accepted_facts: list[VerifiedFact] = []
+            ev_accepted_fact_ids: set[str] = set()
+            ev_rejected_fields: dict[str, str] = {}
             any_field_accepted = False
             any_field_duplicate = False
             any_field_conflict = False
             any_field_rejected = False
 
+            def attach_accepted_fact(fact: VerifiedFact) -> None:
+                if fact.fact_id not in ev_accepted_fact_ids:
+                    ev_accepted_fact_ids.add(fact.fact_id)
+                    ev_accepted_facts.append(fact)
+
             for obs in ev.fields:
+                canon_field = _canonical_field_name(obs.name)
+                field_cand_id = f"{ev.event_id}:{canon_field}"
                 f_spans = obs.evidence if obs.evidence else ev.evidence
                 f_spans_ok, f_span_reason = _check_spans_valid(f_spans, frag_texts, denied_refs)
                 if not f_spans_ok:
                     any_field_rejected = True
+                    ev_rejected_fields[canon_field] = f_span_reason
                     outcome.decisions.append(
                         dict(
                             stage="field",
                             origin=origin,
-                            candidate_id=ev.event_id,
+                            candidate_id=field_cand_id,
+                            event_id=ev.event_id,
                             subject=subject,
-                            field=obs.name,
+                            field=canon_field,
+                            role=obs.role,
                             value=obs.value,
                             grade="rejected",
                             reason=f_span_reason,
@@ -994,13 +1325,16 @@ def verify_proposals(
                 f_ok, f_reason = _verify_field_observation(ev, obs, f_spans, frag_texts, ev_table)
                 if not f_ok:
                     any_field_rejected = True
+                    ev_rejected_fields[canon_field] = f_reason
                     outcome.decisions.append(
                         dict(
                             stage="field",
                             origin=origin,
-                            candidate_id=ev.event_id,
+                            candidate_id=field_cand_id,
+                            event_id=ev.event_id,
                             subject=subject,
-                            field=obs.name,
+                            field=canon_field,
+                            role=obs.role,
                             value=obs.value,
                             grade="rejected",
                             reason=f_reason,
@@ -1010,13 +1344,16 @@ def verify_proposals(
                         outcome.model_stats["facts_rejected"] += 1
                     continue
 
-                canon_field = _canonical_field_name(obs.name)
                 norm_val = _normalize_field_value(canon_field, obs.value or "")
                 slot = _slot_key(subject, canon_field, obs.role, ev.event_time, ev.revision, ev.check_number, ev.kind)
 
                 # Skip duplicate/conflict slot collision for multi-value blocker lists (multiple distinct blockers on same check!)
                 is_multi_value_field = canon_field in ("blocker", "note", "ack")
-                existing = None if is_multi_value_field else slot_index.get(slot)
+                existing = (
+                    None
+                    if is_multi_value_field
+                    else _find_matching_slot_fact(slot_index.get(slot, []), ev, has_primary_key=has_primary_key)
+                )
 
                 if existing is not None:
                     same_val = _normalize_field_value(canon_field, existing.value) == norm_val
@@ -1027,9 +1364,11 @@ def verify_proposals(
                             dict(
                                 stage="field",
                                 origin=origin,
-                                candidate_id=ev.event_id,
+                                candidate_id=field_cand_id,
+                                event_id=ev.event_id,
                                 subject=subject,
                                 field=canon_field,
+                                role=obs.role,
                                 value=norm_val,
                                 grade="duplicate",
                                 reason="DUPLICATE_OBSERVATION",
@@ -1039,11 +1378,23 @@ def verify_proposals(
                         if origin == "model":
                             outcome.model_stats["facts_duplicate"] += 1
                         ev_fact_ids.append(existing.fact_id)
+                        if existing.status in ("accepted", "local_only"):
+                            attach_accepted_fact(existing)
                         continue
                     # Grounded DIFFERENT value (or incompatible unit) for SAME slot -> EXPLICIT CONFLICT! (P2-3)
                     any_field_conflict = True
+                    conflict_reason = "VALUE_CONFLICT" if compat_unit else "INCOMPATIBLE_UNIT"
                     outcome.conflicted_slots.add(slot)
                     merged_spans = list(dict.fromkeys([*existing.evidence, *f_spans]))[:16]
+                    conflict_details = {
+                        **{k: v for k, v in ev.object_ids.items()},
+                        "field": canon_field,
+                        "first_value": existing.value,
+                        "second_value": norm_val,
+                        "first_fact_id": existing.fact_id,
+                        "event_id": ev.event_id,
+                        **({"source_role": obs.source_role} if obs.source_role else {}),
+                    }
                     conflict_fact = VerifiedFact(
                         fact_id=next_fact_id("conflict"),
                         kind="conflict",
@@ -1059,19 +1410,20 @@ def verify_proposals(
                         revision=ev.revision,
                         check_number=ev.check_number,
                         status="conflict",
-                        reason="VALUE_CONFLICT" if compat_unit else "INCOMPATIBLE_UNIT",
+                        reason=conflict_reason,
                         evidence=merged_spans,
                         origin="model" if origin == "model" else "deterministic",
-                        details={
-                            "field": canon_field,
-                            "first_value": existing.value,
-                            "second_value": norm_val,
-                            "first_fact_id": existing.fact_id,
-                            "event_id": ev.event_id,
-                        },
+                        details=conflict_details,
                     )
                     outcome.conflicts.append(conflict_fact)
-                    # Also retain the second grounded observation explicitly so neither reading is lost!
+                    # Also retain the second grounded observation in outcome.facts so neither reading is lost,
+                    # while keeping conflicted candidates OUT of rec.accepted_facts!
+                    second_details = {
+                        **{k: v for k, v in ev.object_ids.items()},
+                        "field": canon_field,
+                        "event_id": ev.event_id,
+                        **({"source_role": obs.source_role} if obs.source_role else {}),
+                    }
                     second_fact = VerifiedFact(
                         fact_id=next_fact_id("fact"),
                         kind=ev.kind,
@@ -1087,14 +1439,10 @@ def verify_proposals(
                         revision=ev.revision,
                         check_number=ev.check_number,
                         status="local_only",
-                        reason="VALUE_CONFLICT",
+                        reason=conflict_reason,
                         evidence=list(dict.fromkeys(f_spans))[:16],
                         origin="model" if origin == "model" else "deterministic",
-                        details={
-                            "field": canon_field,
-                            "event_id": ev.event_id,
-                            **{k: v for k, v in ev.object_ids.items()},
-                        },
+                        details=second_details,
                     )
                     outcome.facts.append(second_fact)
                     ev_fact_ids.append(second_fact.fact_id)
@@ -1102,12 +1450,14 @@ def verify_proposals(
                         dict(
                             stage="field",
                             origin=origin,
-                            candidate_id=ev.event_id,
+                            candidate_id=field_cand_id,
+                            event_id=ev.event_id,
                             subject=subject,
                             field=canon_field,
+                            role=obs.role,
                             value=norm_val,
                             grade="conflict",
-                            reason="VALUE_CONFLICT",
+                            reason=conflict_reason,
                             conflict_id=conflict_fact.fact_id,
                         )
                     )
@@ -1117,30 +1467,48 @@ def verify_proposals(
 
                 # Novel grounded field -> ACCEPT!
                 # Check multi-value dedup (e.g. identical blocker on same check)
-                if is_multi_value_field and any(
-                    f.subject == subject
-                    and f.details.get("field") == canon_field
-                    and f.value == norm_val
-                    and f.check_number == ev.check_number
-                    for f in outcome.facts
-                ):
-                    any_field_duplicate = True
-                    outcome.decisions.append(
-                        dict(
-                            stage="field",
-                            origin=origin,
-                            candidate_id=ev.event_id,
-                            subject=subject,
-                            field=canon_field,
-                            value=norm_val,
-                            grade="duplicate",
-                            reason="DUPLICATE_OBSERVATION",
-                        )
+                if is_multi_value_field:
+                    mv_existing = next(
+                        (
+                            f
+                            for f in outcome.facts
+                            if f.subject == subject
+                            and f.details.get("field") == canon_field
+                            and f.value == norm_val
+                            and f.check_number == ev.check_number
+                        ),
+                        None,
                     )
-                    if origin == "model":
-                        outcome.model_stats["facts_duplicate"] += 1
-                    continue
+                    if mv_existing is not None:
+                        any_field_duplicate = True
+                        outcome.decisions.append(
+                            dict(
+                                stage="field",
+                                origin=origin,
+                                candidate_id=field_cand_id,
+                                event_id=ev.event_id,
+                                subject=subject,
+                                field=canon_field,
+                                role=obs.role,
+                                value=norm_val,
+                                grade="duplicate",
+                                reason="DUPLICATE_OBSERVATION",
+                                canonical_fact_id=mv_existing.fact_id,
+                            )
+                        )
+                        if origin == "model":
+                            outcome.model_stats["facts_duplicate"] += 1
+                        ev_fact_ids.append(mv_existing.fact_id)
+                        if mv_existing.status in ("accepted", "local_only"):
+                            attach_accepted_fact(mv_existing)
+                        continue
 
+                vf_details = {
+                    **{k: v for k, v in ev.object_ids.items()},
+                    "field": canon_field,
+                    "event_id": ev.event_id,
+                    **({"source_role": obs.source_role} if obs.source_role else {}),
+                }
                 vf = VerifiedFact(
                     fact_id=next_fact_id("fact"),
                     kind=ev.kind,
@@ -1159,25 +1527,23 @@ def verify_proposals(
                     reason="VERIFIED",
                     evidence=list(dict.fromkeys(f_spans))[:16],
                     origin="model" if origin == "model" else "deterministic",
-                    details={
-                        "field": canon_field,
-                        "event_id": ev.event_id,
-                        **({"source_role": obs.source_role} if obs.source_role else {}),
-                        **{k: v for k, v in ev.object_ids.items()},
-                    },
+                    details=vf_details,
                 )
                 outcome.facts.append(vf)
                 if not is_multi_value_field:
-                    slot_index[slot] = vf
+                    slot_index.setdefault(slot, []).append(vf)
                 ev_fact_ids.append(vf.fact_id)
+                attach_accepted_fact(vf)
                 any_field_accepted = True
                 outcome.decisions.append(
                     dict(
                         stage="field",
                         origin=origin,
-                        candidate_id=ev.event_id,
+                        candidate_id=field_cand_id,
+                        event_id=ev.event_id,
                         subject=subject,
                         field=canon_field,
+                        role=obs.role,
                         value=norm_val,
                         grade="accepted",
                         reason="VERIFIED",
@@ -1195,9 +1561,11 @@ def verify_proposals(
                         stage="event",
                         origin=origin,
                         candidate_id=ev.event_id,
+                        event_id=ev.event_id,
                         kind=ev.kind,
                         grade="rejected",
                         reason="ALL_FIELDS_REJECTED",
+                        value=ev_summary,
                     )
                 )
                 if origin == "model":
@@ -1206,9 +1574,12 @@ def verify_proposals(
 
             if not ev.fields:
                 # Field-less event (e.g. Give-Up request or selection with object_ids) -> create structural fact
-                summary_val = _structural_event_value(ev)
+                summary_val = ev_summary
                 slot = _slot_key(subject, "event", "observed", ev.event_time, ev.revision, ev.check_number, ev.kind)
-                if slot in slot_index and slot_index[slot].value == summary_val:
+                existing_struct = _find_matching_slot_fact(
+                    slot_index.get(slot, []), ev, has_primary_key=has_primary_key
+                )
+                if existing_struct is not None and existing_struct.value == summary_val:
                     any_field_duplicate = True
                 else:
                     vf = VerifiedFact(
@@ -1228,49 +1599,52 @@ def verify_proposals(
                         reason="VERIFIED",
                         evidence=list(dict.fromkeys(ev.evidence))[:16],
                         origin="model" if origin == "model" else "deterministic",
-                        details={"field": "event", "event_id": ev.event_id, **ev.object_ids},
+                        details={**ev.object_ids, "field": "event", "event_id": ev.event_id},
                     )
                     outcome.facts.append(vf)
-                    slot_index[slot] = vf
+                    slot_index.setdefault(slot, []).append(vf)
                     ev_fact_ids.append(vf.fact_id)
                     any_field_accepted = True
 
             # Deduplicate identical events across deterministic & model while preserving alias map.
-            # Keep distinct physical readback rows (disjoint row spans from same origin) so
-            # duplicate-key rows in a query result table are detected as ambiguous/duplicate rows!
+            # Keep distinct physical readback rows (disjoint primary row spans) so duplicate-key rows
+            # in a query result table are detected as ambiguous/duplicate rows!
             if ev_sig in event_sig_index and not any_field_accepted and not any_field_conflict:
-                canonical_id = event_sig_index[ev_sig]
-                existing_rec = outcome.events.get(canonical_id)
-                is_distinct_physical_readback = False
-                if (
-                    ev.kind == "readback"
-                    and existing_rec is not None
-                    and existing_rec.origin == origin
-                ):
-                    cur_row_spans = {(s.ref, s.start, s.end) for s in ev.evidence if s.role_hint in ("", "row")}
-                    old_row_spans = {(s.ref, s.start, s.end) for s in existing_rec.event.evidence if s.role_hint in ("", "row")}
-                    if cur_row_spans and old_row_spans and cur_row_spans.isdisjoint(old_row_spans):
-                        is_distinct_physical_readback = True
+                cur_row_spans = _primary_row_spans(ev.evidence)
+                matching_canonical: str | None = None
+                for cand_id in event_sig_index[ev_sig]:
+                    existing_rec = outcome.events.get(cand_id)
+                    if existing_rec is None:
+                        continue
+                    if ev.kind == "readback":
+                        old_row_spans = _primary_row_spans(existing_rec.event.evidence)
+                        if cur_row_spans and old_row_spans and not any(
+                            _spans_overlap(a, b) for a in cur_row_spans for b in old_row_spans
+                        ):
+                            continue
+                    matching_canonical = cand_id
+                    break
 
-                if not is_distinct_physical_readback:
-                    outcome.event_aliases[ev.event_id] = canonical_id
+                if matching_canonical is not None:
+                    outcome.event_aliases[ev.event_id] = matching_canonical
                     outcome.decisions.append(
                         dict(
                             stage="event",
                             origin=origin,
                             candidate_id=ev.event_id,
+                            event_id=ev.event_id,
                             kind=ev.kind,
                             grade="duplicate",
                             reason="DUPLICATE_OBSERVATION",
-                            canonical_event_id=canonical_id,
+                            value=ev_summary,
+                            canonical_event_id=matching_canonical,
                         )
                     )
                     if origin == "model":
                         outcome.model_stats["events_duplicate"] += 1
                     continue
 
-            if ev_sig not in event_sig_index:
-                event_sig_index[ev_sig] = ev.event_id
+            event_sig_index.setdefault(ev_sig, []).append(ev.event_id)
             ev_grade: EvidenceGrade = "conflict" if any_field_conflict and not any_field_accepted else "accepted"
             outcome.events[ev.event_id] = VerifiedEventRecord(
                 event_id=ev.event_id,
@@ -1279,15 +1653,19 @@ def verify_proposals(
                 status=ev_grade,
                 reason="VALUE_CONFLICT" if ev_grade == "conflict" else "VERIFIED",
                 fact_ids=ev_fact_ids,
+                accepted_facts=ev_accepted_facts,
+                rejected_fields=ev_rejected_fields,
             )
             outcome.decisions.append(
                 dict(
                     stage="event",
                     origin=origin,
                     candidate_id=ev.event_id,
+                    event_id=ev.event_id,
                     kind=ev.kind,
                     grade=ev_grade,
                     reason="VALUE_CONFLICT" if ev_grade == "conflict" else "VERIFIED",
+                    value=ev_summary,
                 )
             )
             if origin == "model":
@@ -1357,6 +1735,7 @@ def _verify_links(
     for origin, bundle in ordered_inputs:
         for link in bundle.links:
             link_seq += 1
+            link_val = f"{link.from_event} -[{link.relation}]-> {link.to_event}"
             spans_ok, span_reason = _check_spans_valid(link.evidence, frag_texts, denied_refs)
             if not spans_ok:
                 vl = VerifiedLink(
@@ -1371,7 +1750,18 @@ def _verify_links(
                 )
                 outcome.links.append(vl)
                 outcome.decisions.append(
-                    dict(stage="link", origin=origin, candidate_id=link.link_id, relation=link.relation, grade="rejected", reason=span_reason)
+                    dict(
+                        stage="link",
+                        origin=origin,
+                        candidate_id=link.link_id,
+                        event_id=link.from_event,
+                        relation=link.relation,
+                        from_id=link.from_event,
+                        to_id=link.to_event,
+                        grade="rejected",
+                        reason=span_reason,
+                        value=link_val,
+                    )
                 )
                 if origin == "model":
                     outcome.model_stats["links_rejected"] += 1
@@ -1392,7 +1782,18 @@ def _verify_links(
                 )
                 outcome.links.append(vl)
                 outcome.decisions.append(
-                    dict(stage="link", origin=origin, candidate_id=link.link_id, relation=link.relation, grade="rejected", reason="MISSING_ENDPOINT")
+                    dict(
+                        stage="link",
+                        origin=origin,
+                        candidate_id=link.link_id,
+                        event_id=src.event_id if src is not None else link.from_event,
+                        relation=link.relation,
+                        from_id=link.from_event,
+                        to_id=link.to_event,
+                        grade="rejected",
+                        reason="MISSING_ENDPOINT",
+                        value=link_val,
+                    )
                 )
                 if origin == "model":
                     outcome.model_stats["links_rejected"] += 1
@@ -1405,11 +1806,13 @@ def _verify_links(
                         stage="link",
                         origin=origin,
                         candidate_id=link.link_id,
+                        event_id=src.event_id,
                         relation=link.relation,
                         from_id=src.event_id,
                         to_id=dst.event_id,
                         grade="duplicate",
                         reason="DUPLICATE_OBSERVATION",
+                        value=link_val,
                     )
                 )
                 if origin == "model":
@@ -1418,7 +1821,13 @@ def _verify_links(
 
             combined = _combined_span_text(link.evidence, frag_texts)
             grade, reason, alts, missing = _evaluate_link_constraints(
-                link, src, dst, outcome, combined, check_business_rules=check_business_rules
+                link,
+                src,
+                dst,
+                outcome,
+                combined,
+                frag_texts=frag_texts,
+                check_business_rules=check_business_rules,
             )
             vl = VerifiedLink(
                 link_id=link.link_id,
@@ -1440,11 +1849,13 @@ def _verify_links(
                     stage="link",
                     origin=origin,
                     candidate_id=link.link_id,
+                    event_id=src.event_id,
                     relation=link.relation,
                     from_id=src.event_id,
                     to_id=dst.event_id,
                     grade=grade,
                     reason=reason,
+                    value=link_val,
                 )
             )
             if origin == "model":
@@ -1458,6 +1869,21 @@ def _verify_links(
                     outcome.model_stats[stat_key] += 1
 
 
+def _competing_requests_for_party(outcome: VerificationOutcome, party: str | None) -> list[str]:
+    """List competing request event IDs compatible with an optional receiver/account."""
+    reqs = [
+        rec.event_id
+        for rec in outcome.events.values()
+        if rec.event.kind == "request"
+        and (
+            not party
+            or not rec.event.object_ids.get("receiver")
+            or rec.event.object_ids.get("receiver") == party
+        )
+    ]
+    return reqs if len(reqs) > 1 else []
+
+
 def _evaluate_link_constraints(
     link: ProposedLink,
     src_rec: VerifiedEventRecord,
@@ -1465,6 +1891,7 @@ def _evaluate_link_constraints(
     outcome: VerificationOutcome,
     combined_text: str,
     *,
+    frag_texts: dict[str, str] | None = None,
     check_business_rules: bool = True,
 ) -> tuple[EvidenceGrade, str, list[str], list[str]]:
     """Independently check compatibility, uniqueness, revision rules, and chronological validity."""
@@ -1502,8 +1929,21 @@ def _evaluate_link_constraints(
         s_req, d_req = src.object_ids.get("request_id"), dst.object_ids.get("request_id")
         if s_req and d_req and s_req != d_req:
             return "rejected", "OTHER_REQUEST", [], []
-        if not s_req and not (d_req and _token_in_text(d_req, combined_text)):
-            return "local_only", "MISSING_MAPPING", [], ["request_id"]
+        # Anti-concatenation proof: receipt-side spans (excluding the request span itself,
+        # except for same-line inline submission+acknowledgement) must independently name d_req!
+        if frag_texts is not None:
+            if src.kind == "acknowledgement" and src.evidence == dst.evidence:
+                receipt_side_spans = list(src.evidence)
+            else:
+                receipt_side_spans = _independent_side_spans(
+                    [*src.evidence, *link.evidence], dst, frag_texts, exclude_request_lines=True
+                )
+            receipt_side_text = _combined_span_text(receipt_side_spans, frag_texts)
+        else:
+            receipt_side_text = combined_text
+        if not (d_req and _token_in_text(d_req, receipt_side_text)):
+            alts = _competing_requests_for_party(outcome, src.object_ids.get("receiver"))
+            return "local_only", "MISSING_MAPPING", alts, ["request_id"]
         # Receiver compatibility (P2-2: reject receiver=C when request was to B!)
         s_rcv = src.object_ids.get("receiver")
         d_rcv = dst.object_ids.get("receiver")
@@ -1549,23 +1989,58 @@ def _evaluate_link_constraints(
         if s_req and d_req and s_req != d_req:
             return "rejected", "OTHER_REQUEST", [], []
 
-        # Must have explicit binding anchor in readback OR cited link text (never guess by proximity/same-second/lots!)
-        has_req_anchor = bool(s_req and d_req and s_req == d_req) or bool(d_req and _token_in_text(d_req, combined_text))
-        has_source_anchor = _readback_anchors_request_leg(src, dst)
-        if not has_req_anchor and not has_source_anchor:
-            return "local_only", "MISSING_MAPPING", [], ["request_id_or_source_mapping"]
+        # Anti-concatenation proof: result-side spans MUST independently bind d_req or source (trade, leg, rev),
+        # never merely by concatenating the request fragment onto an unmapped result row!
+        if frag_texts is not None:
+            result_side_spans = _independent_side_spans(
+                [*src.evidence, *link.evidence], dst, frag_texts, exclude_request_lines=True
+            )
+            result_side_text = _combined_span_text(result_side_spans, frag_texts)
+        else:
+            result_side_text = combined_text
 
-        # Check leg/trade consistency (if both carry trade/leg and no new clearing_trade replacement)
+        has_req_anchor = bool(d_req and _token_in_text(d_req, result_side_text))
+        has_source_anchor = _readback_anchors_request_leg(src, dst, result_side_text=result_side_text)
+        if not has_req_anchor and not has_source_anchor:
+            alts = _competing_requests_for_party(outcome, src.object_ids.get("account"))
+            return "local_only", "MISSING_MAPPING", alts, ["request_id_or_source_mapping"]
+
+        # Contradictory source mapping check (both object_ids and explicit source text in result_side_text!)
+        d_tr, d_lg, d_ct = dst.object_ids.get("trade"), dst.object_ids.get("leg"), dst.object_ids.get("clearing_trade")
+        src_ct = src.object_ids.get("source_clearing_trade")
+        src_tr = src.object_ids.get("source_trade")
+        src_lg = src.object_ids.get("source_leg")
+        src_rev = src.object_ids.get("source_rev")
+        if src_ct and d_ct and src_ct != d_ct:
+            return "rejected", "CONTRADICTORY_MAPPING", [], []
+        if src_tr and d_tr and src_tr != d_tr:
+            return "rejected", "CONTRADICTORY_MAPPING", [], []
+        if src_lg and d_lg and src_lg != d_lg:
+            return "rejected", "CONTRADICTORY_MAPPING", [], []
+        if src_rev and dst.revision and src_rev != dst.revision:
+            return "rejected", "REVISION_MISMATCH", [], ["matching_revision"]
+
+        txt_src_tr, txt_src_lg, txt_src_rev = _extract_explicit_source_leg_from_text(
+            result_side_text, target_req_id=d_req
+        )
+        if txt_src_tr and d_tr and txt_src_tr != d_tr:
+            return "rejected", "CONTRADICTORY_MAPPING", [], []
+        if txt_src_lg and d_lg and txt_src_lg != d_lg:
+            return "rejected", "CONTRADICTORY_MAPPING", [], []
+        if txt_src_rev and dst.revision and txt_src_rev != dst.revision:
+            return "rejected", "REVISION_MISMATCH", [], ["matching_revision"]
+
+        # Check result leg/trade consistency (if both carry trade/leg and no new clearing_trade replacement)
         if not src.object_ids.get("clearing_trade"):
-            s_tr, d_tr = src.object_ids.get("trade"), dst.object_ids.get("trade")
-            s_lg, d_lg = src.object_ids.get("leg"), dst.object_ids.get("leg")
+            s_tr, s_lg = src.object_ids.get("trade"), src.object_ids.get("leg")
             if s_tr and d_tr and s_tr != d_tr:
                 return "rejected", "LEG_MISMATCH", [], []
             if s_lg and d_lg and s_lg != d_lg:
                 return "rejected", "LEG_MISMATCH", [], []
 
         # Revision consistency check (P2-4: receipt mentions rev 2 while readback is unlinked rev 3!)
-        if check_business_rules and d_req and src.revision:
+        receipt_revs: set[str] = set()
+        if check_business_rules and d_req:
             receipt_revs = {
                 rec.event.revision
                 for rec in outcome.events.values()
@@ -1573,23 +2048,29 @@ def _evaluate_link_constraints(
                 and rec.event.object_ids.get("request_id") == d_req
                 and rec.event.revision
             }
-            if receipt_revs and src.revision not in receipt_revs:
+            if receipt_revs and src.revision and src.revision not in receipt_revs:
                 return "rejected", "REVISION_MISMATCH", [], ["matching_revision"]
 
         # Ambiguity check: multiple genuinely distinct non-empty post-request readback rows
         # bound to the same request without unique key (deduplicate det+model agreement on same row!)
         if d_req:
             req_t = _parse_hhmmss(dst.event_time)
-            matching_rbs = []
+            matching_rbs: list[VerifiedEventRecord] = []
             for rec in outcome.events.values():
                 if rec.event.kind != "readback":
                     continue
-                if any(f.name == "row_count" and f.value == "0" for f in rec.event.fields):
+                trusted_map = rec.trusted_field_facts()
+                if any(f.value == "0" for f in trusted_map.get("row_count", [])):
+                    continue
+                rb_req = rec.event.object_ids.get("request_id")
+                if rb_req and rb_req != d_req:
+                    continue
+                if check_business_rules and receipt_revs and rec.event.revision and rec.event.revision not in receipt_revs:
                     continue
                 # Exclude pre-request rev 1 source legs (e.g. Novation table tagged as readback)
                 rb_t = _parse_hhmmss(rec.event.event_time)
                 if (
-                    rec.event.object_ids.get("request_id") != d_req
+                    rb_req != d_req
                     and rec.event.revision == "1"
                     and dst.revision == "1"
                     and req_t is not None
@@ -1597,106 +2078,132 @@ def _evaluate_link_constraints(
                     and rb_t < req_t
                 ):
                     continue
+                # Verify rec itself independently anchors d_req or source leg (not via request span!)
+                rec_side_text = (
+                    _combined_span_text(
+                        _independent_side_spans(rec.event.evidence, dst, frag_texts, exclude_request_lines=True),
+                        frag_texts,
+                    )
+                    if frag_texts is not None
+                    else ""
+                )
                 if (
-                    rec.event.object_ids.get("request_id") == d_req
-                    or _readback_anchors_request_leg(rec.event, dst)
+                    (rb_req == d_req and (frag_texts is None or _token_in_text(d_req, rec_side_text)))
+                    or _readback_anchors_request_leg(rec.event, dst, result_side_text=rec_side_text or None)
                 ):
                     matching_rbs.append(rec)
 
-            # Group matching readbacks by (fragment ref set, distinguishing field values)
-            # so deterministic + model extraction of the EXACT SAME log row never creates false ambiguity.
+            # Group matching readbacks by overlapping PRIMARY ROW spans (never shared query context/header
+            # spans!) and trusted field values so deterministic+model agreement on the exact same row merges,
+            # while duplicate physical rows or different revisions stay distinct and trigger AMBIGUOUS_TARGET.
             distinct_rows: list[VerifiedEventRecord] = []
             for rec in matching_rbs:
-                rec_refs = frozenset(sp.ref for sp in rec.event.evidence)
+                rec_row_spans = _primary_row_spans(rec.event.evidence)
+                rec_trusted = rec.trusted_field_facts()
                 rec_vals = {
-                    _canonical_field_name(f.name): _normalize_field_value(_canonical_field_name(f.name), f.value)
-                    for f in rec.event.fields
-                    if f.value is not None and _canonical_field_name(f.name) in ("account", "series", "side", "lots", "price")
+                    fname: rec_trusted[fname][0].value
+                    for fname in ("account", "series", "side", "lots", "price")
+                    if rec_trusted.get(fname)
                 }
                 merged = False
                 for existing in distinct_rows:
-                    ex_refs = frozenset(sp.ref for sp in existing.event.evidence)
+                    if rec.event.revision and existing.event.revision and rec.event.revision != existing.event.revision:
+                        continue
+                    ex_row_spans = _primary_row_spans(existing.event.evidence)
+                    row_spans_overlap = any(
+                        _spans_overlap(a, b) for a in rec_row_spans for b in ex_row_spans
+                    )
+                    if not row_spans_overlap:
+                        continue
+                    ex_trusted = existing.trusted_field_facts()
                     ex_vals = {
-                        _canonical_field_name(f.name): _normalize_field_value(_canonical_field_name(f.name), f.value)
-                        for f in existing.event.fields
-                        if f.value is not None and _canonical_field_name(f.name) in ("account", "series", "side", "lots", "price")
+                        fname: ex_trusted[fname][0].value
+                        for fname in ("account", "series", "side", "lots", "price")
+                        if ex_trusted.get(fname)
                     }
                     shared_keys = set(rec_vals) & set(ex_vals)
-                    # Same fragment AND overlapping values agree AND spans overlap (same line/row)
-                    spans_overlap = any(
-                        a.ref == b.ref and not (a.end <= b.start or b.end <= a.start)
-                        for a in rec.event.evidence
-                        for b in existing.event.evidence
-                    )
-                    if (rec_refs & ex_refs) and spans_overlap and shared_keys and all(rec_vals[k] == ex_vals[k] for k in shared_keys):
+                    if shared_keys and all(rec_vals[k] == ex_vals[k] for k in shared_keys):
                         merged = True
                         break
                 if not merged:
                     distinct_rows.append(rec)
 
             if len(distinct_rows) > 1:
+                distinct_revs = {r.event.revision for r in distinct_rows if r.event.revision}
+                miss_keys = ["unique_result_row"]
+                if len(distinct_revs) > 1:
+                    miss_keys.append("matching_revision")
                 return (
                     "local_only",
                     "AMBIGUOUS_TARGET",
                     [r.event_id for r in distinct_rows],
-                    ["unique_result_row"],
+                    miss_keys,
                 )
         return "accepted", "VERIFIED", [], []
 
     if rel == "result_revision_of":
         if src.kind != "readback" or dst.kind not in ("novation", "selection", "readback"):
             return "rejected", "INCOMPATIBLE_EVENT_KIND", [], []
+        if frag_texts is not None:
+            rev_side_spans = _independent_side_spans(
+                [*src.evidence, *link.evidence], dst, frag_texts, exclude_request_lines=False
+            )
+            rev_side_text = _combined_span_text(rev_side_spans, frag_texts)
+        else:
+            rev_side_text = combined_text
         # Check explicit source mapping (`来源 T17/L rev 1`, `linked to CT1`, or explicit prose link in spans)
         src_tr = src.object_ids.get("source_trade")
         src_lg = src.object_ids.get("source_leg")
         src_rev = src.object_ids.get("source_rev")
         src_ct = src.object_ids.get("source_clearing_trade")
 
+        explicit_source_bound = False
         if src_ct:
+            if not _token_in_text(src_ct, rev_side_text):
+                return "local_only", "MISSING_MAPPING", [], ["source_mapping"]
             if dst.object_ids.get("clearing_trade") and dst.object_ids["clearing_trade"] != src_ct:
                 return "rejected", "LEG_MISMATCH", [], []
-            return "accepted", "VERIFIED", [], []
-
-        if src_tr or src_lg:
+            explicit_source_bound = True
+        elif src_tr or src_lg:
+            if (src_tr and not _token_in_text(src_tr, rev_side_text)) or (
+                src_lg and not _token_in_text(src_lg, rev_side_text)
+            ):
+                return "local_only", "MISSING_MAPPING", [], ["source_mapping"]
             if src_tr and dst.object_ids.get("trade") and src_tr != dst.object_ids["trade"]:
                 return "rejected", "LEG_MISMATCH", [], []
             if src_lg and dst.object_ids.get("leg") and src_lg != dst.object_ids["leg"]:
                 return "rejected", "LEG_MISMATCH", [], []
             if src_rev and dst.revision and src_rev != dst.revision:
                 return "rejected", "REVISION_MISMATCH", [], []
-            return "accepted", "VERIFIED", [], []
-
-        # Otherwise require same (trade, leg) AND explicit request_id or explicit link phrase in cited text
-        same_leg = (
-            bool(src.object_ids.get("leg") and dst.object_ids.get("leg") and src.object_ids["leg"] == dst.object_ids["leg"])
-            and (
-                not src.object_ids.get("trade")
-                or not dst.object_ids.get("trade")
-                or src.object_ids["trade"] == dst.object_ids["trade"]
+            explicit_source_bound = True
+        else:
+            # Otherwise require same (trade, leg) AND explicit request_id or explicit link phrase in result-side text
+            same_leg = (
+                bool(src.object_ids.get("leg") and dst.object_ids.get("leg") and src.object_ids["leg"] == dst.object_ids["leg"])
+                and (
+                    not src.object_ids.get("trade")
+                    or not dst.object_ids.get("trade")
+                    or src.object_ids["trade"] == dst.object_ids["trade"]
+                )
             )
-        )
-        has_explicit_link_cue = bool(
-            src.object_ids.get("request_id")
-            or re.search(r"来源|衍生|继任|对应|linked\s+to|derived\s+from|from\s+original|successor", combined_text, re.I)
-        )
-        if not same_leg or not has_explicit_link_cue:
-            return "local_only", "MISSING_MAPPING", [], ["source_mapping"]
+            has_explicit_link_cue = bool(
+                (src.object_ids.get("request_id") and _token_in_text(src.object_ids["request_id"], rev_side_text))
+                or re.search(r"来源|衍生|继任|对应|linked\s+to|derived\s+from|from\s+original|successor", rev_side_text, re.I)
+            )
+            if not same_leg or not has_explicit_link_cue:
+                return "local_only", "MISSING_MAPPING", [], ["source_mapping"]
 
-        # Check revision mismatch against any decision receipt for same request
-        if check_business_rules and src.object_ids.get("request_id") and src.revision:
-            req_id = src.object_ids["request_id"]
-            receipt_revs = {
-                rec.event.revision
-                for rec in outcome.events.values()
-                if rec.event.kind == "decision"
-                and rec.event.object_ids.get("request_id") == req_id
-                and rec.event.revision
-            }
+        # Always verify against decision receipts that explicitly pin a result revision
+        # so unlinked downstream revisions (e.g. rev 3 when receipt pins rev 2) cannot
+        # bypass GU2R-04 via an explicit source-leg mapping.
+        if check_business_rules and src.revision:
+            receipt_revs = _pinned_receipt_revisions_for_result(src, dst, outcome)
             if receipt_revs and src.revision not in receipt_revs:
                 return "rejected", "REVISION_MISMATCH", [], ["matching_revision"]
 
-        # Check revision progression when both numeric
-        if src.revision and dst.revision and src.revision.isdigit() and dst.revision.isdigit():
+        # Check revision progression when both numeric on implicit same-leg links
+        # (explicit REJECTED/EXPIRED source->result rows legitimately keep rev 1 -> rev 1).
+        if not explicit_source_bound and src.revision and dst.revision and src.revision.isdigit() and dst.revision.isdigit():
             if int(src.revision) <= int(dst.revision):
                 return "rejected", "REVISION_MISMATCH", [], []
         return "accepted", "VERIFIED", [], []
@@ -1778,18 +2285,90 @@ def _check_leg_compatibility(
     return "accepted", "VERIFIED", [], []
 
 
-def _readback_anchors_request_leg(rb: ProposedEvent, req: ProposedEvent) -> bool:
+def _readback_anchors_request_leg(
+    rb: ProposedEvent,
+    req: ProposedEvent,
+    *,
+    result_side_text: str | None = None,
+) -> bool:
     src_tr = rb.object_ids.get("source_trade")
     src_lg = rb.object_ids.get("source_leg")
     src_rev = rb.object_ids.get("source_rev")
     src_ct = rb.object_ids.get("source_clearing_trade")
     if src_ct and req.object_ids.get("clearing_trade") == src_ct:
-        return True
+        if result_side_text is None or _token_in_text(src_ct, result_side_text):
+            return True
     if src_tr and src_lg:
         if req.object_ids.get("trade") == src_tr and req.object_ids.get("leg") == src_lg:
             if not src_rev or not req.revision or src_rev == req.revision:
-                return True
+                if result_side_text is None or (
+                    _token_in_text(src_tr, result_side_text) and _token_in_text(src_lg, result_side_text)
+                ):
+                    return True
     return False
+
+
+def _pinned_receipt_revisions_for_result(
+    src: ProposedEvent,
+    dst: ProposedEvent,
+    outcome: VerificationOutcome,
+) -> set[str]:
+    """Collect result revisions pinned by valid decision receipts for this request or source leg.
+
+    Keeps unrelated trades/legs isolated while ensuring ``result_revision_of`` enforces the same
+    GU2R-04 receipt revision pin as ``result_for_request``.
+    """
+    rejected_receipt_ids = {
+        lk.from_id
+        for lk in outcome.links
+        if lk.relation == "receipt_for_request" and lk.status in ("rejected", "conflict")
+    }
+    explicit_req_id = src.object_ids.get("request_id")
+    if explicit_req_id:
+        associated_req_ids = {explicit_req_id}
+    else:
+        associated_req_ids = set()
+        for req_rec in outcome.events.values():
+            if req_rec.event.kind != "request":
+                continue
+            rid = req_rec.event.object_ids.get("request_id")
+            if not rid:
+                continue
+            if (
+                _check_leg_compatibility(req_rec.event, dst)[0] == "accepted"
+                or _readback_anchors_request_leg(src, req_rec.event)
+            ):
+                associated_req_ids.add(rid)
+
+    if not associated_req_ids:
+        return set()
+
+    req_receivers_by_id: dict[str, set[str]] = {}
+    for req_rec in outcome.events.values():
+        if req_rec.event.kind != "request":
+            continue
+        rid = req_rec.event.object_ids.get("request_id")
+        rcv = req_rec.event.object_ids.get("receiver")
+        if rid and rcv:
+            req_receivers_by_id.setdefault(rid, set()).add(rcv)
+
+    pinned: set[str] = set()
+    for rec in outcome.events.values():
+        if rec.event.kind != "decision" or rec.status != "accepted":
+            continue
+        if rec.event_id in rejected_receipt_ids or not rec.event.revision:
+            continue
+        d_req = rec.event.object_ids.get("request_id")
+        if d_req not in associated_req_ids:
+            continue
+        d_rcv = rec.event.object_ids.get("receiver")
+        expected_rcvs = req_receivers_by_id.get(d_req)
+        if d_rcv and expected_rcvs and d_rcv not in expected_rcvs:
+            continue
+        if any(f.value == "REJECTED" for f in rec.trusted_field_facts().get("status", [])):
+            continue
+        pinned.add(rec.event.revision)
+    return pinned
 
 
 def _detect_cross_event_conflicts(outcome: VerificationOutcome, next_fact_id: Any) -> None:
@@ -1925,6 +2504,10 @@ def _mark_local_only_observations(outcome: VerificationOutcome) -> None:
             fact = fact.model_copy(update={"status": "local_only", "reason": rejected_receipt_reasons[ev_id]})
         updated_facts.append(fact)
     outcome.facts = updated_facts
+    # Keep each event's accepted_facts in strict sync with Phase-4 local_only downgrades!
+    facts_by_id = {f.fact_id: f for f in updated_facts}
+    for rec in outcome.events.values():
+        rec.accepted_facts = [facts_by_id.get(f.fact_id, f) for f in rec.accepted_facts]
 
 
 # ---------------------------------------------------------------------------
@@ -1982,7 +2565,7 @@ def _alters_frozen_values(
 
     # Check quantified numbers (e.g. `9 手`, `9 lots`, `+3 手`, `130 点`, `实测 9`) in summary
     for m in re.finditer(
-        r"([+-]?\d+(?:\.\d+)?)\s*(?:lots?|手|张|contracts?|份|points?|pts?|点|USD|HKD|CNY|RMB)"
+        rf"([+-]?\d+(?:\.\d+)?)\s*(?:{_UNIT_TOKENS_PAT})"
         r"|(?:相差|差值|实测|实际|预期|应为|读回)\s*([+-]?\d+(?:\.\d+)?)",
         summary,
         re.I,
@@ -2022,8 +2605,20 @@ def verify_explanation(
     decisions: list[dict[str, Any]] = []
 
     for hyp in proposal.hypotheses:
+        hyp_val = hyp.summary[:160]
         if not hyp.supporting_fact_ids:
-            decisions.append(dict(stage="explanation", hypothesis_id=hyp.hypothesis_id, grade="rejected", reason="INVALID_FACT_ID"))
+            decisions.append(
+                dict(
+                    stage="explanation",
+                    origin="model",
+                    candidate_id=hyp.hypothesis_id,
+                    event_id=None,
+                    hypothesis_id=hyp.hypothesis_id,
+                    grade="rejected",
+                    reason="INVALID_FACT_ID",
+                    value=hyp_val,
+                )
+            )
             continue
 
         missing_support = [fid for fid in hyp.supporting_fact_ids if fid not in valid_facts]
@@ -2031,9 +2626,13 @@ def verify_explanation(
             decisions.append(
                 dict(
                     stage="explanation",
+                    origin="model",
+                    candidate_id=hyp.hypothesis_id,
+                    event_id=None,
                     hypothesis_id=hyp.hypothesis_id,
                     grade="rejected",
                     reason="INVALID_FACT_ID",
+                    value=hyp_val,
                     missing=missing_support,
                 )
             )
@@ -2044,9 +2643,13 @@ def verify_explanation(
             decisions.append(
                 dict(
                     stage="explanation",
+                    origin="model",
+                    candidate_id=hyp.hypothesis_id,
+                    event_id=None,
                     hypothesis_id=hyp.hypothesis_id,
                     grade="rejected",
                     reason="INVALID_CONTRARY_FACT_ID",
+                    value=hyp_val,
                     missing=missing_contrary,
                 )
             )
@@ -2063,9 +2666,13 @@ def verify_explanation(
             decisions.append(
                 dict(
                     stage="explanation",
+                    origin="model",
+                    candidate_id=hyp.hypothesis_id,
+                    event_id=None,
                     hypothesis_id=hyp.hypothesis_id,
                     grade="rejected",
                     reason="MISSING_ASSUMPTION_OR_CHECK",
+                    value=hyp_val,
                 )
             )
             continue
@@ -2074,9 +2681,13 @@ def verify_explanation(
             decisions.append(
                 dict(
                     stage="explanation",
+                    origin="model",
+                    candidate_id=hyp.hypothesis_id,
+                    event_id=None,
                     hypothesis_id=hyp.hypothesis_id,
                     grade="rejected",
                     reason="UNVERIFIED_ROOT_CAUSE",
+                    value=hyp_val,
                 )
             )
             continue
@@ -2086,9 +2697,13 @@ def verify_explanation(
             decisions.append(
                 dict(
                     stage="explanation",
+                    origin="model",
+                    candidate_id=hyp.hypothesis_id,
+                    event_id=None,
                     hypothesis_id=hyp.hypothesis_id,
                     grade="rejected",
                     reason="ALTERED_FACT_VALUE",
+                    value=hyp_val,
                 )
             )
             continue
@@ -2102,7 +2717,16 @@ def verify_explanation(
                     ev_refs.append(mapped)
         if not ev_refs:
             decisions.append(
-                dict(stage="explanation", hypothesis_id=hyp.hypothesis_id, grade="rejected", reason="INVALID_SPAN")
+                dict(
+                    stage="explanation",
+                    origin="model",
+                    candidate_id=hyp.hypothesis_id,
+                    event_id=None,
+                    hypothesis_id=hyp.hypothesis_id,
+                    grade="rejected",
+                    reason="INVALID_SPAN",
+                    value=hyp_val,
+                )
             )
             continue
 
@@ -2117,9 +2741,13 @@ def verify_explanation(
         decisions.append(
             dict(
                 stage="explanation",
+                origin="model",
+                candidate_id=hyp.hypothesis_id,
+                event_id=None,
                 hypothesis_id=hyp.hypothesis_id,
                 grade="accepted",
                 reason="VERIFIED_HYPOTHESIS",
+                value=hyp_val,
             )
         )
 
