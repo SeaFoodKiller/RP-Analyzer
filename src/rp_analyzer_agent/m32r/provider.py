@@ -2816,7 +2816,11 @@ def fetch_proposals(
 
     from .workflow import rules_payload_for_arm
 
-    rules_payload = rules_payload_for_arm(arm, getattr(project, "domain_digest", None))
+    rules_payload = rules_payload_for_arm(
+        arm,
+        getattr(project, "domain_digest", None),
+        context=context,
+    )
     expected_visible = context.visible_digest()
     expected_rules = canonical_digest(rules_payload)
 
