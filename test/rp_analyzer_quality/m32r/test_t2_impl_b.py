@@ -71,6 +71,7 @@ def _make_context(
     *,
     scenario: str = "Give-Up result field check",
     attempt_id: str = "2",
+    coverage: str = "complete",
     ingested_at: str | None = None,
 ) -> InvestigationContext:
     fragments = [
@@ -89,10 +90,21 @@ def _make_context(
     return InvestigationContext(
         scenario=scenario,
         attempt_id=attempt_id,
-        coverage="complete",
+        coverage=coverage,
         fragments=fragments,
         pages_read=[1],
-        complete_pages=True,
+        complete_pages=coverage == "complete",
+    )
+
+
+def _all_result_rule_ids(res) -> list[str]:
+    return sorted(
+        {
+            rid
+            for bucket in (res.facts, res.discrepancies, res.gaps, res.conflicts)
+            for item in bucket
+            for rid in getattr(item, "rule_ids", [])
+        }
     )
 
 
@@ -859,3 +871,218 @@ def test_t2_05_f03_terminal_conflict_gu2r03_and_ccd_isolation():
     assert all(d.rule_ids == [] for d in res_ccd.discrepancies)
     assert all(f.rule_ids == [] for f in res_ccd.facts)
     assert all(g.rule_ids == [] for g in res_ccd.gaps)
+
+
+# =====================================================================
+# Round 2 Domain Review Regression Suite (B1, B2, B3a/O5, B4, B5, B6/O3/O4)
+# =====================================================================
+
+
+def test_b1_mismatched_pack_version_fails_closed_without_derivation_or_forged_citation():
+    """B1: Supplying a wrong pack_version alongside valid 0.2.0 PACK_DIGEST MUST fail
+    closed — zero rule loading, zero IF contract derivation, and zero forged rule URIs.
+    Paired with exact PACK_VERSION positive control."""
+    wrong_resolved, _, _ = resolve_pack_rules(pack_digest=PACK_DIGEST, pack_version="0.1.2")
+    assert wrong_resolved is None
+
+    right_resolved, _, right_ver = resolve_pack_rules(pack_digest=PACK_DIGEST, pack_version=PACK_VERSION)
+    assert isinstance(right_resolved, dict) and right_ver == PACK_VERSION
+
+    lines = [
+        "业务日 2026-09-11，IF 合约 SIM-IF，合约到期日 2026-10-29。",
+        "08:02 返回 clearing trades\n" + HEADER + "\nT17   | L   | 1   | A       | SIM-IF | BUY  | 6    | 125",
+        '08:05 Give-Up request {"request":"G1","trade":"T17","leg":"L","rev":1,"from":"A","to":"B"}',
+        '09:12 Decision receipt {"request":"G1","receiver":"B","status":"ACCEPTED"}',
+        "10:10 查询 G1 结果，返回 1 行，来源 T17/L rev 1，结果 T17/L rev 2。\n"
+        "        account B | series SIM-IF | BUY | 7 lots | 125 points",
+    ]
+    ctx = _make_context(lines)
+
+    res_wrong = run_investigation(ctx, arm="R-S", pack_digest=PACK_DIGEST, pack_version="0.1.2")
+    assert _all_result_rule_ids(res_wrong) == []
+    assert not any(d.field == "lots" and d.difference == "+1" for d in res_wrong.discrepancies)
+    biz_wrong = project_to_business(res_wrong, ctx, pack_version="0.1.2", pack_digest=PACK_DIGEST)
+    assert all(not ref.startswith("rule:") for c in biz_wrong["facts"] for ref in c["evidence_refs"])
+
+    res_right = run_investigation(ctx, arm="R-S", pack_digest=PACK_DIGEST, pack_version=PACK_VERSION)
+    assert any(d.field == "lots" and d.difference == "+1" and "GU2R-05" in d.rule_ids for d in res_right.discrepancies)
+
+
+def test_b2_unknown_product_target_isolated_from_tab_multiline_and_unextracted_neighbor():
+    """B2: Unknown-product target T55/L MUST NOT inherit IF rules or contract derivation
+    from a neighbor T99 SIM-IF inside a tab-separated table, a multi-line plain log,
+    or an unextracted neighbor line sharing a multi-line evidence span."""
+    tab_header = "trade\tleg\trev\taccount\tseries\tside\tlots\tprice"
+    tab_lines = [
+        "08:02 返回 clearing trades\n"
+        + tab_header
+        + "\nT99\tL\t1\tA\tSIM-IF\tBUY\t10\t125"
+        + "\nT55\tL\t1\tA\t-\tBUY\t6\t125",
+        '08:05 Give-Up request {"request":"G5","trade":"T55","leg":"L","rev":1,"from":"A","to":"B"}',
+        '09:12 Decision receipt {"request":"G5","receiver":"B","status":"ACCEPTED"}',
+        "10:10 查询 G5 结果，返回 1 行，来源 T55/L rev 1，结果 T55/L rev 2。\n"
+        "        account B | BUY | 7 lots | 125 points",
+    ]
+    res_tab = run_investigation(_make_context(tab_lines), arm="R-S", pack_digest=PACK_DIGEST)
+    assert _all_result_rule_ids(res_tab) == []
+    assert not any(d.field == "lots" and d.difference == "+1" for d in res_tab.discrepancies)
+
+    multiline_plain = [
+        "08:02 log summary:\n"
+        "neighbor T99/L series SIM-IF BUY 10 lots\n"
+        '08:05 Give-Up request {"request":"G5","trade":"T55","leg":"L","rev":1,"from":"A","to":"B"}',
+        '09:12 Decision receipt {"request":"G5","receiver":"B","status":"ACCEPTED"}',
+        "10:10 查询 G5 结果，返回 1 行，来源 T55/L rev 1，结果 T55/L rev 2。\n"
+        "        account B | BUY | 7 lots | 125 points",
+    ]
+    res_plain = run_investigation(_make_context(multiline_plain), arm="R-S", pack_digest=PACK_DIGEST)
+    assert _all_result_rule_ids(res_plain) == []
+    assert not any(d.field == "lots" and d.difference == "+1" for d in res_plain.discrepancies)
+
+
+def test_b3a_o5_title_case_fx_omits_prompt_rules_while_english_if_prose_retains_rules():
+    """B3a + O5: Title-case 'FX Give-Up' alongside an IF neighbor MUST omit unconfirmed
+    rules from extraction prompts; meanwhile ordinary lowercase English prose like
+    'contract is SIM-IF' / 'contract info' MUST NOT misparse stopwords as foreign
+    products, so pure English IF still receives all 8 reviewed GU2R clauses."""
+    mixed_ctx = _make_context(
+        [
+            "Business date 2026-09-11 | FX Give-Up for T88/L",
+            "08:02 neighbor T99 series SIM-IF lots 10",
+            '08:05 Give-Up request {"request":"G8","trade":"T88","leg":"L","rev":1,"from":"A","to":"B"}',
+        ],
+        scenario="FX Give-Up T88 with IF neighbor",
+    )
+    assert rules_payload_for_arm("R-C", PACK_DIGEST, context=mixed_ctx) == {}
+    assert rules_payload_for_arm("R-D", PACK_DIGEST, context=mixed_ctx) == {}
+
+    pure_english_if_ctx = _make_context(
+        [
+            "Business date 2026-09-11 | contract info for trade give-up",
+            "08:02 Target T17/L contract is SIM-IF, side BUY, 6 lots.",
+            '08:05 Give-Up request {"request":"G1","trade":"T17","leg":"L","rev":1,"from":"A","to":"B"}',
+        ],
+        scenario="English IF Trade Give-Up contract info",
+    )
+    if_payload = rules_payload_for_arm("R-C", PACK_DIGEST, context=pure_english_if_ctx)
+    assert set(if_payload) == {f"GU2R-0{i}" for i in range(1, 9)}
+
+
+def test_b4_b5_unreadable_coverages_and_denied_without_pack_stop_derivation_and_rules():
+    """B4 + B5:
+    - Unauthorized scope or unreadable coverage ('denied', 'changed', 'invalid', 'timeout',
+      'unavailable') MUST omit prompt rules and stop contract derivation/rule attachment
+      for BOTH PACK_DIGEST and explicit pack_rules AND default (no-pack) IF checks.
+    - Explicit pack_rules with a 'default' bucket MUST NOT leak onto operation='ccd'."""
+    if_lines = [
+        "业务日 2026-09-11，IF 合约 SIM-IF，合约到期日 2026-10-29。",
+        "08:02 返回 clearing trades\n" + HEADER + "\nT17   | L   | 1   | A       | SIM-IF | BUY  | 6    | 125",
+        '08:05 Give-Up request {"request":"G1","trade":"T17","leg":"L","rev":1,"from":"A","to":"B"}',
+        '09:12 Decision receipt {"request":"G1","receiver":"B","status":"ACCEPTED"}',
+        "10:10 查询 G1 结果，返回 1 行，来源 T17/L rev 1，结果 T17/L rev 2。\n"
+        "        account B | series SIM-IF | BUY | 7 lots | 125 points",
+    ]
+    explicit_pack = {"applicable_products": ["IF"], "give_up_result": ["GU-CUSTOM"], "default": ["GU-DEF"]}
+
+    # Explicit pack_rules must respect authorized=False
+    unauth_rules, _, _ = resolve_pack_rules(pack_rules=explicit_pack, authorized=False)
+    assert unauth_rules is None
+
+    # coverage="denied" WITHOUT pack_rules or pack_digest must still stop built-in IF contract derivation
+    denied_ctx = _make_context(if_lines, coverage="denied")
+    res_denied_no_pack = run_investigation(denied_ctx, arm="R-S")
+    assert _all_result_rule_ids(res_denied_no_pack) == []
+    assert not any(d.field == "lots" and d.difference == "+1" for d in res_denied_no_pack.discrepancies)
+
+    # All unreadable coverages must omit prompt rules and stop derivation + citations
+    for bad_cov in ("denied", "changed", "invalid", "timeout", "unavailable"):
+        bad_ctx = _make_context(if_lines, coverage=bad_cov)
+        assert rules_payload_for_arm("R-C", PACK_DIGEST, context=bad_ctx) == {}
+        assert rules_payload_for_arm("R-D", PACK_DIGEST, context=bad_ctx, target_product="IF") == {}
+
+        res_pack = run_investigation(bad_ctx, arm="R-S", pack_digest=PACK_DIGEST)
+        assert _all_result_rule_ids(res_pack) == []
+        assert not any(d.field == "lots" and d.difference == "+1" for d in res_pack.discrepancies)
+
+        res_explicit = run_investigation(bad_ctx, arm="R-S", pack_rules=explicit_pack)
+        assert _all_result_rule_ids(res_explicit) == []
+        assert not any(d.field == "lots" and d.difference == "+1" for d in res_explicit.discrepancies)
+
+    # Explicit pack_rules with default bucket must not leak onto CCD
+    ccd_ctx = _make_context(
+        [
+            "业务日 2026-09-11 HKT | CCD C21 revision 1 | 目标 IF-SEP",
+            "14:35 IF-SEP check #3 expected PROCESSING actual SUSPENDED",
+        ],
+        scenario="CCD explicit pack isolation",
+        ingested_at="2026-09-11T14:30:05Z",
+    )
+    res_ccd = run_investigation(ccd_ctx, arm="R-S", pack_rules=explicit_pack)
+    assert _all_result_rule_ids(res_ccd) == []
+    assert all(d.rule_ids == [] for d in res_ccd.discrepancies)
+
+
+def test_b6_o3_o4_revision_mismatch_defense_and_gap_conflict_rule_citations():
+    """B6 defense-in-depth + O3 + O4:
+    - A rev 3 readback with a rev 2 decision receipt MUST NOT bind via result_revision_of;
+      emits unbound_result(REVISION_MISMATCH) carrying GU2R-04 on IF (and [] on FX).
+    - O3: Unbound result row gap carries GU2R-04 when in-scope IF.
+    - O4: Readback 6 vs assertion actual 7 conflict carries GU2R-06 alongside GU2R-04/05 on IF
+      (and [] on FX)."""
+    # B6 + O3 on IF
+    rev_mismatch_if = [
+        "业务日 2026-09-11，IF 合约 SIM-IF，合约到期日 2026-10-29。",
+        "08:02 返回 clearing trades\n" + HEADER + "\nT17   | L   | 1   | A       | SIM-IF | BUY  | 6    | 125",
+        '08:05 Give-Up request {"request":"G1","trade":"T17","leg":"L","rev":1,"from":"A","to":"B"}',
+        '09:12 Decision receipt {"request":"G1","receiver":"B","status":"ACCEPTED","rev":2}',
+        "10:10 查询 G1 结果，返回 1 行，来源 T17/L rev 1，结果 T17/L rev 3。\n"
+        "        account B | series SIM-IF | BUY | 7 lots | 125 points",
+    ]
+    res_b6_if = run_investigation(_make_context(rev_mismatch_if), arm="R-S", pack_digest=PACK_DIGEST)
+    assert res_b6_if.outcome == "EVIDENCE_GAP"
+    assert not any(d.field == "lots" and d.difference == "+1" for d in res_b6_if.discrepancies)
+    gap_b6 = [g for g in res_b6_if.gaps if g.kind == "unbound_result" and g.reason == "REVISION_MISMATCH"][0]
+    assert "GU2R-04" in gap_b6.rule_ids
+
+    # O3: Unbound result row gap on IF carries GU2R-04
+    unbound_if = [
+        "业务日 2026-09-11，IF 合约 SIM-IF，合约到期日 2026-10-29。",
+        "08:02 返回 clearing trades\n" + HEADER + "\nT17   | L   | 1   | A       | SIM-IF | BUY  | 6    | 125",
+        '08:05 Give-Up request {"request":"G1","trade":"T17","leg":"L","rev":1,"from":"A","to":"B"}',
+        '09:12 Decision receipt {"request":"G1","receiver":"B","status":"ACCEPTED"}',
+        "10:10 查询结果，返回 1 行，结果 T17/L rev 2。\n"
+        "        account B | series SIM-IF | BUY | 7 lots | 125 points",
+    ]
+    res_unbound = run_investigation(_make_context(unbound_if), arm="R-S", pack_digest=PACK_DIGEST)
+    unbound_gaps = [g for g in res_unbound.gaps if g.kind == "unbound_result" and g.reason == "UNBOUND_RESULT_ROW"]
+    assert unbound_gaps and "GU2R-04" in unbound_gaps[0].rule_ids
+
+    # O4: Readback 6 vs assertion actual 7 conflict carries GU2R-06 on IF, [] on FX
+    conflict_if = [
+        "业务日 2026-09-11，IF 合约 SIM-IF，合约到期日 2026-10-29。",
+        "08:02 返回 clearing trades\n" + HEADER + "\nT17   | L   | 1   | A       | SIM-IF | BUY  | 6    | 125",
+        '08:05 Give-Up request {"request":"G1","trade":"T17","leg":"L","rev":1,"from":"A","to":"B"}',
+        '09:12 Decision receipt {"request":"G1","receiver":"B","status":"ACCEPTED"}',
+        "10:10 查询 G1 结果，返回 1 行，来源 T17/L rev 1，结果 T17/L rev 2。\n"
+        "        account B | series SIM-IF | BUY | 6 lots | 125 points",
+        "10:11 核对 T17/L rev 2，数量应为 6 手，实测 7 手。",
+    ]
+    res_conf_if = run_investigation(_make_context(conflict_if), arm="R-S", pack_digest=PACK_DIGEST)
+    conf_disc_if = [d for d in res_conf_if.discrepancies if d.field == "lots" and d.status == "conflict"][0]
+    assert "GU2R-06" in conf_disc_if.rule_ids
+    assert "GU2R-04" in conf_disc_if.rule_ids
+
+    conflict_fx = [
+        "业务日 2026-09-11，FX 合约 SIM-FX，合约到期日 2026-12-18。",
+        "08:02 返回 clearing trades\n" + HEADER + "\nT88   | L   | 1   | A       | SIM-FX | BUY  | 10   | 7.25",
+        '08:05 Give-Up request {"request":"G8","trade":"T88","leg":"L","rev":1,"from":"A","to":"B"}',
+        '09:12 Decision receipt {"request":"G8","receiver":"B","status":"ACCEPTED"}',
+        "10:10 查询 G8 结果，返回 1 行，来源 T88/L rev 1，结果 T88/L rev 2。\n"
+        "        account B | series SIM-FX | BUY | 10 lots | 7.25 points",
+        "10:11 核对 T88/L rev 2，数量应为 10 手，实测 12 手。",
+    ]
+    res_conf_fx = run_investigation(_make_context(conflict_fx), arm="R-S", pack_digest=PACK_DIGEST)
+    conf_disc_fx = [d for d in res_conf_fx.discrepancies if d.field == "lots" and d.status == "conflict"][0]
+    assert conf_disc_fx.rule_ids == []
+    assert _all_result_rule_ids(res_conf_fx) == []
+
