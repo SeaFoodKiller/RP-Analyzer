@@ -133,24 +133,50 @@ _EN_SOURCE_RESULT_RE = re.compile(
     re.I,
 )
 _ROW_COUNT_RE = re.compile(r"(?:(?:返回|returned)\s*(\d+)\s*(?:行|rows?|\(s\))|\brows\s*=\s*(\d+))", re.I)
+_EN_ASSERT_FIELD_PAT = r"lots?|quantity|qty|price|account|series|side|status"
+_ZH_ASSERT_FIELD_PAT = r"数量|手数|价格|账户|合约|方向|状态"
+_ASSERT_FIELD_ALIAS_MAP: dict[str, str] = {
+    "数量": "lots",
+    "手数": "lots",
+    "价格": "price",
+    "账户": "account",
+    "合约": "series",
+    "方向": "side",
+    "状态": "status",
+    "lot": "lots",
+    "lots": "lots",
+    "quantity": "lots",
+    "qty": "lots",
+    "price": "price",
+    "account": "account",
+    "series": "series",
+    "side": "side",
+    "status": "status",
+}
 _EXP_ACT_EN_RE = re.compile(
-    rf"expected\s*(?:[:：=]\s*|\s+)([A-Za-z0-9_+-]+(?:\.[0-9]+)?)(?:\s*({_ALL_UNITS_PAT}))?"
+    rf"(?:\b(?P<field_before>{_EN_ASSERT_FIELD_PAT})\s+)?"
+    rf"\bexpected(?:\s+(?P<field_after>{_EN_ASSERT_FIELD_PAT}))?\s*(?:[:：=]\s*|\s+)(?P<exp_val>[A-Za-z0-9_+-]+(?:\.[0-9]+)?)(?:\s*(?P<exp_unit>{_ALL_UNITS_PAT}))?"
     r"(?:\s*(?:\([^)]*(?:\([^)]*\)[^)]*)*\)|（[^）]*）))?"
-    rf"\s*[,;，；、|]?\s*(?:actual|observed)\s*(?:[:：=]\s*|\s+)([A-Za-z0-9_+-]+(?:\.[0-9]+)?)(?:\s*({_ALL_UNITS_PAT}))?",
+    rf"\s*[,;，；、|]?\s*(?:actual|observed)\s*(?:[:：=]\s*|\s+)(?P<act_val>[A-Za-z0-9_+-]+(?:\.[0-9]+)?)(?:\s*(?P<act_unit>{_ALL_UNITS_PAT}))?",
     re.I,
 )
 _EXP_ACT_ZH_RE = re.compile(
-    rf"(数量|价格|账户|合约|方向|状态)?\s*(?:应为|预期(?:为)?)\s*[:：=]?\s*([A-Za-z0-9_+-]+(?:\.[0-9]+)?)\s*({_ALL_UNITS_PAT})?"
+    rf"(?:(?P<field_before>{_ZH_ASSERT_FIELD_PAT})\s*(?:应为|预期(?:为)?)|"
+    rf"(?:应为|预期(?:\s*(?P<field_after>{_ZH_ASSERT_FIELD_PAT}))?(?:为)?))"
+    rf"\s*[:：=]?\s*(?P<exp_val>[A-Za-z0-9_+-]+(?:\.[0-9]+)?)\s*(?P<exp_unit>{_ALL_UNITS_PAT})?"
     r"(?:\s*(?:\([^)]*(?:\([^)]*\)[^)]*)*\)|（[^）]*）))?"
-    rf"\s*[,;，；、|]?\s*(?:实测|实际(?:为)?)\s*[:：=]?\s*([A-Za-z0-9_+-]+(?:\.[0-9]+)?)\s*({_ALL_UNITS_PAT})?",
+    rf"\s*[,;，；、|]?\s*(?:实测|实际(?:为)?)\s*[:：=]?\s*(?P<act_val>[A-Za-z0-9_+-]+(?:\.[0-9]+)?)\s*(?P<act_unit>{_ALL_UNITS_PAT})?",
     re.I,
 )
 _EXP_ONLY_EN_RE = re.compile(
-    rf"expected\s*(?:[:：=]\s*|\s+)([A-Za-z0-9_+-]+(?:\.[0-9]+)?)(?:\s*({_ALL_UNITS_PAT}))?",
+    rf"(?:\b(?P<field_before>{_EN_ASSERT_FIELD_PAT})\s+)?"
+    rf"\bexpected(?:\s+(?P<field_after>{_EN_ASSERT_FIELD_PAT}))?\s*(?:[:：=]\s*|\s+)(?P<exp_val>[A-Za-z0-9_+-]+(?:\.[0-9]+)?)(?:\s*(?P<exp_unit>{_ALL_UNITS_PAT}))?",
     re.I,
 )
 _EXP_ONLY_ZH_RE = re.compile(
-    rf"(数量|价格|账户|合约|方向|状态)?\s*(?:应为|预期(?:为)?)\s*[:：=]?\s*([A-Za-z0-9_+-]+(?:\.[0-9]+)?)\s*({_ALL_UNITS_PAT})?",
+    rf"(?:(?P<field_before>{_ZH_ASSERT_FIELD_PAT})\s*(?:应为|预期(?:为)?)|"
+    rf"(?:应为|预期(?:\s*(?P<field_after>{_ZH_ASSERT_FIELD_PAT}))?(?:为)?))"
+    rf"\s*[:：=]?\s*(?P<exp_val>[A-Za-z0-9_+-]+(?:\.[0-9]+)?)\s*(?P<exp_unit>{_ALL_UNITS_PAT})?",
     re.I,
 )
 _PLAN_PREFIX_RE = re.compile(r"^\s*(?:plan\s*:|计划\s*[:：]|todo\s*:|下一步计划\s*[:：])", re.I)
@@ -166,8 +192,19 @@ _OPENING_ROLLOVER_RE = re.compile(
     re.I,
 )
 _EXP_ORIGIN_RE = re.compile(
-    r"(?:预期(数量|价格|值)?\s*(?:来源|取自|取|源自|来自)(?:该行|原腿)?|expected\s+(quantity|lots|price)?\s*from)"
-    rf"[^\n。.;；]*?(?<![A-Za-z0-9_:])([+-]?\d+(?:\.\d+)?)\s*({_ALL_UNITS_PAT})(?![A-Za-z0-9_])",
+    r"(?:"
+    r"预期(?P<zh_field>数量|手数|价格|值)?\s*(?:(?:来源|取自|取|源自|来自)(?:该行|原腿|选中腿|该原腿)?|按(?:该)?(?:原腿|选中腿))"
+    r"|expected\s+(?:(?P<en_field>quantity|qty|lots?|price)\s+)?(?:from|derived\s+from|based\s+on|taken\s+from)"
+    r")"
+    rf"[^\n。.;；]*?(?<![A-Za-z0-9_:])(?P<val>[+-]?\d+(?:\.\d+)?)\s*(?P<unit>{_ALL_UNITS_PAT})(?![A-Za-z0-9_])",
+    re.I,
+)
+_EXP_ORIGIN_PARAM_RE = re.compile(
+    r"(?:"
+    r"来源\s*[:：]\s*(?:原腿|选中腿|测试|配置|用例|参数(?:表|项|配置)?|source|test|config|param(?:eter)?)"
+    r"|(?:(?:核对|测试|用例)?(?:参数|配置)表.{0,16}设定预期)"
+    r"|(?:\b(?:test\s+config(?:uration)?|param(?:eter)?)(?:\s+table)?\s+sets?\s+expected\b)"
+    r")",
     re.I,
 )
 _MISSING_CELL_TOKENS = frozenset({"", "-", "—", "n/a", "null", "none"})
@@ -438,6 +475,11 @@ def _update_scope_dates_and_header(line: _LineSlice, state: _ExtractionState) ->
 def _is_opening_rollover_line(text: str) -> bool:
     """Detect start-of-day / day-rollover bookkeeping lines that must never become readbacks."""
     return bool(_OPENING_ROLLOVER_RE.search(text))
+
+
+def _is_expectation_origin_line(text: str) -> bool:
+    """Detect lines explicitly stating expectation derivation or parameter-table origin (not assertions)."""
+    return bool(_EXP_ORIGIN_RE.search(text) or _EXP_ORIGIN_PARAM_RE.search(text))
 
 
 def _extract_request_id(text: str) -> str | None:
@@ -774,7 +816,7 @@ def _try_parse_ccd_segment(
 
     # CCD assertion: `expected X actual Y`
     if am := _EXP_ACT_EN_RE.search(segment):
-        exp_val, act_val = am.group(1).upper(), am.group(3).upper()
+        exp_val, act_val = am.group("exp_val").upper(), am.group("act_val").upper()
         if exp_val in _BATCH_STATUS_WORDS or act_val in _BATCH_STATUS_WORDS:
             fields = [
                 FieldObservation(name="status", value=exp_val, role="expected", evidence=[span]),
@@ -1273,11 +1315,14 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
         return
 
     # 11. Explicit Assertion (`expected ... actual ...`, `核对 ... 应为 ... 实测 ...`, or expected-only assertion)
-    has_exp_act = bool(_EXP_ACT_EN_RE.search(text) or _EXP_ACT_ZH_RE.search(text))
+    en_exp_act_matches = list(_EXP_ACT_EN_RE.finditer(text))
+    zh_exp_act_matches = list(_EXP_ACT_ZH_RE.finditer(text))
+    has_exp_act = bool(en_exp_act_matches or zh_exp_act_matches)
     has_exp_only = (
         not has_exp_act
-        and not _EXP_ORIGIN_RE.search(text)
-        and not re.search(r"(?:^|\s)(?:Selected|选中)\b", text, re.I)
+        and not _is_expectation_origin_line(text)
+        and not re.search(r"(?:^|\s)(?:Selected\b|选中|选取)", text, re.I)
+        and not re.search(r"参数表|设定预期", text, re.I)
         and (line.kind == "assertion" or bool(re.search(r"核对|\b(?:assertion|verification|check\s+(?:failed|passed))\b", text, re.I)))
         and bool(_EXP_ONLY_EN_RE.search(text) or _EXP_ONLY_ZH_RE.search(text))
     )
@@ -1298,31 +1343,85 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
                 obj_ids["series"] = sm.group(1)
 
         fields: list[FieldObservation] = []
-        zh_map = {"数量": "lots", "价格": "price", "账户": "account", "合约": "series", "方向": "side", "状态": "status"}
-        if em := _EXP_ACT_EN_RE.search(text):
-            exp_val, exp_unit, act_val, act_unit = em.group(1), em.group(2), em.group(3), em.group(4)
-            field_name = _infer_assertion_field_name(text, exp_val, act_val, exp_unit or act_unit)
-            fields.append(FieldObservation(name=field_name, value=exp_val, unit=exp_unit, role="expected", evidence=[span]))
-            fields.append(FieldObservation(name=field_name, value=act_val, unit=act_unit, role="actual", evidence=[span]))
-        elif zm := _EXP_ACT_ZH_RE.search(text):
-            zh_field, exp_val, exp_unit, act_val, act_unit = (
-                zm.group(1),
-                zm.group(2),
-                zm.group(3),
-                zm.group(4),
-                zm.group(5),
+        if en_exp_act_matches or zh_exp_act_matches:
+            ordered_matches = sorted(
+                [*en_exp_act_matches, *zh_exp_act_matches],
+                key=lambda m: (m.start(), m.end()),
             )
-            field_name = zh_map.get(zh_field or "", _infer_assertion_field_name(text, exp_val, act_val, exp_unit or act_unit))
-            fields.append(FieldObservation(name=field_name, value=exp_val, unit=exp_unit, role="expected", evidence=[span]))
-            fields.append(FieldObservation(name=field_name, value=act_val, unit=act_unit, role="actual", evidence=[span]))
-        elif eo_en := _EXP_ONLY_EN_RE.search(text):
-            exp_val, exp_unit = eo_en.group(1), eo_en.group(2)
-            field_name = _infer_assertion_field_name(text, exp_val, "", exp_unit)
-            fields.append(FieldObservation(name=field_name, value=exp_val, unit=exp_unit, role="expected", evidence=[span]))
-        elif eo_zh := _EXP_ONLY_ZH_RE.search(text):
-            zh_field, exp_val, exp_unit = eo_zh.group(1), eo_zh.group(2), eo_zh.group(3)
-            field_name = zh_map.get(zh_field or "", _infer_assertion_field_name(text, exp_val, "", exp_unit))
-            fields.append(FieldObservation(name=field_name, value=exp_val, unit=exp_unit, role="expected", evidence=[span]))
+            multi_clause = len(ordered_matches) > 1
+            seen_field_roles: set[tuple[str, str, str]] = set()
+            for m in ordered_matches:
+                raw_hint = m.group("field_before") or m.group("field_after") or ""
+                exp_val = m.group("exp_val")
+                exp_unit = m.group("exp_unit")
+                act_val = m.group("act_val")
+                act_unit = m.group("act_unit")
+                clause_text = m.group(0) if multi_clause else text
+                field_name = _ASSERT_FIELD_ALIAS_MAP.get(
+                    raw_hint.casefold(),
+                    _infer_assertion_field_name(clause_text, exp_val, act_val, exp_unit or act_unit),
+                )
+                clause_span = (
+                    SpanRef(ref=line.ref, start=line.start + m.start(), end=line.start + m.end())
+                    if multi_clause
+                    else span
+                )
+                exp_key = (field_name, "expected", exp_val)
+                if exp_key not in seen_field_roles:
+                    seen_field_roles.add(exp_key)
+                    fields.append(
+                        FieldObservation(
+                            name=field_name,
+                            value=exp_val,
+                            unit=exp_unit,
+                            role="expected",
+                            evidence=[clause_span],
+                        )
+                    )
+                act_key = (field_name, "actual", act_val)
+                if act_key not in seen_field_roles:
+                    seen_field_roles.add(act_key)
+                    fields.append(
+                        FieldObservation(
+                            name=field_name,
+                            value=act_val,
+                            unit=act_unit,
+                            role="actual",
+                            evidence=[clause_span],
+                        )
+                    )
+        else:
+            eo_matches = sorted(
+                [*_EXP_ONLY_EN_RE.finditer(text), *_EXP_ONLY_ZH_RE.finditer(text)],
+                key=lambda m: (m.start(), m.end()),
+            )
+            multi_eo = len(eo_matches) > 1
+            seen_eo: set[tuple[str, str]] = set()
+            for m in eo_matches:
+                raw_hint = m.group("field_before") or m.group("field_after") or ""
+                exp_val = m.group("exp_val")
+                exp_unit = m.group("exp_unit")
+                clause_text = m.group(0) if multi_eo else text
+                field_name = _ASSERT_FIELD_ALIAS_MAP.get(
+                    raw_hint.casefold(),
+                    _infer_assertion_field_name(clause_text, exp_val, "", exp_unit),
+                )
+                clause_span = (
+                    SpanRef(ref=line.ref, start=line.start + m.start(), end=line.start + m.end())
+                    if multi_eo
+                    else span
+                )
+                if (field_name, exp_val) not in seen_eo:
+                    seen_eo.add((field_name, exp_val))
+                    fields.append(
+                        FieldObservation(
+                            name=field_name,
+                            value=exp_val,
+                            unit=exp_unit,
+                            role="expected",
+                            evidence=[clause_span],
+                        )
+                    )
         if fields:
             state.events.append(
                 ProposedEvent(
@@ -1445,8 +1544,8 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
         if has_req_details:
             return
 
-    # 13. Explicit Selection (`选中 T17/L 第 1 版，由 A 整腿转给 B。预期数量取该行 6 手。` / `Selected CT1 leg M6:B:1 ...`)
-    if re.search(r"(?:^|\s)(?:Selected|选中)\b", text, re.I):
+    # 13. Explicit Selection (`选中 T17/L 第 1 版...` / `选取原腿 T17/L 第 1 版...` / `Selected CT1 leg M6:B:1 ...`)
+    if re.search(r"(?:^|\s)(?:Selected\b|选中|选取)", text, re.I):
         obj_ids, rev = _extract_trade_leg_rev(text)
         frm, to = _extract_from_to(text)
         if frm and to:
@@ -1456,9 +1555,9 @@ def _parse_explicit_line(line: _LineSlice, state: _ExtractionState) -> None:
         obj_ids.update({k: v for k, v in inline_ids.items() if k not in obj_ids})
         fields = list(inline_fields)
         if eom := _EXP_ORIGIN_RE.search(text):
-            eo_hint = (eom.group(1) or eom.group(2) or "").lower()
-            eo_val = eom.group(3)
-            eo_unit = eom.group(4) or "lots"
+            eo_hint = (eom.group("zh_field") or eom.group("en_field") or "").lower()
+            eo_val = eom.group("val")
+            eo_unit = eom.group("unit") or "lots"
             eo_field = (
                 "price"
                 if eo_hint in ("price", "价格") or re.fullmatch(_PRICE_UNITS_PAT, eo_unit, re.I)
