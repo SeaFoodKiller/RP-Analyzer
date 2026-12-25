@@ -274,16 +274,39 @@ _UNIT_TOKENS_PAT = r"lots?|手|张|contracts?|份|points?|pts?|点|USD|HKD|CNY|C
 _VALUE_TOKEN_PAT = r"[A-Za-z0-9_+-]+(?:\.[0-9]+)?"
 _LEG_TOKEN_PAT = r"[A-Z][A-Z0-9_-]*\d+(?::[A-Z0-9]+(?::\d+)?|/[A-Za-z0-9]+)"
 
+_EN_ASSERT_FIELD_PAT = r"lots?|quantity|qty|price|account|series|side|status"
+_ZH_ASSERT_FIELD_PAT = r"数量|手数|价格|账户|合约|方向|状态"
+_ASSERT_FIELD_ALIAS_MAP: dict[str, str] = {
+    "lot": "lots",
+    "lots": "lots",
+    "quantity": "lots",
+    "qty": "lots",
+    "数量": "lots",
+    "手数": "lots",
+    "price": "price",
+    "价格": "price",
+    "account": "account",
+    "账户": "account",
+    "series": "series",
+    "合约": "series",
+    "side": "side",
+    "方向": "side",
+    "status": "status",
+    "状态": "status",
+}
 _EXP_ACT_EN_RE = re.compile(
-    rf"expected\s*(?:[:：=]\s*|\s+)({_VALUE_TOKEN_PAT})(?:\s*({_UNIT_TOKENS_PAT}))?"
+    rf"(?:\b(?P<field_before>{_EN_ASSERT_FIELD_PAT})\s+)?"
+    rf"\bexpected(?:\s+(?P<field_after>{_EN_ASSERT_FIELD_PAT}))?\s*(?:[:：=]\s*|\s+)(?P<exp_val>{_VALUE_TOKEN_PAT})(?:\s*(?P<exp_unit>{_UNIT_TOKENS_PAT}))?"
     r"(?:\s*(?:\([^)]*(?:\([^)]*\)[^)]*)*\)|（[^）]*）))?"
-    rf"\s*[,;，；、|]?\s*(?:actual|observed)\s*(?:[:：=]\s*|\s+)({_VALUE_TOKEN_PAT})(?:\s*({_UNIT_TOKENS_PAT}))?",
+    rf"\s*[,;，；、|]?\s*(?:actual|observed)\s*(?:[:：=]\s*|\s+)(?P<act_val>{_VALUE_TOKEN_PAT})(?:\s*(?P<act_unit>{_UNIT_TOKENS_PAT}))?",
     re.I,
 )
 _EXP_ACT_ZH_RE = re.compile(
-    rf"(?:应为|预期(?:为)?)\s*[:：=]?\s*({_VALUE_TOKEN_PAT})\s*({_UNIT_TOKENS_PAT})?"
+    rf"(?:(?P<field_before>{_ZH_ASSERT_FIELD_PAT})\s*(?:应为|预期(?:为)?)|"
+    rf"(?:应为|预期(?:\s*(?P<field_after>{_ZH_ASSERT_FIELD_PAT}))?(?:为)?))"
+    rf"\s*[:：=]?\s*(?P<exp_val>{_VALUE_TOKEN_PAT})\s*(?P<exp_unit>{_UNIT_TOKENS_PAT})?"
     r"(?:\s*(?:\([^)]*(?:\([^)]*\)[^)]*)*\)|（[^）]*）))?"
-    rf"\s*[,;，；、|]?\s*(?:实测|实际(?:为)?)\s*[:：=]?\s*({_VALUE_TOKEN_PAT})\s*({_UNIT_TOKENS_PAT})?",
+    rf"\s*[,;，；、|]?\s*(?:实测|实际(?:为)?)\s*[:：=]?\s*(?P<act_val>{_VALUE_TOKEN_PAT})\s*(?P<act_unit>{_UNIT_TOKENS_PAT})?",
     re.I,
 )
 _OPENING_ROLLOVER_RE = re.compile(
@@ -316,11 +339,12 @@ _NON_REQUEST_ACTION_CUE_RE = re.compile(
 )
 _EXPLICIT_EXPECTATION_ORIGIN_RE = re.compile(
     r"(?:"
-    r"(?:预期(?:数量|价格|账户|合约|方向|状态|值)?\s*(?:来源|取自|取该行|源自|来自|由.{0,12}(?:推导|计算|生成)))"
-    r"|(?:来源\s*[:：]\s*(?:原腿|选中腿|测试|配置|用例|source|test|config))"
-    r"|(?:\bexpected(?:\s+(?:lots?|quantity|price|account|series|side|status|value))?\s+(?:from|derived\s+from|based\s+on|taken\s+from|source)\b)"
-    r"|(?:\b(?:from|origin\s*[:：=])\s*(?:source\s+leg|test\s+(?:case|config(?:uration)?)|selected\s+leg|novation))"
-    r"|(?:\btest\s+config(?:uration)?(?:\s+table)?\s+sets?\s+expected\b)"
+    r"(?:预期(?:数量|手数|价格|账户|合约|方向|状态|值)?\s*(?:来源|取自|取(?:该行|原腿|选中腿|该原腿)|按(?:该)?(?:原腿|选中腿)|源自|来自|由.{0,12}(?:推导|计算|生成)))"
+    r"|(?:来源\s*[:：]\s*(?:原腿|选中腿|测试|配置|用例|参数(?:表|项|配置)?|source|test|config|param(?:eter)?))"
+    r"|(?:(?:核对|测试|用例)?(?:参数|配置)表.{0,16}设定预期)"
+    r"|(?:\bexpected(?:\s+(?:lots?|quantity|qty|price|account|series|side|status|value))?\s+(?:from|derived\s+from|based\s+on|taken\s+from|source)\b)"
+    r"|(?:\b(?:from|origin\s*[:：=])\s*(?:source\s+leg|test\s+(?:case|config(?:uration)?|param(?:eter)?)|selected\s+leg|novation|param(?:eter)?(?:\s+table|\s+item)?))"
+    r"|(?:\b(?:test\s+config(?:uration)?|param(?:eter)?)(?:\s+table)?\s+sets?\s+expected\b)"
     r")",
     re.I,
 )
@@ -516,6 +540,17 @@ def _is_assertion_only_text(text: str) -> bool:
     if _RESULT_QUERY_CUE_RE.search(text):
         return False
     return bool(_EXP_ACT_EN_RE.search(text) or _EXP_ACT_ZH_RE.search(text) or _ASSERTION_CUE_RE.search(text))
+
+
+def _extract_assertion_pairs(text: str) -> list[tuple[str | None, str, str]]:
+    """Extract all ``(canonical_field_hint, expected_token, actual_token)`` pairs from assertion text."""
+    pairs: list[tuple[str | None, str, str]] = []
+    for pattern in (_EXP_ACT_EN_RE, _EXP_ACT_ZH_RE):
+        for match in pattern.finditer(text):
+            raw_hint = match.group("field_before") or match.group("field_after")
+            hint = _ASSERT_FIELD_ALIAS_MAP.get(raw_hint.casefold()) if raw_hint else None
+            pairs.append((hint, match.group("exp_val"), match.group("act_val")))
+    return pairs
 
 
 def _is_request_registration_span(text: str) -> bool:
@@ -1003,20 +1038,26 @@ def _verify_field_observation(
             return False, "UNGROUNDED_EXPECTATION_ORIGIN"
 
     if obs.role in ("expected", "actual"):
-        exp_token: str | None = None
-        act_token: str | None = None
-        if em := _EXP_ACT_EN_RE.search(text):
-            exp_token, act_token = em.group(1), em.group(3)
-        elif zm := _EXP_ACT_ZH_RE.search(text):
-            exp_token, act_token = zm.group(1), zm.group(3)
-        if exp_token is not None and act_token is not None:
-            target_tok = exp_token if obs.role == "expected" else act_token
+        pairs = _extract_assertion_pairs(text)
+        if pairs:
+            typed_pairs = [p for p in pairs if p[0] == canon_name]
+            untyped_pairs = [p for p in pairs if p[0] is None]
+            candidate_pairs = typed_pairs if typed_pairs else untyped_pairs
+            if not candidate_pairs:
+                return False, "UNGROUNDED_VALUE"
             obs_dec = parse_decimal(raw_val)
-            tok_dec = parse_decimal(target_tok)
-            if obs_dec is not None and tok_dec is not None:
-                if obs_dec != tok_dec:
-                    return False, "UNGROUNDED_VALUE"
-            elif raw_val.casefold() != target_tok.casefold():
+            matched_role_value = False
+            for _hint, exp_token, act_token in candidate_pairs:
+                target_tok = exp_token if obs.role == "expected" else act_token
+                tok_dec = parse_decimal(target_tok)
+                if obs_dec is not None and tok_dec is not None:
+                    if obs_dec == tok_dec:
+                        matched_role_value = True
+                        break
+                elif raw_val.casefold() == target_tok.casefold():
+                    matched_role_value = True
+                    break
+            if not matched_role_value:
                 return False, "UNGROUNDED_VALUE"
         elif obs.role == "expected":
             if not re.search(r"expected|预期|应为|期望|expect", text, re.I) and not (

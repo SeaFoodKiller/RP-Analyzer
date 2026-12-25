@@ -167,7 +167,44 @@ def withdraw_denied_owners(
     )
 
 
-def _render_discrepancy_summary(disc: Discrepancy) -> str:
+def _observed_value_label(
+    disc: Discrepancy,
+    facts: list[VerifiedFact] | None = None,
+) -> str:
+    """Distinguish acknowledgement / decision receipt from independent query readbacks.
+
+    An acknowledgement (e.g. ``Submit accepted for processing, PENDING``) is NEVER an
+    independent query readback (GU2R-01 / T2-03), whereas result readbacks and
+    end-of-day expiry queries keep ``独立查询读回``.
+    """
+    if disc.field == "status":
+        role_hints = {sp.role_hint for sp in disc.evidence if sp.role_hint}
+        if "acknowledgement" in role_hints:
+            return "受理响应状态"
+        if "decision_receipt" in role_hints:
+            return "接收回执状态"
+        if "expiry_query" in role_hints:
+            return "独立查询读回"
+        if facts:
+            disc_coords = {(sp.ref, sp.start, sp.end) for sp in disc.evidence}
+            matched_kinds = {
+                f.kind
+                for f in facts
+                if f.status in ("accepted", "local_only")
+                and any((sp.ref, sp.start, sp.end) in disc_coords for sp in f.evidence)
+            }
+            if "acknowledgement" in matched_kinds and not (matched_kinds & {"readback", "expiry", "decision"}):
+                return "受理响应状态"
+            if "decision" in matched_kinds and not (matched_kinds & {"readback", "expiry"}):
+                return "接收回执状态"
+    return "独立查询读回"
+
+
+def _render_discrepancy_summary(
+    disc: Discrepancy,
+    *,
+    facts: list[VerifiedFact] | None = None,
+) -> str:
     field_zh = _FIELD_ZH.get(disc.field, disc.field)
     unit_suffix = f" {disc.unit}" if disc.unit else ""
 
@@ -175,7 +212,8 @@ def _render_discrepancy_summary(disc: Discrepancy) -> str:
         header = f"目标 {disc.target_object} {field_zh}差异："
         parts: list[str] = []
         if disc.readback_value is not None:
-            parts.append(f"独立查询读回 {disc.readback_value}{unit_suffix}")
+            obs_label = _observed_value_label(disc, facts=facts)
+            parts.append(f"{obs_label} {disc.readback_value}{unit_suffix}")
         if disc.expected_value is not None:
             if disc.expected_origin and disc.expected_origin.startswith("适用合同推导"):
                 parts.append(f"适用合同预期 {disc.expected_value}{unit_suffix}（{disc.expected_origin}）")
@@ -241,9 +279,14 @@ def _render_discrepancy_summary(disc: Discrepancy) -> str:
     if disc.status == "conflict":
         rb_txt = disc.readback_value if disc.readback_value is not None else "?"
         act_txt = disc.assertion_actual if disc.assertion_actual is not None else "?"
+        src_label = (
+            "接收回执"
+            if disc.field == "status" and any(sp.role_hint == "decision_receipt" for sp in disc.evidence)
+            else "独立读回"
+        )
         return _clamp_summary(
             f"目标 {disc.target_object} {field_zh}存在冲突："
-            f"独立读回 {rb_txt} 与断言/另一读回 {act_txt} 不一致，"
+            f"{src_label} {rb_txt} 与断言/另一读回 {act_txt} 不一致，"
             "已撤回单一差值结论。"
         )
 
@@ -389,14 +432,29 @@ def project_to_business(
             disc.evidence, ref_map, disc.rule_ids, pack_version=pack_version, pack_digest=pack_digest
         )
         kind = "discrepancy" if disc.status == "mismatch" else disc.status
-        add_fact_claim(kind, _render_discrepancy_summary(disc), refs, prefix="disc")
+        add_fact_claim(
+            kind,
+            _render_discrepancy_summary(disc, facts=result.facts),
+            refs,
+            prefix="disc",
+        )
 
-    # 2. Explicit conflicts
+    # 2. Explicit conflicts (deduplicate deterministic + model agreement on the same
+    # physical conflict while preserving the full union of evidence and rule refs)
+    seen_conflict_claims: dict[str, dict[str, Any]] = {}
     for conflict in result.conflicts:
         refs = _format_evidence_refs(
             conflict.evidence, ref_map, conflict.rule_ids, pack_version=pack_version, pack_digest=pack_digest
         )
-        add_fact_claim("conflict", _render_conflict_summary(conflict), refs, prefix="conflict")
+        if not refs:
+            continue
+        summary = _clamp_summary(_render_conflict_summary(conflict))
+        existing = seen_conflict_claims.get(summary)
+        if existing is not None:
+            existing["evidence_refs"] = list(dict.fromkeys([*existing["evidence_refs"], *refs]))
+            continue
+        add_fact_claim("conflict", summary, refs, prefix="conflict")
+        seen_conflict_claims[summary] = fact_claims[-1]
 
     # 3. Accepted & local_only verified facts (preserving subject, time, revision, dates, check_number)
     for fact in result.facts:
@@ -483,9 +541,13 @@ def format_qa_summary(result: InvestigationResult) -> str:
     if result.first_visible_discrepancy:
         lines.append(f"首个可见差异：{result.first_visible_discrepancy}")
     for disc in result.discrepancies:
-        lines.append(f"- {_render_discrepancy_summary(disc)}")
+        lines.append(f"- {_render_discrepancy_summary(disc, facts=result.facts)}")
+    seen_conf_lines: set[str] = set()
     for conf in result.conflicts:
-        lines.append(f"- [冲突] {_render_conflict_summary(conf)}")
+        conf_line = f"- [冲突] {_render_conflict_summary(conf)}"
+        if conf_line not in seen_conf_lines:
+            seen_conf_lines.add(conf_line)
+            lines.append(conf_line)
     for gap in result.gaps:
         lines.append(f"- [缺口] {gap.detail}")
     for hyp in result.hypotheses:

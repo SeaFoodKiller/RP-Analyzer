@@ -930,6 +930,21 @@ def _annotate_terminal_conflicts(
     verified.conflicts = updated
 
 
+def _canonical_leg_key(trade: str | None, leg: str | None) -> str | None:
+    """Normalize split (trade='T17', leg='L') and composite (leg='T17/L') leg keys."""
+    if not leg:
+        return None
+    clean_leg = leg.strip()
+    clean_trade = (trade or "").strip()
+    if clean_trade and "/" not in clean_leg and ":" not in clean_leg:
+        return f"{clean_trade}/{clean_leg}"
+    return clean_leg
+
+
+def _with_role_hint(spans: list[SpanRef], role_hint: str) -> list[SpanRef]:
+    return [sp.model_copy(update={"role_hint": role_hint}) for sp in spans]
+
+
 def _check_request_status_assertions(
     *,
     req_id: str,
@@ -968,20 +983,23 @@ def _check_request_status_assertions(
 
         # Check independent observed status matching this assertion's lifecycle phase
         obs_val: str | None = None
+        obs_source: str | None = None
         obs_spans: list[SpanRef] = []
         first_vis: str | None = None
         applied_rules: list[str] = []
 
         if a_val == "EXPIRED" and exp_recs:
             obs_val = "EXPIRED"
-            obs_spans = list(exp_recs[0].event.evidence)
+            obs_source = "expiry"
+            obs_spans = _with_role_hint(list(exp_recs[0].event.evidence), "expiry_query")
             exp_time = exp_recs[0].event.event_time or ast_time
             first_vis = f"{exp_time} 收市过期查询 EXPIRED".strip()
             applied_rules = expiry_rules
         elif dec_recs:
             dec_status = _event_field_map(dec_recs[0]).get("status", (None, None, []))[0]
             if a_val and dec_status and a_val != dec_status and a_val != "PENDING":
-                merged_spans = list(dict.fromkeys([*dec_recs[0].event.evidence, *ast_spans]))[:16]
+                dec_spans = _with_role_hint(list(dec_recs[0].event.evidence), "decision_receipt")
+                merged_spans = list(dict.fromkeys([*dec_spans, *ast_spans]))[:16]
                 first_vis = f"{ast_time} 断言实际状态（{a_val}）与接收回执（{dec_status}）冲突".strip()
                 result.rule_ids_applied.extend(receipt_rules)
                 result.discrepancies.append(
@@ -1023,7 +1041,8 @@ def _check_request_status_assertions(
                 continue
             if dec_status and a_val == dec_status:
                 obs_val = dec_status
-                obs_spans = list(dec_recs[0].event.evidence)
+                obs_source = "decision"
+                obs_spans = _with_role_hint(list(dec_recs[0].event.evidence), "decision_receipt")
                 dec_time = dec_recs[0].event.event_time or ast_time
                 first_vis = f"{dec_time} 接收回执 {dec_status}".strip()
                 applied_rules = receipt_rules
@@ -1031,7 +1050,8 @@ def _check_request_status_assertions(
             ack_status = _event_field_map(ack_recs[0]).get("status", (None, None, []))[0]
             if ack_status == "PENDING":
                 obs_val = "PENDING"
-                obs_spans = list(ack_recs[0].event.evidence)
+                obs_source = "acknowledgement"
+                obs_spans = _with_role_hint(list(ack_recs[0].event.evidence), "acknowledgement")
                 first_vis = f"{ast_time} 状态核对（早先受理观察为 PENDING）".strip()
                 applied_rules = expiry_rules if exp_recs else receipt_rules
 
@@ -1056,6 +1076,28 @@ def _check_request_status_assertions(
             )
             if first_vis and result.first_visible_discrepancy is None:
                 result.first_visible_discrepancy = first_vis
+            if obs_source == "expiry":
+                result.next_checks.append(
+                    f"核对 {req_id} 收市前未获接收方确认的原因及状态预期来源（收市过期查询状态为 {obs_val}，测试预期 {e_val or '未明'}）。"
+                )
+            elif obs_source == "acknowledgement":
+                if exp_recs:
+                    time_note = f"在 {ast_time} " if ast_time else ""
+                    result.next_checks.append(
+                        f"核对 {req_id} {time_note}仍处于受理响应状态 {obs_val} 且收市后为 EXPIRED 的原因，确认接收方未在收市前完成确认及测试预期（{e_val or '未明'}）来源。"
+                    )
+                else:
+                    result.next_checks.append(
+                        f"核对 {req_id} 的接收方确认回执或收市过期查询记录（目前仅见受理响应状态 {obs_val}，测试预期 {e_val or '未明'}）。"
+                    )
+            elif obs_source == "decision":
+                result.next_checks.append(
+                    f"核对 {req_id} 接收方回执状态（{obs_val}）的决定原因及测试预期（{e_val or '未明'}）来源。"
+                )
+            else:
+                result.next_checks.append(
+                    f"核对 {req_id} 状态差异原因及测试预期来源（观察状态 {obs_val}，测试预期 {e_val or '未明'}）。"
+                )
         else:
             # No independent observation confirms assertion actual status -> assertion_only!
             first_vis = f"{ast_time} 仅见于测试断言（缺少独立状态回执）".strip()
@@ -1078,6 +1120,9 @@ def _check_request_status_assertions(
             )
             if result.first_visible_discrepancy is None:
                 result.first_visible_discrepancy = first_vis
+            result.next_checks.append(
+                f"对照独立回执或收市查询日志核实 {req_id} 的实际状态（断言记录预期 {e_val or '未明'}、实测 {a_val or '未明'}）。"
+            )
 
 
 def _run_give_up_checks(
@@ -1289,6 +1334,7 @@ def _run_give_up_checks(
         # was removed or unbound. Never guess across competing requests.
         req_trade = req_rec.event.object_ids.get("trade")
         req_leg = req_rec.event.object_ids.get("leg")
+        req_leg_key = _canonical_leg_key(req_trade, req_leg)
         all_req_ids = set(by_req_id)
         frag_texts_map = context.texts()
         for rec in verified.events.values():
@@ -1299,9 +1345,13 @@ def _run_give_up_checks(
             a_req = rec.event.object_ids.get("request_id")
             if a_req and a_req != req_id:
                 continue
+            rec_leg_key = _canonical_leg_key(
+                rec.event.object_ids.get("trade"),
+                rec.event.object_ids.get("leg"),
+            )
             if a_req == req_id:
                 ast_recs.append(rec)
-            elif not a_req and req_leg and rec.event.object_ids.get("leg") == req_leg and (
+            elif not a_req and req_leg_key and rec_leg_key == req_leg_key and (
                 not req_trade or not rec.event.object_ids.get("trade") or rec.event.object_ids.get("trade") == req_trade
             ):
                 ast_recs.append(rec)
