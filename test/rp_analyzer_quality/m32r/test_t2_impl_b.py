@@ -1086,3 +1086,323 @@ def test_b6_o3_o4_revision_mismatch_defense_and_gap_conflict_rule_citations():
     assert conf_disc_fx.rule_ids == []
     assert _all_result_rule_ids(res_conf_fx) == []
 
+
+# =====================================================================
+# Round 3 Independent Eval Phase 2 Fixes (D3, #27, #12, and D1 downstream)
+# =====================================================================
+
+
+def test_d3_acknowledgement_status_not_labeled_as_readback_and_emits_next_check():
+    """D3 + #27:
+    - A submit acknowledgement ('PENDING') MUST render as '受理响应状态 PENDING' (NOT
+      '独立查询读回 PENDING') and emit a concrete target-specific next_check citing G1.
+    - Paired counterexample (#27): an end-of-day expiry query ('EXPIRED') keeps
+      '独立查询读回 EXPIRED' and ALSO emits a concrete next_check citing G3.
+    - Decision receipt ('REJECTED') renders '接收回执状态 REJECTED' (not '独立查询读回')
+      with a concrete next_check; assertion-only status also emits a concrete next_check."""
+    # Case 1 (D3 / #30): D04 submit acknowledgement PENDING + closing EXPIRED
+    d04_lines = [
+        "业务日 2026-09-11 HKT | IF 成交转出 Trade Give-Up | 成交 M6",
+        "08:00 G1 leg M6:B:1 | A to B. Submit accepted for processing, PENDING.",
+        "15:30 G1 check failed — expected ACCEPTED, actual PENDING.",
+        "20:31 收市后 G1 的期末查询返回 EXPIRED。",
+        "20:32 收市后 G1 的期末查询结果 EXPIRED。",
+    ]
+    ctx_d04 = _make_context(d04_lines)
+    res_d04 = run_investigation(ctx_d04, arm="R-S", pack_digest=PACK_DIGEST)
+    biz_d04 = project_to_business(res_d04, ctx_d04, pack_version=PACK_VERSION, pack_digest=PACK_DIGEST)
+
+    disc_claims_d04 = [c for c in biz_d04["facts"] if c["kind"] == "discrepancy"]
+    assert len(disc_claims_d04) == 1
+    assert "独立查询读回 PENDING" not in disc_claims_d04[0]["summary"]
+    assert "受理响应状态 PENDING" in disc_claims_d04[0]["summary"]
+    assert res_d04.next_check is not None
+    assert biz_d04["next_check"]
+    assert "G1" in res_d04.next_check and "PENDING" in res_d04.next_check and "EXPIRED" in res_d04.next_check
+
+    # Case 2 (#27): Pure end-of-day EXPIRED sweep keeps 独立查询读回 EXPIRED + concrete next_check
+    exp_lines = [
+        "Business date 2026-09-18 (HKT), HKCC IF series SIM-IF, contract expiry 2026-10-29.",
+        "08:15 Returned clearing trades:\n" + HEADER + "\nT35 | T35:B | 1 | A | SIM-IF | BUY | 5 | 195",
+        '08:40 Give-Up request {"request":"G3","trade":"T35","leg":"T35:B","rev":1,"from":"A","to":"B","lots":5}',
+        "08:40 Give-Up response G3 accepted for processing, status PENDING.",
+        "20:31 收市后 G3 的期末查询返回 EXPIRED。",
+        "20:32 Assertion failed for G3: status expected ACCEPTED, actual EXPIRED.",
+    ]
+    ctx_exp = _make_context(exp_lines)
+    res_exp = run_investigation(ctx_exp, arm="R-S", pack_digest=PACK_DIGEST)
+    biz_exp = project_to_business(res_exp, ctx_exp, pack_version=PACK_VERSION, pack_digest=PACK_DIGEST)
+
+    disc_claims_exp = [c for c in biz_exp["facts"] if c["kind"] == "discrepancy"]
+    assert len(disc_claims_exp) == 1
+    assert "独立查询读回 EXPIRED" in disc_claims_exp[0]["summary"]
+    assert res_exp.next_check is not None
+    assert biz_exp["next_check"]
+    assert "G3" in res_exp.next_check and "EXPIRED" in res_exp.next_check and "ACCEPTED" in res_exp.next_check
+
+    # Case 3: Decision receipt REJECTED renders 接收回执状态 REJECTED + concrete next_check
+    rej_lines = [
+        "Business date 2026-09-18 (HKT), HKCC IF series SIM-IF, contract expiry 2026-10-29.",
+        "08:15 Returned clearing trades:\n" + HEADER + "\nT35 | T35:B | 1 | A | SIM-IF | BUY | 5 | 195",
+        '08:40 Give-Up request {"request":"G4","trade":"T35","leg":"T35:B","rev":1,"from":"A","to":"B","lots":5}',
+        '09:12 Decision receipt {"request":"G4","receiver":"B","status":"REJECTED"}',
+        "09:15 Assertion failed for G4: status expected ACCEPTED, actual REJECTED.",
+    ]
+    ctx_rej = _make_context(rej_lines)
+    res_rej = run_investigation(ctx_rej, arm="R-S", pack_digest=PACK_DIGEST)
+    biz_rej = project_to_business(res_rej, ctx_rej, pack_version=PACK_VERSION, pack_digest=PACK_DIGEST)
+
+    disc_claims_rej = [c for c in biz_rej["facts"] if c["kind"] == "discrepancy"]
+    assert len(disc_claims_rej) == 1
+    assert "独立查询读回 REJECTED" not in disc_claims_rej[0]["summary"]
+    assert "接收回执状态 REJECTED" in disc_claims_rej[0]["summary"]
+    assert res_rej.next_check is not None and "G4" in res_rej.next_check and "REJECTED" in res_rej.next_check
+
+    # Case 4: Assertion-only status mismatch (no independent expiry/decision) also emits next_check
+    ast_only_lines = [
+        "Business date 2026-09-18 (HKT), HKCC IF series SIM-IF, contract expiry 2026-10-29.",
+        '08:40 Give-Up request {"request":"G5","trade":"T35","leg":"T35:B","rev":1,"from":"A","to":"B","lots":5}',
+        "20:32 Assertion failed for G5: status expected ACCEPTED, actual EXPIRED.",
+    ]
+    ctx_ao = _make_context(ast_only_lines)
+    res_ao = run_investigation(ctx_ao, arm="R-S", pack_digest=PACK_DIGEST)
+    assert any(d.field == "status" and d.status == "assertion_only" for d in res_ao.discrepancies)
+    assert res_ao.next_check is not None and "G5" in res_ao.next_check
+
+
+def test_issue12_duplicate_conflict_claims_deduplicated_in_business_projection_without_losing_refs():
+    """#12: Deterministic + model duplicate conflict facts for the same ambiguous multi-row
+    conflict MUST project into ONE deduplicated conflict claim while preserving all evidence
+    refs, CONFLICT outcome, and ambiguous_target discrepancy; distinct conflicts stay separate."""
+    lines = [
+        "Business date 2026-09-11 (HKT), HKCC IF series SIM-IF, contract expiry 2026-10-29.",
+        "08:02 Returned clearing trades:\n"
+        + HEADER
+        + "\nT17 | T17:B | 1 | A | SIM-IF | BUY | 6 | 125\n"
+        + "T18 | T18:B | 1 | A | SIM-IF | BUY | 6 | 125",
+        '08:05 Give-Up request {"request":"G1","trade":"T17","leg":"T17:B","rev":1,"from":"A","to":"B","lots":6}',
+        '08:05 Give-Up request {"request":"G2","trade":"T18","leg":"T18:B","rev":1,"from":"A","to":"B","lots":6}',
+        '09:12:00 GIVE_RECEIPT {"request":"G1","receiver":"B","status":"ACCEPTED"}',
+        '09:12:00 GIVE_RECEIPT {"request":"G2","receiver":"B","status":"ACCEPTED"}',
+        "10:10 Clearing query returned 2 rows for G1:\n"
+        "request G1 | account B | series SIM-IF | BUY | 6 lots | 125 points\n"
+        "request G1 | account B | series SIM-IF | BUY | 7 lots | 125 points",
+        "10:11 Assertion failed for G1: lots expected 6 lots, actual 7 lots.",
+    ]
+    ctx = _make_context(lines)
+    s7 = ctx.texts()["s7"]
+    row2_start = s7.index("request G1 | account B | series SIM-IF | BUY | 7 lots")
+    row2_end = len(s7)
+    proposal = ProposalBundle(
+        events=[
+            ProposedEvent(
+                event_id="m_rb_ambig_2",
+                kind="readback",
+                object_ids={"request_id": "G1", "account": "B"},
+                event_time="10:10",
+                observed_at="10:10",
+                business_date="2026-09-11",
+                fields=[FieldObservation(name="lots", value="7", unit="lots", role="readback")],
+                evidence=[SpanRef(ref="s7", start=row2_start, end=row2_end, role_hint="row")],
+            )
+        ],
+        links=[
+            ProposedLink(
+                link_id="m_lk_ambig_2",
+                from_event="m_rb_ambig_2",
+                to_event="det_req_3",
+                relation="result_for_request",
+                evidence=[SpanRef(ref="s7", start=row2_start, end=row2_end, role_hint="row")],
+            )
+        ],
+    )
+    res = run_investigation(ctx, arm="R-D", proposals=proposal, pack_digest=PACK_DIGEST)
+    biz = project_to_business(res, ctx, pack_version=PACK_VERSION, pack_digest=PACK_DIGEST)
+
+    assert res.outcome == "CONFLICT"
+    assert any(d.status == "ambiguous_target" for d in res.discrepancies)
+    conflict_claims = [c for c in biz["facts"] if c["kind"] == "conflict"]
+    assert len(conflict_claims) == 1
+    assert "6 vs 7" in conflict_claims[0]["summary"]
+    # Both conflicting row spans preserved in evidence_refs
+    assert any(ref.endswith(f":cp:{row2_start}-{row2_end}") for ref in conflict_claims[0]["evidence_refs"])
+    assert len(conflict_claims[0]["evidence_refs"]) >= 2
+
+    # Paired check: two genuinely distinct conflicts remain separate claims
+    from rp_analyzer_agent.m32r.contracts import VerifiedFact
+
+    extra_distinct = VerifiedFact(
+        fact_id="conflict:distinct_price",
+        kind="conflict",
+        subject="G1",
+        role="conflict",
+        value="125 vs 130",
+        unit="points",
+        event_time="10:10",
+        status="conflict",
+        reason="VALUE_CONFLICT",
+        evidence=[SpanRef(ref="s7", start=row2_start, end=row2_end, role_hint="row")],
+        origin="deterministic",
+        details={"field": "price"},
+    )
+    res_two = res.model_copy(update={"conflicts": [*res.conflicts, extra_distinct]})
+    biz_two = project_to_business(res_two, ctx, pack_version=PACK_VERSION, pack_digest=PACK_DIGEST)
+    two_conflict_claims = [c for c in biz_two["facts"] if c["kind"] == "conflict"]
+    assert len(two_conflict_claims) == 2
+
+
+def test_d1_two_fields_one_resolved_downstream_surfaces_both_mismatch_and_unresolved_price_gap():
+    """D1 downstream verification: when an assertion checks BOTH lots (6 vs 7, resolved
+    by readback=7) AND price (125 vs 130, omitted from readback), domain_tools MUST surface
+    BOTH the lots +1 mismatch AND the price assertion_only + concrete unverified_readback_field
+    gap + EVIDENCE_GAP + price next_check — whether emitted as 1 combined assertion event
+    or 2 separate assertion events."""
+    from rp_analyzer_agent.m32r.contracts import VerifiedFact
+    from rp_analyzer_agent.m32r.domain_tools import run_domain_checks
+    from rp_analyzer_agent.m32r.simple import extract_structured
+    from rp_analyzer_agent.m32r.verify import VerifiedEventRecord, verify_proposals
+
+    lines = [
+        "业务日 2026-09-11，IF 合约 SIM-IF，合约到期日 2026-10-29。",
+        HEADER + "\nT17   | L   | 1   | A       | SIM-IF | BUY  | 6    | 125",
+        "08:04 选中 T17/L 第 1 版，由 A 整腿转给 B。预期数量取原腿 T17/L 第 1 版 6 手。",
+        '08:05 Give-Up request {"request":"G1","trade":"T17","leg":"L","rev":1,"from":"A","to":"B"}',
+        "09:12 对手方 B 书面确认同意承接申请 G1。",
+        "10:10 清算产出明细如下（对应先前转出申请 G1 的继任记录）",
+        "trade | leg | rev | account | series | side | lots",
+        "T17   | L   | 2   | B       | SIM-IF | BUY  | 7",
+        "10:11 核对 T17/L rev 2，数量应为 6 手，实测 7 手；价格应为 125 点，实测 130 点。",
+    ]
+    ctx = _make_context(lines)
+    resolved_rules, resolved_digest, resolved_version = resolve_pack_rules(pack_digest=PACK_DIGEST)
+
+    det_probe = extract_structured(ctx)
+    req_ev_id = next(e.event_id for e in det_probe.events if e.kind == "request")
+
+    for mode in ("combined_event", "split_events"):
+        proposal = ProposalBundle(
+            events=[
+                ProposedEvent(
+                    event_id="m_dec_1",
+                    kind="decision",
+                    object_ids={"request_id": "G1", "receiver": "B"},
+                    event_time="09:12",
+                    fields=[FieldObservation(name="status", value="ACCEPTED", role="observed")],
+                    evidence=[_full_span(lines, 5, "decision")],
+                ),
+                ProposedEvent(
+                    event_id="m_rb_1",
+                    kind="readback",
+                    object_ids={"request_id": "G1", "trade": "T17", "leg": "L", "account": "B", "series": "SIM-IF"},
+                    revision="2",
+                    event_time="10:10",
+                    fields=[
+                        FieldObservation(name="account", value="B", role="readback"),
+                        FieldObservation(name="series", value="SIM-IF", role="readback"),
+                        FieldObservation(name="side", value="BUY", role="readback"),
+                        FieldObservation(name="lots", value="7", unit="lots", role="readback"),
+                    ],
+                    evidence=[
+                        _full_span(lines, 6, "context"),
+                        _full_span(lines, 7, "header"),
+                        _full_span(lines, 8, "row"),
+                    ],
+                ),
+            ],
+            links=[
+                ProposedLink(
+                    link_id="m_lk_dec_1",
+                    from_event="m_dec_1",
+                    to_event=req_ev_id,
+                    relation="receipt_for_request",
+                    evidence=[_full_span(lines, 5, "decision")],
+                ),
+                ProposedLink(
+                    link_id="m_lk_rb_1",
+                    from_event="m_rb_1",
+                    to_event=req_ev_id,
+                    relation="result_for_request",
+                    evidence=[_full_span(lines, 6, "context"), _full_span(lines, 8, "row")],
+                ),
+            ],
+        )
+        det = extract_structured(ctx)
+        verified = verify_proposals(ctx, deterministic_bundle=det, model_bundle=proposal, check_business_rules=True)
+        ast_rec = next(r for r in verified.events.values() if r.event.kind == "assertion" and r.event.event_time == "10:11")
+        s9_span = ast_rec.event.evidence[0]
+
+        # Simulate Impl A's simple.py + verify.py extraction of the price assertion alongside lots
+        target_ev_id = ast_rec.event_id if mode == "combined_event" else "det_ast_price_split"
+        f_exp = VerifiedFact(
+            fact_id=f"fact:price_exp_{mode}",
+            kind="assertion",
+            subject="T17/L",
+            role="expected",
+            value="125",
+            unit="points",
+            event_time="10:11",
+            revision="2",
+            status="accepted",
+            evidence=[s9_span],
+            origin="deterministic",
+            details={"field": "price", "event_id": target_ev_id},
+        )
+        f_act = VerifiedFact(
+            fact_id=f"fact:price_act_{mode}",
+            kind="assertion",
+            subject="T17/L",
+            role="actual",
+            value="130",
+            unit="points",
+            event_time="10:11",
+            revision="2",
+            status="accepted",
+            evidence=[s9_span],
+            origin="deterministic",
+            details={"field": "price", "event_id": target_ev_id},
+        )
+        if mode == "combined_event":
+            ast_rec.accepted_facts.extend([f_exp, f_act])
+        else:
+            split_ev = ProposedEvent(
+                event_id=target_ev_id,
+                kind="assertion",
+                object_ids={"trade": "T17", "leg": "T17/L"},
+                revision="2",
+                event_time="10:11",
+                fields=[
+                    FieldObservation(name="price", value="125", unit="points", role="expected"),
+                    FieldObservation(name="price", value="130", unit="points", role="actual"),
+                ],
+                evidence=[s9_span],
+            )
+            verified.events[target_ev_id] = VerifiedEventRecord(
+                event_id=target_ev_id,
+                event=split_ev,
+                status="accepted",
+                reason="VERIFIED",
+                origin="deterministic",
+                accepted_facts=[f_exp, f_act],
+            )
+        verified.facts.extend([f_exp, f_act])
+
+        dom = run_domain_checks(
+            ctx,
+            verified,
+            pack_rules=resolved_rules,
+            pack_digest=resolved_digest,
+            pack_version=resolved_version,
+        )
+        assert dom.outcome == "EVIDENCE_GAP", mode
+        lots_disc = [d for d in dom.discrepancies if d.field == "lots"]
+        price_disc = [d for d in dom.discrepancies if d.field == "price"]
+        assert len(lots_disc) == 1 and lots_disc[0].status == "mismatch" and lots_disc[0].difference == "+1"
+        assert len(price_disc) == 1
+        assert price_disc[0].status == "assertion_only"
+        assert price_disc[0].readback_value is None
+        assert price_disc[0].difference is None
+        assert price_disc[0].expected_value == "125" and price_disc[0].assertion_actual == "130"
+        assert any(g.kind == "unverified_readback_field" and "price" in g.detail for g in dom.gaps)
+        assert any("price" in chk and "T17/L rev 2" in chk for chk in dom.next_checks)
+
+
