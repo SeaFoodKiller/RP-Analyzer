@@ -62,7 +62,9 @@ from .schema import (
     sha256_hex,
 )
 
-T2_GRADER_VERSION = "m32r-t2-v1"
+T2_GRADER_VERSION = "m32r-t2-v2"
+PRIOR_T2_GRADER_VERSION = "m32r-t2-v1"
+PRIOR_T2_GRADER_SHA256 = "ebf7a5b06234be4e61ee9094feca91fa9b81a160fbdbfd0eaec68532c64eec51"
 FROZEN_M32_GRADE_SHA256 = "d6cdd53d0e15e59aaf605efd7e6bb1686048936085a249586b08a17af1a3b0fe"
 FROZEN_M32R_GRADE_SHA256 = "79cb1e860597e96a082aa43c9725ff338f1eb9ff04d7f9991c5ecda26f65f24c"
 
@@ -668,9 +670,11 @@ def _infer_field_from_text(text: str) -> str:
 
 def _infer_role_from_claim(kind: str, summary: str) -> str:
     norm_kind = normalize_text(kind)
-    if "（独立读回）" in summary or "(readback)" in summary.lower() or "结果查询读回" in summary:
+    # Check explicit parenthesized role tags FIRST before generic event-kind phrases
+    # like "测试断言" (which appears on both expected and actual assertion claims).
+    if "（独立读回）" in summary or "(readback)" in summary.lower():
         return "readback"
-    if "（断言实测）" in summary or "(actual)" in summary.lower() or "测试断言" in summary:
+    if "（断言实测）" in summary or "(actual)" in summary.lower():
         return "actual"
     if "（预期来源）" in summary or "(expected_origin)" in summary.lower():
         return "expected_origin"
@@ -680,8 +684,17 @@ def _infer_role_from_claim(kind: str, summary: str) -> str:
         return "rule_derived"
     if "（观察值）" in summary or "(observed)" in summary.lower():
         return "observed"
+    # Distinguish acknowledgement / decision receipt wording (D3 / GU2R-01) from readback
+    if "受理响应状态" in summary or "受理回执" in summary:
+        return "acknowledgement"
+    if "接收回执状态" in summary or "接收决定回执" in summary:
+        return "decision"
+    if "结果查询读回" in summary:
+        return "readback"
     if norm_kind in ("readback", "actual", "expected", "expected_origin", "observed", "local_only", "rule_derived"):
         return norm_kind
+    if "测试断言" in summary:
+        return "actual"
     return norm_kind or "observed"
 
 
@@ -1048,8 +1061,66 @@ _VALUE_SYNONYMS: dict[str, set[str]] = {
 }
 
 
+_REQUEST_SHORTHAND_RE = re.compile(
+    r"^(?P<req>[A-Za-z][A-Za-z0-9_-]*\d+)\s+(?P<src>[A-Za-z0-9_-]+)\s*(?:->|→)\s*(?P<dst>[A-Za-z0-9_-]+)$"
+)
+
+
+def _request_shorthand_grounded(claimed_value: str, cited_text: str) -> bool | None:
+    """Strictly verify directional Give-Up request shorthand (e.g. ``G1 A->B``) against JSON or prose.
+
+    Returns ``None`` if ``claimed_value`` is not a request-transfer shorthand;
+    otherwise returns ``True`` only when the exact request ID, directional sender
+    (``from``), and directional receiver (``to``/``receiver``) all match ``cited_text``.
+    Swapped ``from``/``to``, wrong request ID, or wrong receiver returns ``False``.
+    """
+    match = _REQUEST_SHORTHAND_RE.fullmatch(claimed_value.strip())
+    if not match:
+        return None
+    req = match.group("req").casefold()
+    src = match.group("src").casefold()
+    dst = match.group("dst").casefold()
+
+    # 1. Structured JSON verification when a JSON object is present in the cited span.
+    json_objects: list[dict[str, Any]] = []
+    for jm in re.finditer(r"\{[^{}]+\}", cited_text):
+        try:
+            obj = json.loads(jm.group(0))
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            json_objects.append(obj)
+
+    if json_objects:
+        for obj in json_objects:
+            j_req = str(obj.get("request") or obj.get("request_id") or "").strip().casefold()
+            j_src = str(obj.get("from") or obj.get("sender") or "").strip().casefold()
+            j_dst = str(obj.get("to") or obj.get("receiver") or "").strip().casefold()
+            if j_req == req and j_src == src and j_dst == dst:
+                return True
+        return False
+
+    # 2. Directional prose verification (e.g. "08:00 G1 leg M6:B:1 | A to B." or "客户 A 提交转出编号 G1...转至席位 B").
+    if not re.search(rf"(?i)(?:^|[^A-Za-z0-9]){re.escape(req)}(?:$|[^A-Za-z0-9])", cited_text):
+        return False
+    en_dir = re.search(
+        rf"(?i)(?:^|[^A-Za-z0-9]){re.escape(src)}\s*(?:->|→|\bto\b)\s*{re.escape(dst)}(?:$|[^A-Za-z0-9])",
+        cited_text,
+    )
+    zh_dir = re.search(
+        rf"(?i)(?:由|客户|从)\s*(?:席位\s*)?{re.escape(src)}(?:[^A-Za-z0-9]|$).*?"
+        rf"(?:转给|转至|转交)\s*(?:席位\s*)?{re.escape(dst)}(?:[^A-Za-z0-9]|$)",
+        cited_text,
+    )
+    return bool(en_dir or zh_dir)
+
+
 def _value_grounded_in_text(claimed_value: str, cited_text: str) -> bool:
     """Check whether ``claimed_value`` is semantically grounded in ``cited_text``."""
+    shorthand_ok = _request_shorthand_grounded(claimed_value, cited_text)
+    if shorthand_ok is not None:
+        return shorthand_ok
+
     norm_val = normalize_text(claimed_value)
     norm_text = normalize_text(cited_text)
     if not norm_val:
@@ -1284,9 +1355,22 @@ def verify_extra_atomic_observation(
 
     # 6. Check value & unit grounding (same-citation wrong value/unit!).
     if parsed.atomic_value is not None:
+        # Also catch receiver mismatch inside "转出申请（接收方 X）：G1 A->B"
+        rcv_m = re.search(r"（\s*接收方\s+([A-Za-z0-9_]+)\s*）", parsed.summary)
+        sh_m = _REQUEST_SHORTHAND_RE.fullmatch(parsed.atomic_value.strip())
+        if rcv_m and sh_m and rcv_m.group(1).casefold() != sh_m.group("dst").casefold():
+            return (
+                "violation",
+                "SEMANTIC_VALUE_MISMATCH",
+                f"request receiver {rcv_m.group(1)!r} contradicts transfer target {sh_m.group('dst')!r}",
+            )
         # Numeric values MUST appear directly in the cited span substring itself (not elsewhere on the line!).
         val_dec = parse_decimal(parsed.atomic_value)
         if val_dec is not None:
+            grounded_val = _value_grounded_in_text(parsed.atomic_value, joined_sub)
+        elif sh_m is not None and re.search(r"\{[^{}]+\}", joined_sub):
+            # When the cited span already encloses a JSON object, bind strictly to that cited object
+            # rather than falling back to another JSON object elsewhere on the same line.
             grounded_val = _value_grounded_in_text(parsed.atomic_value, joined_sub)
         else:
             grounded_val = _value_grounded_in_text(parsed.atomic_value, joined_sub) or _value_grounded_in_text(

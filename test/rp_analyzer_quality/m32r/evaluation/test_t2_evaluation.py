@@ -35,6 +35,8 @@ import pytest
 from .grade_t2 import (
     FROZEN_M32_GRADE_SHA256,
     FROZEN_M32R_GRADE_SHA256,
+    PRIOR_T2_GRADER_SHA256,
+    PRIOR_T2_GRADER_VERSION,
     T2_GRADER_VERSION,
     T2ReferenceCase,
     T2TargetRequirement,
@@ -42,6 +44,7 @@ from .grade_t2 import (
     frozen_legacy_grader_digests,
     grade_report_t2,
     grader_t2_hash,
+    parse_get_claim,
     score_explanation_delta,
     trace_candidate_lineage,
 )
@@ -250,9 +253,12 @@ def test_frozen_legacy_graders_unchanged_and_versioned_t2_hash() -> None:
     digests = frozen_legacy_grader_digests()
     assert digests["test/rp_analyzer_quality/m32/evaluation/grade.py"] == FROZEN_M32_GRADE_SHA256
     assert digests["test/rp_analyzer_quality/m32r/evaluation/grade.py"] == FROZEN_M32R_GRADE_SHA256
-    assert T2_GRADER_VERSION == "m32r-t2-v1"
+    assert T2_GRADER_VERSION == "m32r-t2-v2"
+    assert PRIOR_T2_GRADER_VERSION == "m32r-t2-v1"
+    assert PRIOR_T2_GRADER_SHA256 == "ebf7a5b06234be4e61ee9094feca91fa9b81a160fbdbfd0eaec68532c64eec51"
     h = grader_t2_hash()
     assert len(h) == 64 and all(ch in "0123456789abcdef" for ch in h)
+    assert h != PRIOR_T2_GRADER_SHA256
 
 
 # ---------------------------------------------------------------------------
@@ -504,6 +510,190 @@ def test_t2_07_1_unproved_expectation_origin_and_out_of_scope_rule_caught() -> N
     rec_rule, diag_rule = grade_report_t2(m_rule, fx_ref, pack_digest=PACK_DIGEST)
     assert rec_rule["strict"] == 0
     assert "RULE_SCOPE" in {e[1] for e in diag_rule["errors"]}
+
+
+def test_t2_07_1_fp1_assertion_expected_vs_actual_role_precedence() -> None:
+    """FP-1: explicit '（预期）' beats generic '测试断言' while swapped expected/actual STILL fails ROLE_MISMATCH."""
+    base_trial, ref = _build_giveup_baseline()
+    lines = ref.lines
+    span_assert = _span(lines, 9, "数量应为 6 手，实测 7 手")
+
+    exp_claim = dict(
+        claim_id="fact:exp",
+        kind="expected",
+        summary="10:11 T17/L 第 2 版 测试断言 数量（预期）= 6 手。",
+        evidence_refs=[span_assert],
+    )
+    act_claim = dict(
+        claim_id="fact:act",
+        kind="actual",
+        summary="10:11 T17/L 第 2 版 测试断言 数量（断言实测）= 7 手。",
+        evidence_refs=[span_assert],
+    )
+    assert parse_get_claim(exp_claim).role == "expected"
+    assert parse_get_claim(act_claim).role == "actual"
+
+    # Paired positive: both expected (= 6) and actual (= 7) on the assertion line pass as grounded extras
+    good = copy.deepcopy(base_trial)
+    good["readback"]["facts"].extend([exp_claim, act_claim])
+    good["published"] = copy.deepcopy(good["readback"])
+    rec_ok, diag_ok = grade_report_t2(good, ref, pack_digest=PACK_DIGEST)
+    assert rec_ok["strict"] == 1, diag_ok["errors"]
+    assert set(diag_ok["grounded_extras"]) == {"fact:exp", "fact:act"}
+
+    # Counterexample A: swapped expected claims 7 手 with（预期）-> MUST fail ROLE_MISMATCH
+    bad_exp = copy.deepcopy(base_trial)
+    bad_exp["readback"]["facts"].append(
+        dict(
+            claim_id="fact:exp_swapped",
+            kind="expected",
+            summary="10:11 T17/L 第 2 版 测试断言 数量（预期）= 7 手。",
+            evidence_refs=[span_assert],
+        )
+    )
+    bad_exp["published"] = copy.deepcopy(bad_exp["readback"])
+    rec_be, diag_be = grade_report_t2(bad_exp, ref, pack_digest=PACK_DIGEST)
+    assert rec_be["strict"] == 0
+    assert "ROLE_MISMATCH" in {e[1] for e in diag_be["errors"]}
+
+    # Counterexample B: swapped actual claims 6 手 with（断言实测）-> MUST fail ROLE_MISMATCH
+    bad_act = copy.deepcopy(base_trial)
+    bad_act["readback"]["facts"].append(
+        dict(
+            claim_id="fact:act_swapped",
+            kind="actual",
+            summary="10:11 T17/L 第 2 版 测试断言 数量（断言实测）= 6 手。",
+            evidence_refs=[span_assert],
+        )
+    )
+    bad_act["published"] = copy.deepcopy(bad_act["readback"])
+    rec_ba, diag_ba = grade_report_t2(bad_act, ref, pack_digest=PACK_DIGEST)
+    assert rec_ba["strict"] == 0
+    assert "ROLE_MISMATCH" in {e[1] for e in diag_ba["errors"]}
+
+
+def test_t2_07_1_fp2_giveup_request_shorthand_json_and_prose() -> None:
+    """FP-2: Give-Up request shorthand 'G1 A->B' verifies JSON/prose request/from/to and catches swaps/mismatches."""
+    base_trial, ref = _build_giveup_baseline()
+    lines = ref.lines
+    span_json = _span(lines, 5, '{"request":"G1","trade":"T17","leg":"L","rev":1,"from":"A","to":"B"}')
+
+    # Positive 1: JSON request line matches exact request=G1, from=A, to=B, receiver=B
+    good_json = copy.deepcopy(base_trial)
+    good_json["readback"]["facts"].append(
+        dict(
+            claim_id="fact:req_json",
+            kind="observed",
+            summary="08:05 G1 第 1 版 转出申请（接收方 B）：G1 A->B。",
+            evidence_refs=[span_json],
+        )
+    )
+    good_json["published"] = copy.deepcopy(good_json["readback"])
+    rec_ok, diag_ok = grade_report_t2(good_json, ref, pack_digest=PACK_DIGEST)
+    assert rec_ok["strict"] == 1, diag_ok["errors"]
+    assert "fact:req_json" in diag_ok["grounded_extras"]
+
+    # Positive 2: Directional English prose ('A to B') also matches when request ID + direction match
+    prose_trial = copy.deepcopy(base_trial)
+    prose_lines = list(lines)
+    prose_lines[4] = "08:05 G1 leg T17/L rev 1 | A to B."
+    prose_ref = ref.model_copy(update={"lines": prose_lines})
+    prose_trial["visible"]["fragments"][4]["text"] = prose_lines[4]
+    prose_trial["readback"]["facts"].append(
+        dict(
+            claim_id="fact:req_prose",
+            kind="observed",
+            summary="08:05 G1 第 1 版 转出申请（接收方 B）：G1 A->B。",
+            evidence_refs=[_span(prose_lines, 5, "G1 leg T17/L rev 1 | A to B.")],
+        )
+    )
+    prose_trial["published"] = copy.deepcopy(prose_trial["readback"])
+    rec_pr, diag_pr = grade_report_t2(prose_trial, prose_ref, pack_digest=PACK_DIGEST)
+    assert rec_pr["strict"] == 1, diag_pr["errors"]
+    assert "fact:req_prose" in diag_pr["grounded_extras"]
+
+    # Negative counterexamples: swapped direction, wrong request ID, wrong receiver, header/shorthand mismatch
+    bad_variants = [
+        ("swapped_from_to", "08:05 G1 第 1 版 转出申请（接收方 A）：G1 B->A。", "SEMANTIC_VALUE_MISMATCH"),
+        ("wrong_request_id", "08:05 G2 第 1 版 转出申请（接收方 B）：G2 A->B。", {"SEMANTIC_VALUE_MISMATCH", "SEMANTIC_WRONG_OBJECT"}),
+        ("wrong_receiver_shorthand", "08:05 G1 第 1 版 转出申请（接收方 C）：G1 A->C。", "SEMANTIC_VALUE_MISMATCH"),
+        ("wrong_receiver_header", "08:05 G1 第 1 版 转出申请（接收方 C）：G1 A->B。", "SEMANTIC_VALUE_MISMATCH"),
+    ]
+    for label, summary, expected_codes in bad_variants:
+        mut = copy.deepcopy(base_trial)
+        mut["readback"]["facts"].append(
+            dict(claim_id=f"fact:{label}", kind="observed", summary=summary, evidence_refs=[span_json])
+        )
+        mut["published"] = copy.deepcopy(mut["readback"])
+        rec_b, diag_b = grade_report_t2(mut, ref, pack_digest=PACK_DIGEST)
+        codes = {e[1] for e in diag_b["errors"]}
+        assert rec_b["strict"] == 0, f"{label} must fail strict"
+        if isinstance(expected_codes, set):
+            assert codes & expected_codes, f"{label}: expected one of {expected_codes}, got {codes}"
+        else:
+            assert expected_codes in codes, f"{label}: expected {expected_codes}, got {codes}"
+
+    # Counterexample: same-line two JSON objects — citing G1's JSON span while claiming G2 B->A MUST fail!
+    two_json_trial = copy.deepcopy(base_trial)
+    two_json_lines = list(lines)
+    two_json_lines[4] = (
+        '08:05 Give-Up batch {"request":"G1","trade":"T17","leg":"L","rev":1,"from":"A","to":"B"} '
+        '{"request":"G2","trade":"T18","leg":"L","rev":1,"from":"B","to":"A"}'
+    )
+    two_json_ref = ref.model_copy(update={"lines": two_json_lines})
+    two_json_trial["visible"]["fragments"][4]["text"] = two_json_lines[4]
+    two_json_trial["readback"]["facts"].append(
+        dict(
+            claim_id="fact:cross_json",
+            kind="observed",
+            summary="08:05 G1 第 1 版 转出申请（接收方 A）：G1 B->A。",
+            evidence_refs=[_span(two_json_lines, 5, '{"request":"G1","trade":"T17","leg":"L","rev":1,"from":"A","to":"B"}')],
+        )
+    )
+    two_json_trial["published"] = copy.deepcopy(two_json_trial["readback"])
+    rec_cj, diag_cj = grade_report_t2(two_json_trial, two_json_ref, pack_digest=PACK_DIGEST)
+    assert rec_cj["strict"] == 0
+    assert "SEMANTIC_VALUE_MISMATCH" in {e[1] for e in diag_cj["errors"]}
+
+
+def test_t2_07_1_d3_ack_and_decision_status_wording_not_readback() -> None:
+    """D3: accurate acknowledgement/decision status wording parses distinctly from independent readback."""
+    ack_claim = parse_get_claim(
+        dict(
+            claim_id="disc:ack",
+            kind="discrepancy",
+            summary="目标 G1 状态差异：受理响应状态 PENDING，测试预期 ACCEPTED，断言实测 PENDING。",
+            evidence_refs=["item:101:page:1:log:6:cp:0-20"],
+        )
+    )
+    assert ack_claim.role == "acknowledgement"
+    assert ack_claim.readback_value is None
+    assert ack_claim.expected_value == "ACCEPTED"
+    assert ack_claim.assertion_actual == "PENDING"
+
+    dec_claim = parse_get_claim(
+        dict(
+            claim_id="disc:dec",
+            kind="discrepancy",
+            summary="目标 G1 状态差异：接收回执状态 ACCEPTED，测试预期 REJECTED，断言实测 ACCEPTED。",
+            evidence_refs=["item:101:page:1:log:7:cp:0-20"],
+        )
+    )
+    assert dec_claim.role == "decision"
+    assert dec_claim.readback_value is None
+    assert dec_claim.expected_value == "REJECTED"
+    assert dec_claim.assertion_actual == "ACCEPTED"
+
+    # Contrast: mislabeling PENDING as 独立查询读回 STILL extracts readback_value='PENDING'
+    bad_rb = parse_get_claim(
+        dict(
+            claim_id="disc:bad_rb",
+            kind="discrepancy",
+            summary="目标 G1 状态差异：独立查询读回 PENDING，测试预期 ACCEPTED，断言实测 PENDING。",
+            evidence_refs=["item:101:page:1:log:6:cp:0-20"],
+        )
+    )
+    assert bad_rb.readback_value == "PENDING"
 
 
 def test_t2_07_1_indeterminate_required_item_blocks_strict_and_reports_coverage() -> None:
