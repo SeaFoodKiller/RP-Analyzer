@@ -893,3 +893,99 @@ def test_harness_removes_hardcoded_old_paths_and_resolves_env_and_pack_digest(
     ra_lab, ra_helper = run_historical_ra.resolve_pg32r_paths()
     assert ra_helper == alt_helper
     assert ra_lab == alt_lab.resolve()
+
+
+# ---------------------------------------------------------------------------
+# 7. T2-04 B3b: Service Replay fetch_proposals Context-Scoped Rules Digest
+# ---------------------------------------------------------------------------
+
+
+def test_fetch_proposals_scopes_expected_rules_digest_by_context_for_if_vs_fx_mixed_unknown_ccd(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from types import SimpleNamespace
+
+    from rp_analyzer_agent.m32r.provider import fetch_proposals
+    from rp_analyzer_agent.m32r.workflow import rules_payload_for_arm
+    from rp_analyzer_quality.m32r.producer.t2_pack import build_t2_case_specs, materialize_t2_case
+
+    specs = {s.case_id: s for s in build_t2_case_specs()}
+    project = SimpleNamespace(
+        environment="m32r",
+        lab_mode="replay_service",
+        domain_digest=give_up_pack.PACK_DIGEST,
+        m32r_arm="R-D",
+    )
+
+    monkeypatch.delenv("M32R_REPLAY_PACKET", raising=False)
+    monkeypatch.delenv("M32R_REPLAY_DIR", raising=False)
+
+    # Pure IF context expects reviewed IF rules digest
+    if_case = materialize_t2_case(specs["t2_04_if_in_scope"])
+    if_expected_rules = canonical_digest(
+        rules_payload_for_arm("R-D", give_up_pack.PACK_DIGEST, context=if_case.wire_context)
+    )
+    assert if_expected_rules != canonical_digest({})
+    _, if_meta = fetch_proposals(if_case.wire_context, arm="R-D", project=project)
+    assert if_meta["rules_digest"] == if_expected_rules
+    assert if_meta["live_calls"] == 0
+
+    # Out-of-scope / mixed / unknown / CCD contexts MUST expect empty rules digest {}
+    empty_rules_digest = canonical_digest({})
+    for case_id in (
+        "t2_04_fx_only",
+        "t2_04_fx_with_if_neighbor",
+        "t2_04_unknown_product",
+        "t2_05_ccd_regression_suspended_cancelled",
+    ):
+        mat = materialize_t2_case(specs[case_id])
+        _, meta_none = fetch_proposals(mat.wire_context, arm="R-D", project=project)
+        assert meta_none["rules_digest"] == empty_rules_digest, case_id
+        assert meta_none["live_calls"] == 0
+
+    # FX rules-omitted packet replays cleanly; legacy IF-rules packet on FX is rejected
+    fx_case = materialize_t2_case(specs["t2_04_fx_only"])
+    assert fx_case.spec.model_extract_envelope is not None
+    out, reason, bundle, unres = parse_extraction_envelope(
+        fx_case.spec.model_extract_envelope, fx_case.wire_context
+    )
+    assert (out, reason, unres) == ("OK", "", [])
+    assert bundle is not None
+
+    def _write_pkt(filename: str, r_digest: str) -> Path:
+        pkt = {
+            "operation": "extract",
+            "visible_digest": fx_case.wire_context.visible_digest(),
+            "rules_digest": r_digest,
+            "receipt": {
+                "call_id": f"call-{filename}",
+                "study_key": f"key-{filename}",
+                "model_version": DEFAULT_MODEL,
+                "outcome": "OK",
+                "reason": "",
+                "halt": False,
+                "calls": 0,
+                "raw_sha256": sha256(canonical_bytes(fx_case.spec.model_extract_envelope)).hexdigest(),
+                "visible_digest": fx_case.wire_context.visible_digest(),
+                "rules_digest": r_digest,
+            },
+            "proposal": bundle.model_dump(mode="json"),
+            "unresolved": [],
+        }
+        pkt["packet_checksum"] = _packet_checksum(pkt)
+        p = tmp_path / filename
+        p.write_text(json.dumps(pkt), encoding="utf-8")
+        return p
+
+    omitted_pkt = _write_pkt("fx_omitted.json", empty_rules_digest)
+    monkeypatch.setenv("M32R_REPLAY_PACKET", str(omitted_pkt))
+    replayed, meta = fetch_proposals(fx_case.wire_context, arm="R-D", project=project)
+    assert replayed == bundle
+    assert meta["usable"] is True
+    assert meta["live_calls"] == 0
+
+    legacy_if_pkt = _write_pkt("fx_legacy_if.json", if_expected_rules)
+    monkeypatch.setenv("M32R_REPLAY_PACKET", str(legacy_if_pkt))
+    with pytest.raises(ValueError, match="rules_digest mismatch"):
+        fetch_proposals(fx_case.wire_context, arm="R-D", project=project)
