@@ -994,3 +994,272 @@ def test_t2_02_result_revision_of_enforces_pinned_receipt_revision_without_affec
     assert g2_links == {"result_for_request": "accepted", "result_revision_of": "accepted"}
 
 
+# ===========================================================================
+# Phase 2 Eval Regressions: D1 (multi-clause assertions), D2 (Chinese origin),
+# and D4 (expected-before-field Chinese assertion paraphrases)
+# ===========================================================================
+
+
+def _run_t2_pack_case(case_id: str):
+    """Run one frozen synthetic T2 pack case end-to-end offline (0 live calls)."""
+    from rp_analyzer_agent.m32r.provider import parse_extraction_envelope
+    from rp_analyzer_agent.m32r.render import project_to_business
+    from rp_analyzer_agent.m32r.workflow import run_investigation
+    from rp_analyzer_quality.m32r.producer.t2_pack import (
+        build_t2_case_specs,
+        materialize_t2_case,
+    )
+
+    spec = next(s for s in build_t2_case_specs() if s.case_id == case_id)
+    mc = materialize_t2_case(spec)
+    proposals = None
+    if spec.model_extract_envelope is not None:
+        _out, _reason, proposals, _unres = parse_extraction_envelope(
+            spec.model_extract_envelope,
+            mc.context,
+        )
+    arm = "R-D" if proposals is not None else "R-S"
+    result = run_investigation(
+        mc.context,
+        arm=arm,
+        proposals=proposals,
+        pack_digest=spec.pack_digest_ref,
+    )
+    projected = project_to_business(result, mc.context)
+    return mc.context, proposals, result, projected
+
+
+def test_d1_multi_clause_chinese_and_english_assertions_extract_and_verify_all_fields():
+    """D1: Multi-clause Chinese/English assertion lines must extract and verify EVERY failing
+    field (preserving clause spans and anti-swap/anti-cross-field guards) rather than dropping
+    the second clause and returning silent COMPLETE."""
+    zh_line = "10:11 核对 T17/L rev 2，数量应为 6 手，实测 7 手；价格应为 125 点，实测 130 点。"
+    en_line = "10:11 Assertion failed for G1 (T17/L rev 2): lots expected 6 lots, actual 7 lots; price expected 125 points, actual 130 points."
+
+    for line in (zh_line, en_line):
+        ctx = _make_context([line])
+        det = extract_structured(ctx)
+        ast_evs = [e for e in det.events if e.kind == "assertion"]
+        assert len(ast_evs) == 1
+        extracted = {(f.name, f.role): f.value for f in ast_evs[0].fields}
+        assert extracted == {
+            ("lots", "expected"): "6",
+            ("lots", "actual"): "7",
+            ("price", "expected"): "125",
+            ("price", "actual"): "130",
+        }
+        ver = verify_proposals(ctx, deterministic_bundle=det)
+        ver_ast = next(r for r in ver.events.values() if r.event.kind == "assertion")
+        accepted = {(f.details["field"], f.role): f.value for f in ver_ast.accepted_facts}
+        assert accepted == {
+            ("lots", "expected"): "6",
+            ("lots", "actual"): "7",
+            ("price", "expected"): "125",
+            ("price", "actual"): "130",
+        }
+        assert ver_ast.rejected_fields == {}
+
+    # Counterexample: model citing the full multi-clause line with swapped price (expected=130)
+    # or stolen cross-field value (lots expected=125) must be REJECTED, while valid price survives.
+    ctx_zh = _make_context([zh_line])
+    full_sp = _full_span([zh_line], 1)
+    bad_model = ProposalBundle(
+        events=[
+            ProposedEvent(
+                event_id="m_ast_bad",
+                kind="assertion",
+                event_time="10:11",
+                revision="2",
+                object_ids={"trade": "T17", "leg": "L"},
+                fields=[
+                    FieldObservation(name="lots", value="125", unit="手", role="expected", evidence=[full_sp]),
+                    FieldObservation(name="price", value="130", unit="点", role="expected", evidence=[full_sp]),
+                    FieldObservation(name="price", value="130", unit="点", role="actual", evidence=[full_sp]),
+                ],
+                evidence=[full_sp],
+            )
+        ],
+        links=[],
+    )
+    ver_bad = verify_proposals(ctx_zh, deterministic_bundle=ProposalBundle(), model_bundle=bad_model)
+    bad_decisions = [
+        (d.get("field"), d.get("role"), d.get("grade"), d.get("reason"))
+        for d in ver_bad.decisions
+        if d.get("event_id") == "m_ast_bad" and d.get("stage") == "field"
+    ]
+    assert ("lots", "expected", "rejected", "UNGROUNDED_VALUE") in bad_decisions
+    assert ("price", "expected", "rejected", "UNGROUNDED_VALUE") in bad_decisions
+    assert ("price", "actual", "accepted", "VERIFIED") in bad_decisions
+
+    # End-to-end T2 pack case `t2_01_two_fields_one_resolved`: lots resolved (+1), price surfaced as gap
+    _ctx, _props, res, proj = _run_t2_pack_case("t2_01_two_fields_one_resolved")
+    assert proj["outcome"] != "COMPLETE"
+    assert any(g.kind == "unverified_readback_field" and "price" in g.detail for g in res.gaps)
+    by_field = {d.field: d for d in res.discrepancies}
+    assert set(by_field) == {"lots", "price"}
+    assert by_field["lots"].difference == "+1"
+    assert by_field["lots"].status == "mismatch"
+    assert by_field["price"].status == "assertion_only"
+    assert by_field["price"].expected_value == "125"
+    assert by_field["price"].assertion_actual == "130"
+    assert by_field["price"].readback_value is None
+
+
+def test_d2_explicit_chinese_expectation_origin_accepted_while_ungrounded_remains_rejected():
+    """D2: Explicit Chinese parameter-table and selected-leg expectation origins must pass
+    verification, while ungrounded assertions, query source mappings, and numerical equality
+    alone must remain rejected / origin=None."""
+    # 1. Positive control: parameter-table origin in `t2_03_expectation_6_8_7_explicit_origin`
+    ctx_exp, props_exp, res_exp, proj_exp = _run_t2_pack_case("t2_03_expectation_6_8_7_explicit_origin")
+    assert not any(
+        d.get("reason") == "UNGROUNDED_EXPECTATION_ORIGIN"
+        for d in res_exp.decisions
+    )
+    lots_exp = next(d for d in res_exp.discrepancies if d.field == "lots")
+    assert lots_exp.difference == "-1"
+    assert lots_exp.expected_origin is not None
+    exp_summaries = [item["summary"] for item in proj_exp["facts"]]
+    assert all("预期来源未明" not in s for s in exp_summaries)
+    assert any("日志明示预期来源" in s for s in exp_summaries)
+    # Parameter-table setup line (s6) must NOT be misparsed as an assertion event by simple.py
+    det_exp = extract_structured(ctx_exp)
+    det_ast_refs = {sp.ref for ev in det_exp.events if ev.kind == "assertion" for sp in ev.evidence}
+    assert "s6" not in det_ast_refs
+    assert "s7" in det_ast_refs
+
+    # 2. Positive controls: selected-leg Chinese origin (`预期数量取原腿...`) in valid_plus_one & if_in_scope
+    for cid in ("t2_01_valid_plus_one", "t2_04_if_in_scope"):
+        _ctx, _props, res_pos, proj_pos = _run_t2_pack_case(cid)
+        assert not any(
+            d.get("reason") == "UNGROUNDED_EXPECTATION_ORIGIN"
+            for d in res_pos.decisions
+        ), f"Over-rejected explicit origin in {cid}"
+        lots_pos = next(d for d in res_pos.discrepancies if d.field == "lots")
+        assert lots_pos.difference == "+1"
+        assert lots_pos.expected_origin is not None
+        assert "T17/L" in lots_pos.expected_origin
+        assert all("预期来源未明" not in item["summary"] for item in proj_pos["facts"])
+
+    # 3. Paired negative controls: unknown origin & numerical equality without origin text MUST keep origin=None
+    for neg_cid, expected_diff in (
+        ("t2_03_expectation_6_8_7_unknown_origin", "-1"),
+        ("t2_03_expectation_6_6_7_no_origin_proof", "+1"),
+    ):
+        _ctx, _props, res_neg, proj_neg = _run_t2_pack_case(neg_cid)
+        lots_neg = next(d for d in res_neg.discrepancies if d.field == "lots")
+        assert lots_neg.difference == expected_diff
+        assert lots_neg.expected_origin is None
+        assert any("预期来源未明" in item["summary"] for item in proj_neg["facts"])
+
+    # 4. Direct verifier negative counterexamples: none of these may pass as role='expected_origin'
+    ungrounded_cases = [
+        ("10:11 核对 T17/L rev 2，数量应为 8 手，实测 7 手。", "10:11", {"trade": "T17", "leg": "L"}, "8"),
+        ("10:10 查询 G1 结果，返回 1 行，来源 T17/L rev 1，结果 T17/L rev 2。", "10:10", {"request_id": "G1"}, "1"),
+        ("10:10 为 G1 设定预期数量 8 手。", "10:10", {"request_id": "G1"}, "8"),
+        ("10:11 Assertion failed for G1: expected 8, actual 7.", "10:11", {"request_id": "G1"}, "8"),
+    ]
+    ungrounded_lines = [line for line, _, _, _ in ungrounded_cases]
+    ctx_neg = _make_context(ungrounded_lines)
+    for idx, (line, ev_time, obj_ids, val) in enumerate(ungrounded_cases, start=1):
+        sp = _full_span(ungrounded_lines, idx)
+        fake_origin = ProposalBundle(
+            events=[
+                ProposedEvent(
+                    event_id=f"m_fake_origin_{idx}",
+                    kind="assertion",
+                    event_time=ev_time,
+                    object_ids=obj_ids,
+                    fields=[
+                        FieldObservation(
+                            name="lots",
+                            value=val,
+                            unit="lots",
+                            role="expected_origin",
+                            evidence=[sp],
+                        )
+                    ],
+                    evidence=[sp],
+                )
+            ],
+            links=[],
+        )
+        ver_neg = verify_proposals(ctx_neg, deterministic_bundle=ProposalBundle(), model_bundle=fake_origin)
+        assert any(
+            d.get("event_id") == f"m_fake_origin_{idx}"
+            and d.get("stage") == "field"
+            and d.get("grade") == "rejected"
+            and d.get("reason") == "UNGROUNDED_EXPECTATION_ORIGIN"
+            for d in ver_neg.decisions
+        ), f"Ungrounded line not rejected for UNGROUNDED_EXPECTATION_ORIGIN: {line!r} -> {ver_neg.decisions}"
+
+
+def test_d4_expected_before_field_chinese_paraphrase_extracted_without_matching_origin_setup():
+    """D4: Expected-before-field Chinese assertion phrasings (`预期手数 6 手，实测 7 手` /
+    `预期数量 ...，实测 ...` / `预期价格 ...，实测 ...`) must be extracted and verified cleanly,
+    while expectation-origin setup lines without `实测` must NEVER be parsed as assertions."""
+    paraphrase_lines = [
+        "10:11 复核核对 T17/L 第 2 版，预期手数 6 手，实测 7 手。",
+        "10:12 核对 T17/L rev 2，预期数量 6 手，实测 7 手；预期价格 125 点，实测 130 点。",
+        "10:10 核对参数表为 G1 设定预期数量 8 手（来源：参数项 CASE_QTY_EXPECT=8）。",
+    ]
+    ctx = _make_context(paraphrase_lines)
+    det = extract_structured(ctx)
+    ast_evs = [e for e in det.events if e.kind == "assertion"]
+    assert len(ast_evs) == 2
+
+    # Line 1: expected-before-field `预期手数 6 手，实测 7 手`
+    ast1_fields = {(f.name, f.role): f.value for f in ast_evs[0].fields}
+    assert ast1_fields == {("lots", "expected"): "6", ("lots", "actual"): "7"}
+    # Line 2: multi-clause expected-before-field `预期数量` + `预期价格`
+    ast2_fields = {(f.name, f.role): f.value for f in ast_evs[1].fields}
+    assert ast2_fields == {
+        ("lots", "expected"): "6",
+        ("lots", "actual"): "7",
+        ("price", "expected"): "125",
+        ("price", "actual"): "130",
+    }
+    # Line 3 (parameter-table setup without `实测`) must NOT appear as an assertion
+    assert all(sp.ref != "s3" for ev in ast_evs for sp in ev.evidence)
+
+    # Verify both assertion events pass verification and reject swapped role values
+    ver = verify_proposals(ctx, deterministic_bundle=det)
+    ver_asts = [r for r in ver.events.values() if r.event.kind == "assertion"]
+    assert len(ver_asts) == 2
+    assert all(r.rejected_fields == {} for r in ver_asts)
+
+    swapped_model = ProposalBundle(
+        events=[
+            ProposedEvent(
+                event_id="m_swap_zh",
+                kind="assertion",
+                event_time="10:11",
+                revision="2",
+                object_ids={"trade": "T17", "leg": "L"},
+                fields=[
+                    FieldObservation(name="lots", value="7", unit="手", role="expected", evidence=[_full_span(paraphrase_lines, 1)]),
+                ],
+                evidence=[_full_span(paraphrase_lines, 1)],
+            )
+        ],
+        links=[],
+    )
+    ver_swap = verify_proposals(ctx, deterministic_bundle=ProposalBundle(), model_bundle=swapped_model)
+    assert any(
+        d.get("event_id") == "m_swap_zh" and d.get("grade") == "rejected" and d.get("reason") == "UNGROUNDED_VALUE"
+        for d in ver_swap.decisions
+    )
+
+    # End-to-end T2 pack case `t2_05_reword_paraphrase_split_header`
+    _ctx_r, _props_r, res_r, proj_r = _run_t2_pack_case("t2_05_reword_paraphrase_split_header")
+    assert proj_r["outcome"] == "COMPLETE"
+    lots_r = next(d for d in res_r.discrepancies if d.field == "lots")
+    assert lots_r.expected_value == "6"
+    assert lots_r.readback_value == "7"
+    assert lots_r.assertion_actual == "7"
+    assert lots_r.difference == "+1"
+    assert lots_r.status == "mismatch"
+    assert lots_r.expected_origin is not None
+    assert "T17/L" in lots_r.expected_origin
+
+
+
