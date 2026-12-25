@@ -536,7 +536,15 @@ def _assert_case_business_invariants(case_id: str, record: dict[str, Any]) -> No
         assert report["next_check"] and "lots" in report["next_check"]
 
     elif case_id == "t2_01_two_fields_one_resolved":
+        assert report["outcome"] == "EVIDENCE_GAP"
         assert any("T17/L rev 2" in c["summary"] and "+1" in c["summary"] for c in discs)
+        assert any(
+            "T17/L rev 2" in c["summary"] and "价格" in c["summary"] and "125" in c["summary"] and "130" in c["summary"]
+            for c in assertion_only
+        )
+        assert any("unverified_readback_field" in c["summary"] and "price" in c["summary"] for c in gaps)
+        assert "unverified_readback_field" in report["limitations"]
+        assert report["next_check"] and "price" in report["next_check"]
 
     # ---- T2-02: Relationship independence, cross-request, multipage ----
     elif case_id == "t2_02_dual_same_acct_unmapped":
@@ -560,7 +568,9 @@ def _assert_case_business_invariants(case_id: str, record: dict[str, Any]) -> No
 
     elif case_id == "t2_02_ambiguous_multi_result":
         assert report["outcome"] == "CONFLICT"
-        assert conflicts or any("ambiguous_result" in c["summary"] for c in gaps)
+        assert len(conflicts) == 1
+        assert _facts_of(report, "ambiguous_target")
+        assert any("ambiguous_result" in c["summary"] for c in gaps)
 
     elif case_id == "t2_02_stable_explicit_mapping_rs":
         assert record["arm"] == "R-S"
@@ -593,7 +603,9 @@ def _assert_case_business_invariants(case_id: str, record: dict[str, Any]) -> No
 
     elif case_id == "t2_03_expectation_6_8_7_explicit_origin":
         assert report["outcome"] == "COMPLETE"
-        assert any("T17/L rev 2" in c["summary"] and "-1" in c["summary"] for c in discs)
+        explicit_discs = [c for c in discs if "T17/L rev 2" in c["summary"] and "-1" in c["summary"]]
+        assert explicit_discs
+        assert all("预期来源未明" not in c["summary"] for c in explicit_discs)
 
     elif case_id == "t2_03_expectation_6_6_7_no_origin_proof":
         assert report["outcome"] == "COMPLETE"
@@ -631,6 +643,7 @@ def _assert_case_business_invariants(case_id: str, record: dict[str, Any]) -> No
         assert any("G3" in c["summary"] and "EXPIRED" in c["summary"] for c in discs)
         assert any("GU2R-03" in ref for ref in rule_refs)
         assert not any("账户差异" in c["summary"] for c in discs)
+        assert report["next_check"] and "G3" in report["next_check"]
 
     elif case_id == "t2_05_price_cnh_vs_table_no_unit":
         assert report["outcome"] == "COMPLETE"
@@ -648,8 +661,12 @@ def _assert_case_business_invariants(case_id: str, record: dict[str, Any]) -> No
 
     elif case_id == "t2_05_d04_close_return_and_result":
         assert report["outcome"] == "COMPLETE"
-        assert any("G1" in c["summary"] and "PENDING" in c["summary"] for c in discs)
+        g1_discs = [c for c in discs if "G1" in c["summary"] and "PENDING" in c["summary"]]
+        assert g1_discs
+        assert all("独立查询读回 PENDING" not in c["summary"] for c in g1_discs)
+        assert all("受理响应状态 PENDING" in c["summary"] for c in g1_discs)
         assert any("GU2R-03" in ref for ref in rule_refs)
+        assert report["next_check"] and "G1" in report["next_check"]
 
     elif case_id == "t2_05_d04_remove_readback_gu2r06":
         assert report["outcome"] == "EVIDENCE_GAP"
@@ -660,7 +677,10 @@ def _assert_case_business_invariants(case_id: str, record: dict[str, Any]) -> No
 
     elif case_id == "t2_05_reword_paraphrase_split_header":
         assert report["outcome"] == "COMPLETE"
-        assert any("T17/L rev 2" in c["summary"] and "+1" in c["summary"] for c in discs)
+        assert any(
+            "T17/L rev 2" in c["summary"] and "+1" in c["summary"] and "断言实测 7" in c["summary"]
+            for c in discs
+        )
 
     elif case_id == "t2_05_ccd_regression_suspended_cancelled":
         assert record["arm"] == "R-S"
