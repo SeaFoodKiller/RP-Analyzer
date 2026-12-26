@@ -1,3 +1,18 @@
+# M3.2-R T2 · 信任边界修复一线交付与独立评价 · 2026-12-26
+
+**本机 T2 信任边界修复与多角色独立复核已完成（`13 / 13` 门控 `PASS`，零新增真实模型 API 请求）；维持默认关闭（`log_profile="off"`），仅本地提交，未推送、未合并、未部署、未启动 M3.3，等待第二线 Architecture Review 与 Owner 决定。**
+
+[T2 联合交接](docs/phases/M3_2_R_T2_HANDOFF.md) · [T2 独立评价](docs/evaluation/M3_2_R_T2_INDEPENDENT.md) · [运行与回退](docs/phases/M3_2_R_RUNBOOK.md) · [技术债更新](docs/phases/TECHNICAL_DEBT.md#m32-r-t2-local-evidence--26-december-2026)
+
+- **固定版本与离线隔离**：起点基线 `B = H0 = c1ab6bd7046fa8a6ffc52eddb00d075f320fa855`（上轮实模对照 `T0 = 5f4c16d8dcb4fd6cc85cab0b0b351074a840f20d` 与历史成绩、失败性能目标完整保留）；第一轮中转候选 `T_r1 = 1e0fe96bd9bfe6bb5454cb99f621d7eac46ee96c`（独评检出 `D1`–`D4` 后继续修复）；**最终冻结受测候选 `T = de584a4bc08f2587177ec8b8be99bb3337a66b85`**（Tree `75e0a317209cb874c7612f670acd392222881c59`，非可编辑 Wheel `184234bc147f9ef07bc10b18f927e07415dc7b8127b7e7a8457578f172c3eb1d`，分支 `work/m32r-t2`）。文档交接提交 `H1` 相对 `T` 仅含 4 份文档更新（精确 `H1` SHA 见库外 `RUN/proof/HANDOFF_RECEIPT_T2.json`）。全程 `M32R_OFFLINE_ONLY=1`，交叉核验 **新增真实模型 API 请求 = `0`**。
+- **独立复审与全量验证结果（均锁定于 `T = de584a4b`）**：
+  - 独立领域审阅（`T2-04 = PASS`）：未改动 `test_t2_domain_review.py` + 既有领域包测试 **`117 / 117 PASS`**，`B1`–`B6` 全部关闭，`mcs_lab.give_up 0.2.0`（`4c71bd13…`）与 `MCS_LAB 0.1.2` 逐字节未动（仍为 `LAB_REVIEWED / owner_production_approval = PENDING`）。
+  - 独立造数与版本化裁判（`T2-07 = PASS`、`T2-08 = PASS`）：Producer `t2-synth-v1.0.0`（58 例，`347cdd14…`）`ADMITTED` 且双进程冷重放 0 漂移；`grade_t2.py`（`m32r-t2-v2`，`e50ab637…`，AST 零导入应用代码）评价单测 **83 passed / 17 subtests**、私有参考 **33/33 谕示 + 202/202 单因素 GET 变异 100% 检出**；旧 `m32`/`m32r` `grade.py` 逐字节未改。
+  - 定向探针与真实 PG 验收（`PROBE = PASS`、`SERVICE = PASS`、`DEFAULT = PASS`）：原件 `M32R_T2_PROBES.py` 由 `2/8` 升至 **`8/8 PASS`** 且补强核验全过；全量 `m32r` 套件 **`398 / 398 passed, 55 subtests passed`**（含真实 PG 18.6 `test_t2_service_acceptance.py` **37/37** + `harness + P21–P26` **22/22**，34 份原样授权 GET 独评 Track B **32 PASS + 2 非关键润色备注 + 0 FAIL**、`T2-06` 25/25 线缆边界通过、撤权 `200→403`）；`M31_SCOPE_REVIEW` **19/19**、`m30/m31` **117/117**、`m32` **93/93**、`check_sources.py` OK；干净非可编辑 `T` wheel 下 M3.0 43 项 PG 回归 **`{'PASS': 43}`** + **8 操作 OpenAPI** 全部通过。
+- **保留边界与开放项**：不声称任何实模时延/Token/费用改善，保留上轮 `R-D - R-D0 = -14.58%`、6/8 性能超标、`R-E` 12 例有害、历史 21 例 `INVALID/schema` 原文未归档说明、`#18`/`#29` 2 项非关键润色备注、`GU2R-01/07` 非阻断领域边界、`H01/H02`、`M2-CO-10` 与 `owner_production_approval = PENDING`。
+
+---
+
 # M3.2-R · 本地一线交付与独立评价 · 2026-12-22
 
 **本机 P0–P5 全部完成；实验有效（`VALID`），工程未通过（Gate `E06 = FAIL`、`D04 = FAIL`、`6/8` 本地性能/Token 目标超标）。维持默认关闭，待第二线 Architecture Review 与 Owner 决定。**
